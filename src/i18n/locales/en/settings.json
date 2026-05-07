@@ -80,17 +80,18 @@
     "launchAtStartupDesc": "Automatically launch {{appName}} when you log in"
   },
   "storage": {
-    "title": "File Storage",
-    "description": "Set one shared location for uploads and assistant outputs, and Deep AI Worker will organize everything by session automatically.",
-    "fileStorageDir": "File storage directory",
-    "fileStorageDirDesc": "Deep AI Worker stores uploaded files and assistant outputs here, then organizes them by session automatically.",
+    "title": "File Output",
+    "description": "Choose where generated files are written.",
+    "generatedOutputRoot": "Output directory",
+    "generatedOutputRootDesc": "Deep AI Worker writes generated files to this directory. Leave it empty to use the default behavior.",
     "chooseFolder": "Choose Folder",
-    "clearFolder": "Use Default",
+    "resetToDefault": "Reset to Default",
+    "openClawDefault": "Deep AI Worker default output location",
     "defaultPlaceholder": "Default: {{path}}",
-    "sessionLayoutHint": "Files are stored as <selected folder>/<agent>/<session>/uploads and <selected folder>/<agent>/<session>/outputs.",
-    "saved": "File storage directory updated",
-    "saveFailed": "Failed to update file storage directory",
-    "reset": "Using the default file storage directory"
+    "layoutHint": "Output paths follow <root>/<agent>/<YYYY-MM>/<files|images|videos|music>/<filename>.",
+    "saved": "File output directory updated",
+    "saveFailed": "Failed to update the file output directory",
+    "reset": "Using the Deep AI Worker default output directory"
   },
   "aiProviders": {
     "title": "AI Providers",

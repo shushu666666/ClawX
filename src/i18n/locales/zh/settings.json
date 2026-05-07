@@ -80,17 +80,18 @@
     "launchAtStartupDesc": "登录系统后自动启动 {{appName}}"
   },
   "storage": {
-    "title": "文件存储",
-    "description": "统一设置上传文件和模型输出的存放位置，Deep AI Worker 会按会话自动分文件夹管理。",
-    "fileStorageDir": "文件存储目录",
-    "fileStorageDirDesc": "Deep AI Worker 会将上传文件和模型输出统一存放到这里，并按会话自动分文件夹管理。",
+    "title": "文件输出",
+    "description": "用于指定生成文件的输出目录。",
+    "generatedOutputRoot": "输出目录",
+    "generatedOutputRootDesc": "Deep AI Worker 会将生成的文件输出到该目录下；未设置时将使用默认行为。",
     "chooseFolder": "选择文件夹",
-    "clearFolder": "使用默认目录",
+    "resetToDefault": "恢复默认",
+    "openClawDefault": "Deep AI Worker 默认输出位置",
     "defaultPlaceholder": "默认：{{path}}",
-    "sessionLayoutHint": "文件会按 <所选目录>/<agent>/<session>/uploads 和 <所选目录>/<agent>/<session>/outputs 结构存放。",
-    "saved": "文件存储目录已更新",
-    "saveFailed": "更新文件存储目录失败",
-    "reset": "已恢复使用默认文件存储目录"
+    "layoutHint": "输出路径结构为 <root>/<agent>/<YYYY-MM>/<files|images|videos|music>/<filename>。",
+    "saved": "文件输出目录已更新",
+    "saveFailed": "更新文件输出目录失败",
+    "reset": "已恢复使用 Deep AI Worker 默认输出目录"
   },
   "aiProviders": {
     "title": "AI 模型提供商",
