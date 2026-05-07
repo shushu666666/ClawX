@@ -1,5 +1,6 @@
 import { proxyAwareFetch } from '../../utils/proxy-fetch';
 import { getProviderConfig } from '../../utils/provider-registry';
+import { OLLAMA_PLACEHOLDER_API_KEY } from '../../shared/providers/types';
 
 type ValidationProfile =
   | 'openai-completions'
@@ -174,12 +175,16 @@ function classifyAuthResponse(
 function extractOpenAiMessageText(payload: unknown): string | undefined {
   const record = payload as Record<string, unknown> | null;
   const choices = Array.isArray(record?.choices) ? record.choices : [];
-  const message = choices[0] && typeof choices[0] === 'object'
-    ? (choices[0] as Record<string, unknown>).message as Record<string, unknown> | undefined
+  const choice = choices[0] && typeof choices[0] === 'object'
+    ? choices[0] as Record<string, unknown>
+    : undefined;
+  const message = choice?.message && typeof choice.message === 'object'
+    ? choice.message as Record<string, unknown>
     : undefined;
   const content = message?.content;
   if (typeof content === 'string') {
-    return content.trim();
+    const text = content.trim();
+    if (text) return text;
   }
   if (Array.isArray(content)) {
     const text = content
@@ -191,7 +196,19 @@ function extractOpenAiMessageText(payload: unknown): string | undefined {
       .trim();
     return text || undefined;
   }
-  return undefined;
+
+  for (const field of ['reasoning_content', 'reasoning', 'thinking']) {
+    const value = message?.[field];
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+
+  if (typeof choice?.text === 'string' && choice.text.trim()) {
+    return choice.text.trim();
+  }
+
+  return message ? 'Connection succeeded' : undefined;
 }
 
 function extractResponsesText(payload: unknown): string | undefined {
@@ -523,6 +540,10 @@ export async function validateApiKeyWithProvider(
   apiKey: string,
   options?: { baseUrl?: string; apiProtocol?: string },
 ): Promise<ValidationResult> {
+  if (providerType === 'ollama') {
+    return { valid: true };
+  }
+
   const profile = getValidationProfile(providerType, options);
   const resolvedBaseUrl = options?.baseUrl || getProviderConfig(providerType)?.baseUrl;
 
@@ -579,7 +600,9 @@ export async function testProviderConnection(
     return { valid: false, error: 'Model is required for connection test' };
   }
 
-  const trimmedKey = apiKey.trim();
+  const trimmedKey = providerType === 'ollama'
+    ? apiKey.trim() || OLLAMA_PLACEHOLDER_API_KEY
+    : apiKey.trim();
   if (!trimmedKey && profile !== 'none') {
     return { valid: false, error: 'API key is required' };
   }

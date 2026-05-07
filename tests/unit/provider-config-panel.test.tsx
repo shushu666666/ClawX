@@ -77,6 +77,7 @@ vi.mock('react-i18next', () => {
     'aiProviders.modelsConfig.fields.vendor': '模型厂商',
     'aiProviders.modelsConfig.help.accountName': '仅用于本地识别，默认跟随模型厂商，可自定义。',
     'aiProviders.modelsConfig.help.apiKeyCustom': '从对应服务商控制台获取 API Key{{savedKeyText}}',
+    'aiProviders.modelsConfig.help.apiKeyOptionalLocal': 'Ollama API Key 可选，留空则不使用密钥。',
     'aiProviders.modelsConfig.help.apiKeySavedSuffix': '；留空会沿用已保存密钥',
     'aiProviders.modelsConfig.help.apiKeyVendor': '从 {{vendor}} 控制台获取 API Key{{savedKeyText}}',
     'aiProviders.modelsConfig.help.baseUrlCustom': '填写模型服务接口地址，例如 https://api.example.com/v1',
@@ -90,6 +91,7 @@ vi.mock('react-i18next', () => {
     'aiProviders.modelsConfig.listSeparator': '、',
     'aiProviders.modelsConfig.placeholders.apiKey': '输入 {{vendor}} API Key',
     'aiProviders.modelsConfig.placeholders.keepSavedKey': '留空表示沿用已保存密钥',
+    'aiProviders.modelsConfig.placeholders.optionalApiKey': '可选 API Key',
     'aiProviders.modelsConfig.protocolOptions.openaiCompletions': 'OpenAI Completions（兼容）',
     'aiProviders.modelsConfig.resultTypes.chat': '聊天',
     'aiProviders.modelsConfig.resultTypes.code': '代码',
@@ -362,6 +364,63 @@ describe('ProviderConfigPanel', () => {
       applied: true,
     });
     expect(cached['custom:qwen3.5-plus']).toBeUndefined();
+  });
+
+  it('shows an optional Ollama API key field and uses it when provided', async () => {
+    providerStore.vendors = [
+      {
+        id: 'ollama',
+        name: 'Ollama',
+        hidden: false,
+        supportsMultipleAccounts: true,
+        defaultAuthMode: 'local',
+        defaultBaseUrl: 'http://localhost:11434/v1',
+        defaultModelId: 'qwen3:latest',
+      },
+    ];
+    hostApiFetchMock.mockResolvedValue({
+      valid: true,
+      latencyMs: 72,
+      output: 'ok',
+      model: 'qwen3:latest',
+    });
+
+    render(<ProviderConfigPanel />);
+
+    fireEvent.click(screen.getByTestId('models-config-add-button'));
+
+    const apiKeyInput = await screen.findByTestId('models-config-sheet-api-key-input') as HTMLInputElement;
+    expect(apiKeyInput).toBeInTheDocument();
+
+    fireEvent.change(apiKeyInput, { target: { value: 'ollama-secret' } });
+    fireEvent.click(screen.getByTestId('models-config-sheet-test-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('models-config-apply-button')).toBeEnabled();
+    });
+
+    const testBody = JSON.parse((hostApiFetchMock.mock.calls[0]?.[1] as { body: string }).body) as {
+      apiKey?: string;
+      authMode?: string;
+      vendorId?: string;
+    };
+    expect(testBody).toMatchObject({
+      apiKey: 'ollama-secret',
+      authMode: 'local',
+      vendorId: 'ollama',
+    });
+
+    fireEvent.click(screen.getByTestId('models-config-apply-button'));
+
+    await waitFor(() => {
+      expect(providerStore.createAccount).toHaveBeenCalledTimes(1);
+    });
+    expect(providerStore.createAccount.mock.calls[0]?.[0]).toMatchObject({
+      vendorId: 'ollama',
+      authMode: 'local',
+      model: 'qwen3:latest',
+    });
+    expect(providerStore.createAccount.mock.calls[0]?.[1]).toBe('ollama-secret');
   });
 
   it('only enables apply after the current draft test succeeds', async () => {

@@ -183,10 +183,31 @@ function getBaseUrlHelp(t: TFunction<'settings'>, draft: DraftState, vendorName:
 
 function getApiKeyHelp(t: TFunction<'settings'>, draft: DraftState, vendorName: string): string {
   const savedKeyText = draft.mode === 'edit' ? t('aiProviders.modelsConfig.help.apiKeySavedSuffix') : '';
+  if (draft.vendorId === 'ollama') {
+    return t('aiProviders.modelsConfig.help.apiKeyOptionalLocal', {
+      defaultValue: 'Optional. Leave blank when the local Ollama endpoint does not require an API Key; fill it if a proxy or server requires Bearer auth.',
+    });
+  }
   if (draft.vendorId === 'custom') {
     return t('aiProviders.modelsConfig.help.apiKeyCustom', { savedKeyText });
   }
   return t('aiProviders.modelsConfig.help.apiKeyVendor', { vendor: vendorName, savedKeyText });
+}
+
+function getApiKeyPlaceholder(t: TFunction<'settings'>, draft: DraftState, vendorName: string): string {
+  if (draft.mode === 'edit') {
+    return t('aiProviders.modelsConfig.placeholders.keepSavedKey');
+  }
+  if (draft.vendorId === 'ollama') {
+    return t('aiProviders.modelsConfig.placeholders.optionalApiKey', {
+      defaultValue: 'Optional API Key',
+    });
+  }
+  return t('aiProviders.modelsConfig.placeholders.apiKey', { vendor: vendorName });
+}
+
+function shouldShowDraftApiKeyField(draft: DraftState): boolean {
+  return draft.authMode !== 'local' || draft.vendorId === 'ollama';
 }
 
 function normalizeConfiguredModelIds(account: ProviderAccount): string[] {
@@ -1126,10 +1147,17 @@ export function ProviderConfigPanel() {
                 <p className="text-[12px] leading-5 text-muted-foreground">{getBaseUrlHelp(t, draft, draftVendorName)}</p>
               </div>
 
-              {draft.authMode !== 'local' && (
+              {shouldShowDraftApiKeyField(draft) && (
                 <div className="space-y-2">
                   <Label htmlFor="draft-api-key">{t('aiProviders.modelsConfig.fields.apiKey')}</Label>
-                  <Input id="draft-api-key" type="password" value={draft.apiKey} onChange={(event) => updateDraft('apiKey', event.target.value)} placeholder={draft.mode === 'edit' ? t('aiProviders.modelsConfig.placeholders.keepSavedKey') : t('aiProviders.modelsConfig.placeholders.apiKey', { vendor: draftVendorName })} />
+                  <Input
+                    id="draft-api-key"
+                    data-testid="models-config-sheet-api-key-input"
+                    type="password"
+                    value={draft.apiKey}
+                    onChange={(event) => updateDraft('apiKey', event.target.value)}
+                    placeholder={getApiKeyPlaceholder(t, draft, draftVendorName)}
+                  />
                   <p className="text-[12px] leading-5 text-muted-foreground">{getApiKeyHelp(t, draft, draftVendorName)}</p>
                 </div>
               )}

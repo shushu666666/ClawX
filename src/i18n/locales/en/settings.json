@@ -144,6 +144,7 @@
       "help": {
         "accountName": "Only used for local identification. It follows the model vendor by default and can be customized.",
         "apiKeyCustom": "Get an API Key from the provider console{{savedKeyText}}",
+        "apiKeyOptionalLocal": "Optional. Leave blank when the local Ollama endpoint does not require an API Key; fill it if a proxy or server requires Bearer auth.",
         "apiKeySavedSuffix": "; leave blank to keep the saved key",
         "apiKeyVendor": "Get an API Key from the {{vendor}} console{{savedKeyText}}",
         "baseUrlCustom": "Enter the model service endpoint, for example https://api.example.com/v1",
@@ -157,7 +158,8 @@
       },
       "placeholders": {
         "apiKey": "Enter {{vendor}} API Key",
-        "keepSavedKey": "Leave blank to keep the saved key"
+        "keepSavedKey": "Leave blank to keep the saved key",
+        "optionalApiKey": "Optional API Key"
       },
       "protocolOptions": {
         "openaiCompletions": "OpenAI Completions compatible"

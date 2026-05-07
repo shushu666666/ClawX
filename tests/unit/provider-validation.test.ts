@@ -50,6 +50,18 @@ describe('validateApiKeyWithProvider', () => {
     );
   });
 
+  it('does not require an Ollama API key even when an OpenAI-compatible protocol is selected', async () => {
+    const { validateApiKeyWithProvider } = await import('@electron/services/providers/provider-validation');
+
+    const result = await validateApiKeyWithProvider('ollama', '', {
+      baseUrl: 'http://localhost:11434/v1',
+      apiProtocol: 'openai-completions',
+    });
+
+    expect(result).toMatchObject({ valid: true });
+    expect(proxyAwareFetch).not.toHaveBeenCalled();
+  });
+
   it('validates DeepSeek keys against the official OpenAI-compatible API root', async () => {
     const { validateApiKeyWithProvider } = await import('@electron/services/providers/provider-validation');
 
@@ -281,6 +293,82 @@ describe('testProviderConnection', () => {
       valid: true,
       status: 200,
       output: 'Connection succeeded with fake-model',
+    });
+  });
+
+  it('tests Ollama OpenAI-compatible connections with a local placeholder key', async () => {
+    proxyAwareFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: 'Connection succeeded with qwen2.5:7b',
+            },
+          },
+        ],
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      })
+    );
+
+    const { testProviderConnection } = await import('@electron/services/providers/provider-validation');
+    const result = await testProviderConnection('ollama', '', {
+      baseUrl: 'http://localhost:11434/v1',
+      apiProtocol: 'openai-completions',
+      model: 'qwen2.5:7b',
+    });
+
+    expect(result).toMatchObject({
+      valid: true,
+      status: 200,
+      output: 'Connection succeeded with qwen2.5:7b',
+    });
+    expect(proxyAwareFetch).toHaveBeenCalledWith(
+      'http://localhost:11434/v1/chat/completions',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer ollama-local',
+        }),
+      })
+    );
+  });
+
+  it('accepts Ollama chat completion responses with an empty message content', async () => {
+    proxyAwareFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        id: 'chatcmpl-ollama',
+        object: 'chat.completion',
+        model: 'qwen3:8b',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: '',
+            },
+            finish_reason: 'stop',
+          },
+        ],
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      })
+    );
+
+    const { testProviderConnection } = await import('@electron/services/providers/provider-validation');
+    const result = await testProviderConnection('ollama', '', {
+      baseUrl: 'http://192.168.10.61:11434/v1',
+      apiProtocol: 'openai-completions',
+      model: 'qwen3:8b',
+    });
+
+    expect(result).toMatchObject({
+      valid: true,
+      status: 200,
+      model: 'qwen3:8b',
+      output: 'Connection succeeded',
     });
   });
 

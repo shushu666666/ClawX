@@ -263,6 +263,13 @@ test.describe('Models config table', () => {
       await expect(baseUrlInput).toHaveValue('https://api.deepseek.com');
       await expect(baseUrlInput).not.toHaveAttribute('readonly', '');
 
+      await vendorSelect.selectOption('ollama');
+      await expect(labelInput).toHaveValue('Ollama');
+      await expect(baseUrlInput).toHaveValue('http://localhost:11434/v1');
+      await expect(page.getByTestId('models-config-sheet-api-key-input')).toBeVisible();
+      await page.getByTestId('models-config-sheet-api-key-input').fill('ollama-secret');
+      await expect(page.getByTestId('models-config-sheet-api-key-input')).toHaveValue('ollama-secret');
+
       await vendorSelect.selectOption('custom');
       await expect(labelInput).toHaveValue('自定义');
       await expect(baseUrlInput).toHaveValue('');
