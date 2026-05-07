@@ -1252,7 +1252,6 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
                   </strong>{' '}
                   - {t('about.tagline', { slogan: branding.slogan })}
                 </p>
-                <p>{t('about.basedOn')}</p>
                 <div className="flex gap-4 pt-3">
                   <Button
                     variant="link"

@@ -144,6 +144,7 @@
       "help": {
         "accountName": "仅用于本地识别，默认跟随模型厂商，可自定义。",
         "apiKeyCustom": "从对应服务商控制台获取 API Key{{savedKeyText}}",
+        "apiKeyOptionalLocal": "可选。若本地 Ollama 接口不需要 API Key 请留空；若代理或服务要求 Bearer 认证，请填写对应密钥",
         "apiKeySavedSuffix": "；留空会沿用已保存密钥",
         "apiKeyVendor": "从 {{vendor}} 控制台获取 API Key{{savedKeyText}}",
         "baseUrlCustom": "填写模型服务接口地址，例如 https://api.example.com/v1",
@@ -157,7 +158,8 @@
       },
       "placeholders": {
         "apiKey": "输入 {{vendor}} API Key",
-        "keepSavedKey": "留空表示沿用已保存密钥"
+        "keepSavedKey": "留空表示沿用已保存密钥",
+        "optionalApiKey": "可选 API Key"
       },
       "protocolOptions": {
         "openaiCompletions": "OpenAI Completions（兼容）"
