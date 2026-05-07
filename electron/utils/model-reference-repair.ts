@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProviderAccount } from '../shared/providers/types';
 import { getOpenClawProviderKeyForType } from './provider-keys';
@@ -161,6 +161,22 @@ function getAgentIdFromSessionKey(sessionKey: string | undefined, fallbackAgentI
   return parts[0] === 'agent' && parts[1] ? parts[1] : fallbackAgentId;
 }
 
+async function writeJsonFileAtomic(filePath: string, document: Record<string, unknown>): Promise<void> {
+  const nextRaw = `${JSON.stringify(document, null, 2)}\n`;
+  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  await writeFile(tempPath, nextRaw, 'utf8');
+  try {
+    await rename(tempPath, filePath);
+  } catch {
+    await writeFile(filePath, nextRaw, 'utf8');
+    try {
+      await unlink(tempPath);
+    } catch {
+      // ignore temp cleanup failures after fallback write
+    }
+  }
+}
+
 async function repairSessionStores(
   availableRefs: Set<string>,
   agentDefaultRefs: Map<string, string | null>,
@@ -201,7 +217,7 @@ async function repairSessionStores(
     }
 
     if (changed) {
-      await writeFile(sessionsJsonPath, `${JSON.stringify(document, null, 2)}\n`, 'utf8');
+      await writeJsonFileAtomic(sessionsJsonPath, document);
     }
   }
 

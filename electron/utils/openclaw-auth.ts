@@ -1219,17 +1219,15 @@ export async function syncBrowserConfigToOpenClaw(): Promise<void> {
 }
 
 /**
- * Ensure session idle-reset is configured in ~/.openclaw/openclaw.json.
+ * Disable OpenClaw's automatic session reset in ~/.openclaw/openclaw.json.
  *
- * By default OpenClaw resets the "main" session daily at 04:00 local time,
- * which means conversations disappear after roughly one day.  ClawX sets
- * `session.idleMinutes` to 10 080 (7 days) so that conversations are
- * preserved for a week unless the user has explicitly configured their own
- * value.  When `idleMinutes` is set without `session.reset` /
- * `session.resetByType`, OpenClaw stays in idle-only mode (no daily reset).
+ * OpenClaw defaults to daily session resets. Older ClawX builds tried to avoid
+ * that by writing `session.idleMinutes = 10080`, but OpenClaw treats that as a
+ * seven-day idle reset. Keep conversations persistent by using idle mode
+ * without an idle timeout.
  */
-export async function syncSessionIdleMinutesToOpenClaw(): Promise<void> {
-  const DEFAULT_IDLE_MINUTES = 10_080; // 7 days
+export async function syncSessionResetPolicyToOpenClaw(): Promise<void> {
+  const LEGACY_CLAWX_IDLE_MINUTES = 10_080; // 7 days
 
   return withConfigLock(async () => {
     const config = await readOpenClawJson();
@@ -1240,20 +1238,25 @@ export async function syncSessionIdleMinutesToOpenClaw(): Promise<void> {
         : {}
     ) as Record<string, unknown>;
 
-    // Only set idleMinutes if the user has not configured it yet.
-    if (session.idleMinutes !== undefined) return;
-
     // If the user has explicit reset / resetByType / resetByChannel config,
     // they are actively managing session lifecycle — don't interfere.
     if (session.reset !== undefined
       || session.resetByType !== undefined
       || session.resetByChannel !== undefined) return;
 
-    session.idleMinutes = DEFAULT_IDLE_MINUTES;
+    const existingIdleMinutes = session.idleMinutes;
+    if (existingIdleMinutes !== undefined && existingIdleMinutes !== LEGACY_CLAWX_IDLE_MINUTES) {
+      return;
+    }
+
+    delete session.idleMinutes;
+    session.reset = {
+      mode: 'idle',
+    };
     config.session = session;
 
     await writeOpenClawJson(config);
-    console.log(`Synced session.idleMinutes=${DEFAULT_IDLE_MINUTES} (7d) to openclaw.json`);
+    console.log('Synced persistent session reset policy to openclaw.json');
   });
 }
 

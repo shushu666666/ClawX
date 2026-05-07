@@ -21,7 +21,7 @@ import { getProviderEnvVar, getKeyableProviderTypes } from '../utils/provider-re
 import { getOpenClawDir, getOpenClawEntryPath, getOpenClawStatus, isOpenClawPresent } from '../utils/paths';
 import { getUvMirrorEnv } from '../utils/uv-env';
 import { cleanupDanglingWeChatPluginState, listConfiguredChannels, readOpenClawConfig } from '../utils/channel-config';
-import { syncGatewayTokenToConfig, syncBrowserConfigToOpenClaw, syncSessionIdleMinutesToOpenClaw, sanitizeOpenClawConfig } from '../utils/openclaw-auth';
+import { syncGatewayTokenToConfig, syncBrowserConfigToOpenClaw, syncSessionResetPolicyToOpenClaw, sanitizeOpenClawConfig } from '../utils/openclaw-auth';
 import { buildProxyEnv, resolveProxySettings } from '../utils/proxy';
 import { syncProxyConfigToOpenClaw } from '../utils/openclaw-proxy';
 import { syncDreamModeToOpenClawConfig } from '../utils/dream-mode';
@@ -419,9 +419,9 @@ export async function syncGatewayConfigBeforeLaunch(
   }
 
   try {
-    await syncSessionIdleMinutesToOpenClaw();
+    await syncSessionResetPolicyToOpenClaw();
   } catch (err) {
-    logger.warn('Failed to sync session idle minutes to openclaw.json:', err);
+    logger.warn('Failed to sync session reset policy to openclaw.json:', err);
   }
 
   try {

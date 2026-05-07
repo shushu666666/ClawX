@@ -376,6 +376,40 @@ async function writeSessionStoreDocument(
   invalidateSessionCatalogCache(`session-store-write:${sessionsJsonPath}`);
 }
 
+function removeSessionFromStoreDocument(
+  sessionsJson: Record<string, unknown>,
+  sessionKey: string,
+): boolean {
+  if (Array.isArray(sessionsJson.sessions)) {
+    const sessions = sessionsJson.sessions as Array<Record<string, unknown>>;
+    const before = sessions.length;
+    const nextSessions = sessions
+      .filter((s) => s.key !== sessionKey && s.sessionKey !== sessionKey);
+    sessionsJson.sessions = nextSessions;
+    return nextSessions.length !== before;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(sessionsJson, sessionKey)) {
+    delete sessionsJson[sessionKey];
+    return true;
+  }
+
+  return false;
+}
+
+async function resolveDeletedTranscriptPath(transcriptPath: string): Promise<string> {
+  const fsP = await import('node:fs/promises');
+  const defaultPath = transcriptPath.replace(/\.jsonl$/i, '.deleted.jsonl');
+  try {
+    await fsP.access(defaultPath);
+  } catch {
+    return defaultPath;
+  }
+
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  return `${transcriptPath}.deleted.${timestamp}`;
+}
+
 async function repairRecoveredSessionStore(
   sessionsJsonPath: string,
   index: SessionStoreIndex,
@@ -1653,26 +1687,31 @@ export async function handleSessionRoutes(
         if (!uuidFileName!.endsWith('.jsonl')) uuidFileName = `${uuidFileName}.jsonl`;
         resolvedSrcPath = join(resolved.sessionsDir, uuidFileName!);
       }
-      const dstPath = resolvedSrcPath.replace(/\.jsonl$/, '.deleted.jsonl');
+      let sourceExists = true;
       try {
         await fsP.access(resolvedSrcPath);
-        await fsP.rename(resolvedSrcPath, dstPath);
-        invalidateHistoryTailCache(
-          (entry) => entry.transcriptPath === resolvedSrcPath || entry.transcriptPath === dstPath,
-          `session-delete:${sessionKey}`,
-        );
       } catch {
-        // Non-fatal; still try to update sessions.json.
+        sourceExists = false;
       }
-      const repairedIndex = await loadMutableSessionStoreDocument(resolved.sessionsJsonPath);
-      const json2 = repairedIndex.document;
-      if (Array.isArray(json2.sessions)) {
-        json2.sessions = (json2.sessions as Array<Record<string, unknown>>)
-          .filter((s) => s.key !== sessionKey && s.sessionKey !== sessionKey);
-      } else if (json2[sessionKey]) {
-        delete json2[sessionKey];
+
+      const originalDocument = JSON.parse(JSON.stringify(sessionsJson)) as Record<string, unknown>;
+      removeSessionFromStoreDocument(sessionsJson, sessionKey);
+      await writeSessionStoreDocument(resolved.sessionsJsonPath, sessionsJson);
+
+      if (sourceExists) {
+        const dstPath = await resolveDeletedTranscriptPath(resolvedSrcPath);
+        try {
+          await fsP.rename(resolvedSrcPath, dstPath);
+          invalidateHistoryTailCache(
+            (entry) => entry.transcriptPath === resolvedSrcPath || entry.transcriptPath === dstPath,
+            `session-delete:${sessionKey}`,
+          );
+        } catch (renameError) {
+          await writeSessionStoreDocument(resolved.sessionsJsonPath, originalDocument);
+          sendJson(res, 500, { success: false, error: `Could not delete transcript: ${String(renameError)}` });
+          return true;
+        }
       }
-      await writeSessionStoreDocument(resolved.sessionsJsonPath, json2);
       sendJson(res, 200, { success: true });
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });

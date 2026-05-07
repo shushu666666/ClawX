@@ -4,7 +4,7 @@
  */
 import { Navigate, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { Component, lazy, Suspense, useEffect, useState } from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import type { CSSProperties, ErrorInfo, ReactNode } from 'react';
 import { Download, Loader2, Rocket } from 'lucide-react';
 import { Toaster } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +34,13 @@ const Cron = lazy(() => import('./pages/Cron').then((module) => ({ default: modu
 const Dream = lazy(() => import('./pages/Dream').then((module) => ({ default: module.Dream })));
 const Settings = lazy(() => import('./pages/Settings').then((module) => ({ default: module.Settings })));
 const Setup = lazy(() => import('./pages/Setup').then((module) => ({ default: module.Setup })));
+
+const toastStyle = {
+  zIndex: 99999,
+  '--toast-close-button-start': 'unset',
+  '--toast-close-button-end': '0',
+  '--toast-close-button-transform': 'translate(35%, -35%)',
+} as CSSProperties;
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
@@ -432,10 +439,11 @@ function App() {
 
         {/* Global toast notifications */}
         <Toaster
-          position="bottom-right"
+          position="top-center"
+          offset={{ top: 56 }}
           richColors
           closeButton
-          style={{ zIndex: 99999 }}
+          style={toastStyle}
         />
         <UpdateProgressOverlay />
         <UpdateDialogs />

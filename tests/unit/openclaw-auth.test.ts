@@ -123,6 +123,70 @@ describe('saveProviderKeyToOpenClaw', () => {
   });
 });
 
+describe('syncSessionResetPolicyToOpenClaw', () => {
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.restoreAllMocks();
+    await rm(testHome, { recursive: true, force: true });
+    await rm(testUserData, { recursive: true, force: true });
+  });
+
+  it('disables automatic session reset for new configs', async () => {
+    await writeOpenClawJson({});
+
+    const { syncSessionResetPolicyToOpenClaw } = await import('@electron/utils/openclaw-auth');
+    await syncSessionResetPolicyToOpenClaw();
+
+    await expect(readOpenClawJson()).resolves.toMatchObject({
+      session: {
+        reset: {
+          mode: 'idle',
+        },
+      },
+    });
+  });
+
+  it('migrates the legacy seven-day idle reset written by ClawX', async () => {
+    await writeOpenClawJson({
+      session: {
+        idleMinutes: 10080,
+      },
+    });
+
+    const { syncSessionResetPolicyToOpenClaw } = await import('@electron/utils/openclaw-auth');
+    await syncSessionResetPolicyToOpenClaw();
+
+    const config = await readOpenClawJson();
+    expect(config.session).toEqual({
+      reset: {
+        mode: 'idle',
+      },
+    });
+  });
+
+  it('preserves explicit user reset config', async () => {
+    await writeOpenClawJson({
+      session: {
+        reset: {
+          mode: 'daily',
+          atHour: 9,
+        },
+      },
+    });
+
+    const { syncSessionResetPolicyToOpenClaw } = await import('@electron/utils/openclaw-auth');
+    await syncSessionResetPolicyToOpenClaw();
+
+    const config = await readOpenClawJson();
+    expect(config.session).toEqual({
+      reset: {
+        mode: 'daily',
+        atHour: 9,
+      },
+    });
+  });
+});
+
 describe('removeProviderKeyFromOpenClaw', () => {
   beforeEach(async () => {
     vi.resetModules();
