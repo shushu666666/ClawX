@@ -2648,6 +2648,46 @@ function registerFileHandlers(): void {
  * Renaming to <suffix>.deleted.jsonl hides it from sessions.list.
  */
 function registerSessionHandlers(): void {
+  const writeSessionStoreJson = async (sessionsJsonPath: string, sessionsJson: Record<string, unknown>) => {
+    const fsP = await import('fs/promises');
+    const nextRaw = `${JSON.stringify(sessionsJson, null, 2)}\n`;
+    const tempPath = `${sessionsJsonPath}.tmp-${process.pid}-${Date.now()}`;
+    await fsP.writeFile(tempPath, nextRaw, 'utf8');
+    try {
+      await fsP.rename(tempPath, sessionsJsonPath);
+    } catch {
+      await fsP.writeFile(sessionsJsonPath, nextRaw, 'utf8');
+      try {
+        await fsP.unlink(tempPath);
+      } catch {
+        // ignore temp cleanup failures after fallback write
+      }
+    }
+  };
+
+  const removeSessionEntry = (sessionsJson: Record<string, unknown>, sessionKey: string) => {
+    if (Array.isArray(sessionsJson.sessions)) {
+      sessionsJson.sessions = (sessionsJson.sessions as Array<Record<string, unknown>>)
+        .filter((s) => s.key !== sessionKey && s.sessionKey !== sessionKey);
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(sessionsJson, sessionKey)) {
+      delete sessionsJson[sessionKey];
+    }
+  };
+
+  const resolveDeletedTranscriptPath = async (transcriptPath: string) => {
+    const fsP = await import('fs/promises');
+    const defaultPath = transcriptPath.replace(/\.jsonl$/i, '.deleted.jsonl');
+    try {
+      await fsP.access(defaultPath);
+    } catch {
+      return defaultPath;
+    }
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    return `${transcriptPath}.deleted.${timestamp}`;
+  };
+
   ipcMain.handle('session:delete', async (_, sessionKey: string) => {
     try {
       if (!sessionKey || !sessionKey.startsWith('agent:')) {
@@ -2737,36 +2777,31 @@ function registerSessionHandlers(): void {
         resolvedSrcPath = join(sessionsDir, uuidFileName!);
       }
 
-      const dstPath = resolvedSrcPath.replace(/\.jsonl$/, '.deleted.jsonl');
+      let sourceExists = true;
       logger.info(`[session:delete] file: ${resolvedSrcPath}`);
 
-      // ── Step 2: rename the JSONL file ──
       try {
         await fsP.access(resolvedSrcPath);
-        await fsP.rename(resolvedSrcPath, dstPath);
-        logger.info(`[session:delete] Renamed ${resolvedSrcPath} → ${dstPath}`);
       } catch (e) {
-        logger.warn(`[session:delete] Could not rename file: ${String(e)}`);
+        sourceExists = false;
+        logger.warn(`[session:delete] Transcript already missing: ${String(e)}`);
       }
 
-      // ── Step 3: remove the entry from sessions.json ──
-      try {
-        // Re-read to avoid race conditions
-        const raw2 = await fsP.readFile(sessionsJsonPath, 'utf8');
-        const json2 = JSON.parse(raw2) as Record<string, unknown>;
+      const originalSessionsJson = JSON.parse(JSON.stringify(sessionsJson)) as Record<string, unknown>;
+      removeSessionEntry(sessionsJson, sessionKey);
+      await writeSessionStoreJson(sessionsJsonPath, sessionsJson);
+      logger.info(`[session:delete] Removed "${sessionKey}" from sessions.json`);
 
-        if (Array.isArray(json2.sessions)) {
-          json2.sessions = (json2.sessions as Array<Record<string, unknown>>)
-            .filter((s) => s.key !== sessionKey && s.sessionKey !== sessionKey);
-        } else if (json2[sessionKey]) {
-          delete json2[sessionKey];
+      if (sourceExists) {
+        const dstPath = await resolveDeletedTranscriptPath(resolvedSrcPath);
+        try {
+          await fsP.rename(resolvedSrcPath, dstPath);
+          logger.info(`[session:delete] Renamed ${resolvedSrcPath} -> ${dstPath}`);
+        } catch (e) {
+          logger.warn(`[session:delete] Could not rename file; restoring sessions.json: ${String(e)}`);
+          await writeSessionStoreJson(sessionsJsonPath, originalSessionsJson);
+          return { success: false, error: `Could not delete transcript: ${String(e)}` };
         }
-
-        await fsP.writeFile(sessionsJsonPath, JSON.stringify(json2, null, 2), 'utf8');
-        logger.info(`[session:delete] Removed "${sessionKey}" from sessions.json`);
-      } catch (e) {
-        logger.warn(`[session:delete] Could not update sessions.json: ${String(e)}`);
-        // Non-fatal — JSONL rename already done
       }
 
       return { success: true };

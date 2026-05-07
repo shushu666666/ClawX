@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IncomingMessage, ServerResponse } from 'http';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -997,6 +997,77 @@ describe('handleSessionRoutes', () => {
         'agent:main:session-2': { pinned: undefined, pinOrder: undefined },
       },
     });
+  });
+
+  it('deletes a session without overwriting an existing deleted transcript', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        'agent:main:session-delete': {
+          sessionId: 'session-delete',
+          sessionFile: join(sessionsDir, 'session-delete.jsonl'),
+        },
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(join(sessionsDir, 'session-delete.jsonl'), 'live transcript', 'utf8');
+    await writeFile(join(sessionsDir, 'session-delete.deleted.jsonl'), 'older delete', 'utf8');
+    parseJsonBodyMock.mockResolvedValueOnce({
+      sessionKey: 'agent:main:session-delete',
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/delete'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, { success: true });
+    const stored = JSON.parse(await readFile(join(sessionsDir, 'sessions.json'), 'utf8')) as Record<string, unknown>;
+    expect(stored['agent:main:session-delete']).toBeUndefined();
+    await expect(readFile(join(sessionsDir, 'session-delete.deleted.jsonl'), 'utf8')).resolves.toBe('older delete');
+    await expect(readFile(join(sessionsDir, 'session-delete.jsonl'), 'utf8')).rejects.toThrow();
+
+    const deletedFiles = (await readdir(sessionsDir))
+      .filter((fileName) => fileName.startsWith('session-delete.jsonl.deleted.'));
+    expect(deletedFiles).toHaveLength(1);
+    await expect(readFile(join(sessionsDir, deletedFiles[0]!), 'utf8')).resolves.toBe('live transcript');
+  });
+
+  it('removes a session index entry when its transcript is already missing', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        'agent:main:session-missing-file': {
+          sessionId: 'session-missing-file',
+          sessionFile: join(sessionsDir, 'session-missing-file.jsonl'),
+        },
+      }, null, 2),
+      'utf8',
+    );
+    parseJsonBodyMock.mockResolvedValueOnce({
+      sessionKey: 'agent:main:session-missing-file',
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/delete'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, { success: true });
+    const stored = JSON.parse(await readFile(join(sessionsDir, 'sessions.json'), 'utf8')) as Record<string, unknown>;
+    expect(stored['agent:main:session-missing-file']).toBeUndefined();
   });
 
   it('lists archived sessions from the dedicated archive route', async () => {
