@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
+  Loader2,
   RefreshCw,
   Copy,
 } from 'lucide-react';
@@ -77,6 +78,7 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
     setProxyAllServer,
     setProxyBypassRules,
     devModeUnlocked,
+    devModeSaving,
     setDevModeUnlocked,
     telemetryEnabled,
     setTelemetryEnabled,
@@ -713,11 +715,23 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
                     {t('advanced.devModeDesc')}
                   </p>
                 </div>
-                <Switch
-                  checked={devModeUnlocked}
-                  onCheckedChange={setDevModeUnlocked}
-                  data-testid="settings-dev-mode-switch"
-                />
+                <div className="flex items-center gap-3">
+                  {devModeSaving && (
+                    <span
+                      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+                      data-testid="settings-dev-mode-saving"
+                    >
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      {t('advanced.devModeSaving')}
+                    </span>
+                  )}
+                  <Switch
+                    checked={devModeUnlocked}
+                    disabled={devModeSaving}
+                    onCheckedChange={setDevModeUnlocked}
+                    data-testid="settings-dev-mode-switch"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center justify-between">

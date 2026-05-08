@@ -523,6 +523,7 @@
     },
     "devMode": "Developer Mode",
     "devModeDesc": "Show developer tools and shortcuts",
+    "devModeSaving": "Applying",
     "chatProcessDisplay": "Chat process hints",
     "chatProcessDisplayDesc": "Control whether tool execution and read-process cards appear in the conversation.",
     "dreamMode": "Dream Mode",

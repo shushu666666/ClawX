@@ -32,6 +32,7 @@ type UpdateChannel = 'stable' | 'beta' | 'dev';
 export type ChatProcessDisplayMode = 'all' | 'files' | 'hidden';
 export type AssistantMessageStyle = 'bubble' | 'stream';
 export type GuideSeenVersions = Record<string, number>;
+const DEV_MODE_SAVING_MIN_MS = 300;
 
 interface SettingsState {
   // General
@@ -74,6 +75,7 @@ interface SettingsState {
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   devModeUnlocked: boolean;
+  devModeSaving: boolean;
   guideSeenVersions: GuideSeenVersions;
 
   // Setup
@@ -155,6 +157,7 @@ const defaultSettings = {
   sidebarCollapsed: false,
   sidebarWidth: 256,
   devModeUnlocked: false,
+  devModeSaving: false,
   guideSeenVersions: {} as GuideSeenVersions,
   setupComplete: false,
 };
@@ -386,11 +389,22 @@ export const useSettingsStore = create<SettingsState>()(
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       setSidebarWidth: (sidebarWidth) => set({ sidebarWidth }),
       setDevModeUnlocked: (devModeUnlocked) => {
-        set({ devModeUnlocked });
-        void hostApiFetch('/api/settings/devModeUnlocked', {
-          method: 'PUT',
-          body: JSON.stringify({ value: devModeUnlocked }),
-        }).catch(() => { });
+        const startedAt = Date.now();
+        set({ devModeSaving: true });
+        setTimeout(() => {
+          set({ devModeUnlocked });
+          void hostApiFetch('/api/settings/devModeUnlocked', {
+            method: 'PUT',
+            body: JSON.stringify({ value: devModeUnlocked }),
+          })
+            .catch(() => { })
+            .finally(() => {
+              const remainingMs = Math.max(0, DEV_MODE_SAVING_MIN_MS - (Date.now() - startedAt));
+              setTimeout(() => {
+                set({ devModeSaving: false });
+              }, remainingMs);
+            });
+        }, 0);
       },
       markGuideSeen: (guideId, version) => {
         const normalizedGuideId = guideId.trim();
@@ -413,6 +427,7 @@ export const useSettingsStore = create<SettingsState>()(
       merge: (persistedState, currentState) => ({
         ...currentState,
         ...(persistedState as Partial<SettingsState> | undefined),
+        devModeSaving: false,
       }),
     }
   )

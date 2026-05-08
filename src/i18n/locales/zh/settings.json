@@ -523,6 +523,7 @@
     },
     "devMode": "开发者模式",
     "devModeDesc": "显示开发者工具和快捷方式",
+    "devModeSaving": "正在应用",
     "chatProcessDisplay": "聊天过程提示",
     "chatProcessDisplayDesc": "控制对话中的工具执行、读取等过程提示卡片是否显示。",
     "chatFontScale": "聊天字号",
