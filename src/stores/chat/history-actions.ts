@@ -2,6 +2,7 @@ import { invokeIpc } from '@/lib/api-client';
 import { hostApiFetch } from '@/lib/host-api';
 import { sanitizeInboundUserText } from '../../../shared/inbound-user-text';
 import {
+  CHAT_HISTORY_DEFAULT_LIMIT,
   CHAT_HISTORY_RPC_TIMEOUT_MS,
   appendAssistantMessage,
   clearHistoryPoll,
@@ -43,9 +44,10 @@ export function createHistoryActions(
   get: ChatGet,
 ): Pick<SessionHistoryActions, 'loadHistory'> {
   return {
-    loadHistory: async (quiet = false) => {
+    loadHistory: async (quiet = false, options?: { loadMore?: boolean }) => {
       const currentState = get();
       const { currentSessionKey } = currentState;
+      const loadMore = options?.loadMore === true;
       const shouldSkipUnusedDraftHydration = (
         currentSessionKey.includes(':session-')
         && !currentState.sessions.some((session) => session.key === currentSessionKey)
@@ -54,7 +56,14 @@ export function createHistoryActions(
       if (shouldSkipUnusedDraftHydration) {
         return;
       }
-      if (!quiet) set({ loading: true, error: null });
+      if (loadMore && currentState.loadingMoreHistory) return;
+      if (loadMore && !currentState.hasMoreHistory) return;
+
+      if (loadMore) {
+        set({ loadingMoreHistory: true });
+      } else if (!quiet) {
+        set({ loading: true, error: null, historyCursor: null, hasMoreHistory: false });
+      }
 
       const isCurrentSession = () => get().currentSessionKey === currentSessionKey;
       const getPreviewMergeKey = (message: RawMessage): string => (
@@ -210,7 +219,7 @@ export function createHistoryActions(
         });
       };
 
-      const applyLoadedMessages = (rawMessages: RawMessage[], thinkingLevel: string | null) => {
+      const applyLoadedMessages = (rawMessages: RawMessage[], thinkingLevel: string | null, isLoadMore = false) => {
         if (!isCurrentSession()) return;
         // Before filtering: attach images/files from tool_result messages to the next assistant message
         const messagesWithToolImages = enrichWithToolResultFiles(rawMessages);
@@ -218,6 +227,23 @@ export function createHistoryActions(
         const filteredMessages = normalizedMessages.filter((msg) => !isToolResultRole(msg.role) && !isInternalMessage(msg));
         // Restore file attachments for user/assistant messages (from cache + text patterns)
         const enrichedMessages = enrichWithCachedImages(filteredMessages);
+
+        // LoadMore: prepend older messages before current ones
+        if (isLoadMore) {
+          const existingIds = new Set(get().messages.map((m) => m.id).filter(Boolean));
+          const newMessages = enrichedMessages.filter((m) => !m.id || !existingIds.has(m.id));
+          set((state) => ({
+            messages: [...newMessages, ...state.messages],
+            loadingMoreHistory: false,
+          }));
+          loadMissingPreviews(newMessages, currentSessionKey).then((updated) => {
+            if (!isCurrentSession() || !updated) return;
+            set((state) => ({
+              messages: mergeHydratedMessages(state.messages, newMessages),
+            }));
+          });
+          return;
+        }
 
         // Preserve the optimistic user message during an active send.
         // The Gateway may not include the user's message in chat.history
@@ -368,34 +394,114 @@ export function createHistoryActions(
       };
 
       try {
-        const result = await invokeIpc(
-          'gateway:rpc',
-          'chat.history',
-          { sessionKey: currentSessionKey, limit: 200 },
-          CHAT_HISTORY_RPC_TIMEOUT_MS,
-        ) as { success: boolean; result?: Record<string, unknown>; error?: string };
+        const cursor = loadMore ? currentState.historyCursor : null;
+        const limit = CHAT_HISTORY_DEFAULT_LIMIT;
 
-        if (result.success && result.result) {
-          const data = result.result;
-          let rawMessages = Array.isArray(data.messages) ? data.messages as RawMessage[] : [];
-          const thinkingLevel = data.thinkingLevel ? String(data.thinkingLevel) : null;
-          if (rawMessages.length === 0 && isCronSessionKey(currentSessionKey)) {
-            rawMessages = await loadCronFallbackMessages(currentSessionKey, 200);
+        const hostApiResult = await hostApiFetch<{
+          success: boolean;
+          resolved?: boolean;
+          messages?: RawMessage[];
+          thinkingLevel?: string | null;
+          cursor?: string | null;
+          hasMore?: boolean;
+          error?: string;
+        }>('/api/sessions/history', {
+          method: 'POST',
+          body: JSON.stringify({
+            sessionKey: currentSessionKey,
+            limit,
+            cursor,
+          }),
+        });
+
+        if (hostApiResult?.success && hostApiResult.resolved !== false) {
+          const rawMessages = Array.isArray(hostApiResult.messages) ? hostApiResult.messages : [];
+          const thinkingLevel = hostApiResult.thinkingLevel ? String(hostApiResult.thinkingLevel) : null;
+          const nextCursor = hostApiResult.cursor ?? null;
+          const hasMore = hostApiResult.hasMore ?? false;
+          const hostHistoryHasUsablePage = rawMessages.length > 0 || hasMore || loadMore;
+
+          if (!hostHistoryHasUsablePage && !loadMore && !isCronSessionKey(currentSessionKey)) {
+            const result = await invokeIpc(
+              'gateway:rpc',
+              'chat.history',
+              { sessionKey: currentSessionKey, limit, cursor },
+              CHAT_HISTORY_RPC_TIMEOUT_MS,
+            ) as { success: boolean; result?: Record<string, unknown>; error?: string };
+            if (result.success && result.result) {
+              const data = result.result;
+              const gatewayMessages = Array.isArray(data.messages) ? data.messages as RawMessage[] : [];
+              const gatewayThinkingLevel = data.thinkingLevel ? String(data.thinkingLevel) : null;
+              const gatewayCursor = typeof data.cursor === 'string' ? data.cursor : null;
+              const gatewayHasMore = data.hasMore === true;
+              applyLoadedMessages(gatewayMessages, gatewayThinkingLevel, loadMore);
+              set({
+                historyCursor: gatewayCursor,
+                hasMoreHistory: gatewayHasMore,
+                loadingMoreHistory: false,
+                loading: false,
+              });
+              return;
+            }
           }
-          applyLoadedMessages(rawMessages, thinkingLevel);
-        } else {
-          const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, 200);
-          if (fallbackMessages.length > 0) {
-            applyLoadedMessages(fallbackMessages, null);
+
+          if (rawMessages.length === 0 && !loadMore && isCronSessionKey(currentSessionKey)) {
+            const cronMessages = await loadCronFallbackMessages(currentSessionKey, limit);
+            if (cronMessages.length > 0) {
+              applyLoadedMessages(cronMessages, null, loadMore);
+              set({ historyCursor: null, hasMoreHistory: false, loadingMoreHistory: false, loading: false });
+            } else {
+              applyLoadFailure(null);
+            }
           } else {
-            applyLoadFailure(result.error || 'Failed to load chat history');
+            applyLoadedMessages(rawMessages, thinkingLevel, loadMore);
+            set({
+              historyCursor: nextCursor,
+              hasMoreHistory: hasMore,
+              loadingMoreHistory: false,
+              loading: false,
+            });
+          }
+        } else {
+          const result = await invokeIpc(
+            'gateway:rpc',
+            'chat.history',
+            { sessionKey: currentSessionKey, limit, cursor },
+            CHAT_HISTORY_RPC_TIMEOUT_MS,
+          ) as { success: boolean; result?: Record<string, unknown>; error?: string };
+
+          if (result.success && result.result) {
+            const data = result.result;
+            let rawMessages = Array.isArray(data.messages) ? data.messages as RawMessage[] : [];
+            const thinkingLevel = data.thinkingLevel ? String(data.thinkingLevel) : null;
+            const nextCursor = typeof data.cursor === 'string' ? data.cursor : null;
+            const hasMore = data.hasMore === true;
+            if (rawMessages.length === 0 && isCronSessionKey(currentSessionKey)) {
+              rawMessages = await loadCronFallbackMessages(currentSessionKey, limit);
+            }
+            applyLoadedMessages(rawMessages, thinkingLevel, loadMore);
+            set({
+              historyCursor: nextCursor,
+              hasMoreHistory: hasMore,
+              loadingMoreHistory: false,
+              loading: false,
+            });
+          } else {
+            const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, limit);
+            if (fallbackMessages.length > 0) {
+              applyLoadedMessages(fallbackMessages, null, loadMore);
+              set({ historyCursor: null, hasMoreHistory: false, loadingMoreHistory: false, loading: false });
+            } else {
+              applyLoadFailure(result.error || 'Failed to load chat history');
+            }
           }
         }
       } catch (err) {
         console.warn('Failed to load chat history:', err);
-        const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, 200);
+        const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, CHAT_HISTORY_DEFAULT_LIMIT);
         if (fallbackMessages.length > 0) {
-          applyLoadedMessages(fallbackMessages, null);
+          applyLoadedMessages(fallbackMessages, null, loadMore);
+          set({ historyCursor: null, hasMoreHistory: false, loadingMoreHistory: false, loading: false });
         } else {
           applyLoadFailure(String(err));
         }

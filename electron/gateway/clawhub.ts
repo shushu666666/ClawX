@@ -918,7 +918,7 @@ export class ClawHubService {
                     return {
                         slug,
                         name: slug,
-                        version: 'latest', 
+                        version: 'latest',
                         description,
                         sourceId: source.id,
                         sourceLabel: source.label,
@@ -926,7 +926,7 @@ export class ClawHubService {
                 }
                 return null;
             });
-            
+
             const response = { results: results.filter((s): s is ClawHubSkillResult => s !== null) };
             await writeMarketplaceCache(cacheKey, response, {
                 ttlMs: MARKETPLACE_SEARCH_CACHE_TTL_MS,

@@ -81,6 +81,7 @@ vi.mock('@/lib/host-api', () => ({
 }));
 
 vi.mock('@/stores/chat/helpers', () => ({
+  CHAT_HISTORY_DEFAULT_LIMIT: 50,
   CHAT_HISTORY_RPC_TIMEOUT_MS: 60_000,
   appendAssistantMessage: (...args: unknown[]) => appendAssistantMessage(...args),
   clearHistoryPoll: (...args: unknown[]) => clearHistoryPoll(...args),
@@ -166,7 +167,9 @@ describe('chat history actions', () => {
     });
     const actions = createHistoryActions(h.set as never, h.get as never);
 
-    hostApiFetchMock.mockResolvedValueOnce({
+    hostApiFetchMock
+      .mockResolvedValueOnce({ success: true, resolved: true, messages: [] })
+      .mockResolvedValueOnce({
       messages: [
         {
           id: 'cron-meta-job-1',
@@ -181,12 +184,12 @@ describe('chat history actions', () => {
           timestamp: 1773281732751,
         },
       ],
-    });
+      });
 
     await actions.loadHistory();
 
     expect(hostApiFetchMock).toHaveBeenCalledWith(
-      '/api/cron/session-history?sessionKey=agent%3Amain%3Acron%3Ajob-1&limit=200',
+      '/api/cron/session-history?sessionKey=agent%3Amain%3Acron%3Ajob-1&limit=50',
     );
     expect(h.read().messages.map((message) => message.content)).toEqual([
       'Drink water 💧',
@@ -204,7 +207,7 @@ describe('chat history actions', () => {
 
     await actions.loadHistory();
 
-    expect(hostApiFetchMock).not.toHaveBeenCalled();
+    expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/history', expect.any(Object));
     expect(h.read().messages).toEqual([]);
     expect(h.read().loading).toBe(false);
   });
@@ -349,7 +352,7 @@ describe('chat history actions', () => {
   it('drops stale history results after the user switches sessions', async () => {
     const { createHistoryActions } = await import('@/stores/chat/history-actions');
     let resolveHistory: ((value: unknown) => void) | null = null;
-    invokeIpcMock.mockImplementationOnce(() => new Promise((resolve) => {
+    hostApiFetchMock.mockImplementationOnce(() => new Promise((resolve) => {
       resolveHistory = resolve;
     }));
 
@@ -378,15 +381,14 @@ describe('chat history actions', () => {
     });
     resolveHistory?.({
       success: true,
-      result: {
-        messages: [
-          {
-            role: 'assistant',
-            content: 'stale session a content',
-            timestamp: 1773281734,
-          },
-        ],
-      },
+      resolved: true,
+      messages: [
+        {
+          role: 'assistant',
+          content: 'stale session a content',
+          timestamp: 1773281734,
+        },
+      ],
     });
 
     await loadPromise;

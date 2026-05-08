@@ -43,6 +43,7 @@ import { validateMessageArray } from '../utils/messageValidation';
 import { buildCronSessionHistoryPath, isCronSessionKey } from './chat/cron-session-utils';
 import {
   CHAT_HISTORY_LABEL_PREFETCH_LIMIT,
+  CHAT_HISTORY_DEFAULT_LIMIT,
   CHAT_HISTORY_RPC_TIMEOUT_MS,
   createAssistantDeltaSnapshot,
   createDeltaFlushScheduler,
@@ -93,14 +94,11 @@ type ChatStoreSet = (
 
 type SessionViewSnapshot = Pick<
   ChatState,
-  | 'messages'
   | 'loading'
   | 'error'
   | 'sessionNotice'
   | 'sending'
   | 'activeRunId'
-  | 'streamingText'
-  | 'streamingMessage'
   | 'streamingTools'
   | 'sendStage'
   | 'pendingFinal'
@@ -165,18 +163,16 @@ const _noResponseRecoveryStartedAt = new Map<string, number>();
 const _sessionAutoLabelRequestsInFlight = new Map<string, Promise<string | null>>();
 const _runtimePatchedAgentModels = new Map<string, string | null>();
 const _runtimeAgentModelSyncInFlight = new Map<string, Promise<void>>();
-const SESSION_VIEW_STORAGE_PREFIX = 'clawx:chat-session-view:v1:';
+const SESSION_VIEW_STORAGE_PREFIX = 'clawx:chat-session-view:v2:';
+const LEGACY_SESSION_VIEW_STORAGE_PREFIX = 'clawx:chat-session-view:v1:';
 const SESSION_VIEW_STORAGE_TTL_MS = 2 * 60 * 60_000;
 
 const EMPTY_SESSION_VIEW_SNAPSHOT: SessionViewSnapshot = {
-  messages: [],
   loading: false,
   error: null,
   sessionNotice: null,
   sending: false,
   activeRunId: null,
-  streamingText: '',
-  streamingMessage: null,
   streamingTools: [],
   sendStage: null,
   pendingFinal: false,
@@ -185,19 +181,30 @@ const EMPTY_SESSION_VIEW_SNAPSHOT: SessionViewSnapshot = {
   thinkingLevel: null,
 };
 
-type PersistedSessionViewSnapshot = {
+type PersistedSessionViewSnapshotV2 = {
   savedAt: number;
-  snapshot: SessionViewSnapshot;
+  v: 2;
+  sessionKey: string;
+  lastUserMessageAt: number | null;
+  sending: boolean;
+  activeRunId: string | null;
+  error: string | null;
+  pendingFinal: boolean;
+  thinkingLevel: string | null;
+  sendStage: ChatState['sendStage'];
 };
 
-let pendingDeltaMessages: RawMessage[] = [];
+let pendingDeltaMessage: RawMessage | null = null;
 let pendingDeltaUpdates: ToolStatus[] = [];
 let pendingDeltaClearError = false;
 const _deltaFlushScheduleState: DeltaFlushScheduleState = {
   handle: null,
   usesAnimationFrame: false,
+  lastFlushAt: 0,
+  pendingEventCount: 0,
+  adaptiveWindowMs: 100,
 };
-const { cancelPendingDeltaFlush, scheduleDeltaFlush } = createDeltaFlushScheduler(_deltaFlushScheduleState);
+const { cancelPendingDeltaFlush, scheduleDeltaFlush, recordIncomingEvent } = createDeltaFlushScheduler(_deltaFlushScheduleState);
 let pendingFinalRecoveryHandle: ReturnType<typeof setTimeout> | null = null;
 let pendingDeltaSnapshotSeq = 0;
 const PENDING_FINAL_RECOVERY_DELAY_MS = 8_000;
@@ -305,13 +312,6 @@ function queueAutoSessionLabelPersistence(
   });
 }
 
-function cloneMessage(message: RawMessage): RawMessage {
-  return {
-    ...message,
-    _attachedFiles: cloneAttachedFiles(message._attachedFiles),
-  };
-}
-
 function cloneToolStatuses(tools: ToolStatus[]): ToolStatus[] {
   return tools.map((tool) => ({ ...tool }));
 }
@@ -357,10 +357,6 @@ function cloneSessionViewSnapshot(snapshot: SessionViewSnapshot): SessionViewSna
   return {
     ...snapshot,
     sessionNotice: snapshot.sessionNotice ? { ...snapshot.sessionNotice } : null,
-    messages: snapshot.messages.map(cloneMessage),
-    streamingMessage: snapshot.streamingMessage && typeof snapshot.streamingMessage === 'object'
-      ? { ...(snapshot.streamingMessage as Record<string, unknown>) }
-      : snapshot.streamingMessage,
     streamingTools: cloneToolStatuses(snapshot.streamingTools),
     sendStage: snapshot.sendStage,
     pendingToolImages: cloneAttachedFiles(snapshot.pendingToolImages) ?? [],
@@ -370,14 +366,11 @@ function cloneSessionViewSnapshot(snapshot: SessionViewSnapshot): SessionViewSna
 function buildSessionViewSnapshot(
   state: Pick<
     ChatState,
-    | 'messages'
     | 'loading'
     | 'error'
     | 'sessionNotice'
     | 'sending'
     | 'activeRunId'
-    | 'streamingText'
-    | 'streamingMessage'
     | 'streamingTools'
     | 'sendStage'
     | 'pendingFinal'
@@ -387,14 +380,11 @@ function buildSessionViewSnapshot(
   >,
 ): SessionViewSnapshot {
   return cloneSessionViewSnapshot({
-    messages: state.messages,
     loading: state.loading,
     error: state.error,
     sessionNotice: state.sessionNotice,
     sending: state.sending,
     activeRunId: state.activeRunId,
-    streamingText: state.streamingText,
-    streamingMessage: state.streamingMessage,
     streamingTools: state.streamingTools,
     sendStage: state.sendStage,
     pendingFinal: state.pendingFinal,
@@ -413,29 +403,44 @@ function canUseSessionViewStorage(): boolean {
 }
 
 function hasRecoverableSessionView(snapshot: SessionViewSnapshot): boolean {
-  if (snapshot.messages.length === 0) return false;
-  if (
-    snapshot.sending
-    || snapshot.pendingFinal
-    || snapshot.streamingMessage != null
-    || (typeof snapshot.streamingText === 'string' && snapshot.streamingText.trim().length > 0)
-  ) {
-    return true;
-  }
-  const lastUserIndex = findLastUserMessageIndex(snapshot.messages);
-  return lastUserIndex >= 0 && snapshot.messages.slice(lastUserIndex + 1).some((message) => message.role === 'assistant');
+  return snapshot.sending || snapshot.pendingFinal || snapshot.lastUserMessageAt != null;
 }
 
 function persistSessionView(sessionKey: string, snapshot: SessionViewSnapshot): void {
   if (!sessionKey || !canUseSessionViewStorage() || !hasRecoverableSessionView(snapshot)) return;
   try {
-    const payload: PersistedSessionViewSnapshot = {
+    const payload: PersistedSessionViewSnapshotV2 = {
       savedAt: Date.now(),
-      snapshot,
+      v: 2,
+      sessionKey,
+      lastUserMessageAt: snapshot.lastUserMessageAt,
+      sending: snapshot.sending,
+      activeRunId: snapshot.activeRunId,
+      error: snapshot.error,
+      pendingFinal: snapshot.pendingFinal,
+      thinkingLevel: snapshot.thinkingLevel,
+      sendStage: snapshot.sendStage,
     };
     window.localStorage.setItem(getSessionViewStorageKey(sessionKey), JSON.stringify(payload));
+    window.localStorage.removeItem(`${LEGACY_SESSION_VIEW_STORAGE_PREFIX}${sessionKey}`);
   } catch {
     // Ignore storage quota / serialization failures; the in-memory snapshot still works.
+  }
+}
+
+function cleanupLegacySessionViewStorage(): void {
+  if (!canUseSessionViewStorage()) return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key?.startsWith(LEGACY_SESSION_VIEW_STORAGE_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((key) => window.localStorage.removeItem(key));
+  } catch {
+    // Ignore storage cleanup failures.
   }
 }
 
@@ -444,13 +449,25 @@ function readPersistedSessionView(sessionKey: string): SessionViewSnapshot | nul
   try {
     const raw = window.localStorage.getItem(getSessionViewStorageKey(sessionKey));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedSessionViewSnapshot>;
+    const parsed = JSON.parse(raw) as Partial<PersistedSessionViewSnapshotV2>;
     if (typeof parsed.savedAt !== 'number' || Date.now() - parsed.savedAt > SESSION_VIEW_STORAGE_TTL_MS) {
       window.localStorage.removeItem(getSessionViewStorageKey(sessionKey));
       return null;
     }
-    if (!parsed.snapshot || typeof parsed.snapshot !== 'object') return null;
-    return cloneSessionViewSnapshot(parsed.snapshot as SessionViewSnapshot);
+    if (parsed.v !== 2) {
+      window.localStorage.removeItem(getSessionViewStorageKey(sessionKey));
+      return null;
+    }
+    return cloneSessionViewSnapshot({
+      ...EMPTY_SESSION_VIEW_SNAPSHOT,
+      sending: parsed.sending === true,
+      activeRunId: typeof parsed.activeRunId === 'string' ? parsed.activeRunId : null,
+      error: typeof parsed.error === 'string' ? parsed.error : null,
+      pendingFinal: parsed.pendingFinal === true,
+      lastUserMessageAt: typeof parsed.lastUserMessageAt === 'number' ? parsed.lastUserMessageAt : null,
+      thinkingLevel: typeof parsed.thinkingLevel === 'string' ? parsed.thinkingLevel : null,
+      sendStage: parsed.sendStage ?? null,
+    });
   } catch {
     return null;
   }
@@ -458,12 +475,12 @@ function readPersistedSessionView(sessionKey: string): SessionViewSnapshot | nul
 
 function readMatchingPersistedSessionView(messages: RawMessage[]): SessionViewSnapshot | null {
   if (!canUseSessionViewStorage()) return null;
+  cleanupLegacySessionViewStorage();
   const lastUserIndex = findLastUserMessageIndex(messages);
   if (lastUserIndex < 0) return null;
   const loadedUser = messages[lastUserIndex];
-  const loadedUserText = getComparableMessageText(loadedUser);
   const loadedUserMs = typeof loadedUser.timestamp === 'number' ? toMs(loadedUser.timestamp) : 0;
-  let best: PersistedSessionViewSnapshot | null = null;
+  let best: PersistedSessionViewSnapshotV2 | null = null;
 
   try {
     for (let index = 0; index < window.localStorage.length; index += 1) {
@@ -471,28 +488,30 @@ function readMatchingPersistedSessionView(messages: RawMessage[]): SessionViewSn
       if (!key?.startsWith(SESSION_VIEW_STORAGE_PREFIX)) continue;
       const raw = window.localStorage.getItem(key);
       if (!raw) continue;
-      const parsed = JSON.parse(raw) as Partial<PersistedSessionViewSnapshot>;
+      const parsed = JSON.parse(raw) as Partial<PersistedSessionViewSnapshotV2>;
       if (typeof parsed.savedAt !== 'number' || Date.now() - parsed.savedAt > SESSION_VIEW_STORAGE_TTL_MS) continue;
-      if (!parsed.snapshot || typeof parsed.snapshot !== 'object') continue;
-      const snapshot = cloneSessionViewSnapshot(parsed.snapshot as SessionViewSnapshot);
-      if (!hasRecoverableSessionView(snapshot)) continue;
-      const snapshotLastUserIndex = findLastUserMessageIndex(snapshot.messages);
-      if (snapshotLastUserIndex < 0) continue;
-      const snapshotUser = snapshot.messages[snapshotLastUserIndex];
-      const snapshotUserText = getComparableMessageText(snapshotUser);
-      const snapshotUserMs = typeof snapshotUser.timestamp === 'number' ? toMs(snapshotUser.timestamp) : 0;
-      const textMatches = loadedUserText.length > 0 && snapshotUserText === loadedUserText;
+      if (parsed.v !== 2) continue;
+      const snapshotUserMs = typeof parsed.lastUserMessageAt === 'number' ? toMs(parsed.lastUserMessageAt) : 0;
       const timeMatches = loadedUserMs > 0 && snapshotUserMs > 0 && Math.abs(loadedUserMs - snapshotUserMs) < 60_000;
-      if (!textMatches && !timeMatches) continue;
+      if (!timeMatches) continue;
       if (!best || parsed.savedAt > best.savedAt) {
-        best = { savedAt: parsed.savedAt, snapshot };
+        best = parsed as PersistedSessionViewSnapshotV2;
       }
     }
   } catch {
     return null;
   }
 
-  return best ? cloneSessionViewSnapshot(best.snapshot) : null;
+  return best ? cloneSessionViewSnapshot({
+    ...EMPTY_SESSION_VIEW_SNAPSHOT,
+    sending: best.sending === true,
+    activeRunId: typeof best.activeRunId === 'string' ? best.activeRunId : null,
+    error: typeof best.error === 'string' ? best.error : null,
+    pendingFinal: best.pendingFinal === true,
+    lastUserMessageAt: typeof best.lastUserMessageAt === 'number' ? best.lastUserMessageAt : null,
+    thinkingLevel: typeof best.thinkingLevel === 'string' ? best.thinkingLevel : null,
+    sendStage: best.sendStage ?? null,
+  }) : null;
 }
 
 function clearPersistedSessionView(sessionKey: string): void {
@@ -508,14 +527,11 @@ function cacheSessionView(
   state: Pick<
     ChatState,
     | 'currentSessionKey'
-    | 'messages'
     | 'loading'
     | 'error'
     | 'sessionNotice'
     | 'sending'
     | 'activeRunId'
-    | 'streamingText'
-    | 'streamingMessage'
     | 'streamingTools'
     | 'sendStage'
     | 'pendingFinal'
@@ -543,7 +559,7 @@ function restoreSessionView(sessionKey: string): SessionViewSnapshot {
 }
 
 function resetPendingDeltaState(): void {
-  pendingDeltaMessages = [];
+  pendingDeltaMessage = null;
   pendingDeltaUpdates = [];
   pendingDeltaClearError = false;
 }
@@ -571,11 +587,11 @@ function mergePendingDeltaUpdates(updates: ToolStatus[]): void {
 }
 
 function flushPendingDelta(set: ChatStoreSet): void {
-  if (pendingDeltaMessages.length === 0 && pendingDeltaUpdates.length === 0 && !pendingDeltaClearError) {
+  if (!pendingDeltaMessage && pendingDeltaUpdates.length === 0 && !pendingDeltaClearError) {
     return;
   }
 
-  const nextMessages = pendingDeltaMessages;
+  const nextMessage = pendingDeltaMessage;
   const nextUpdates = pendingDeltaUpdates;
   const shouldClearError = pendingDeltaClearError;
 
@@ -586,9 +602,7 @@ function flushPendingDelta(set: ChatStoreSet): void {
     let nextStreamingMessage = state.streamingMessage;
     let nextPersistedMessages = state.messages;
 
-    for (const nextMessage of nextMessages) {
-      if (!nextMessage || typeof nextMessage !== 'object') continue;
-
+    if (nextMessage && typeof nextMessage === 'object') {
       const currentStreamingAssistant = nextStreamingMessage
         && typeof nextStreamingMessage === 'object'
         && !isToolResultRole((nextStreamingMessage as RawMessage).role)
@@ -629,16 +643,36 @@ function flushPendingDelta(set: ChatStoreSet): void {
       }
 
       if (isToolResultRole(nextMessage.role)) {
-        continue;
+        return {
+          error: shouldClearError ? null : state.error,
+          sessionNotice: shouldClearError ? null : state.sessionNotice,
+          sendStage: nextUpdates.length > 0 ? 'running' : state.sendStage,
+          messages: nextPersistedMessages,
+          streamingMessage: nextStreamingMessage,
+          streamingTools: nextUpdates.length > 0
+            ? upsertToolStatuses(state.streamingTools, nextUpdates)
+            : state.streamingTools,
+        };
       }
       if (nextStreamingMessage && nextMessage.content === undefined) {
-        continue;
+        return {
+          error: shouldClearError ? null : state.error,
+          sessionNotice: shouldClearError ? null : state.sessionNotice,
+          sendStage: nextUpdates.length > 0 ? 'running' : state.sendStage,
+          messages: nextPersistedMessages,
+          streamingMessage: nextStreamingMessage,
+          streamingTools: nextUpdates.length > 0
+            ? upsertToolStatuses(state.streamingTools, nextUpdates)
+            : state.streamingTools,
+        };
       }
       nextStreamingMessage = nextMessage;
     }
 
     return {
       error: shouldClearError ? null : state.error,
+      sessionNotice: shouldClearError ? null : state.sessionNotice,
+      sendStage: nextMessage || nextUpdates.length > 0 ? 'running' : state.sendStage,
       messages: nextPersistedMessages,
       streamingMessage: nextStreamingMessage,
       streamingTools: nextUpdates.length > 0
@@ -945,93 +979,11 @@ function mergeRecoverableSessionView(
   if (!hasRecoverableSessionView(snapshot)) {
     return { messages: loadedMessages, recovered: false };
   }
-
-  const snapshotLastUserIndex = findLastUserMessageIndex(snapshot.messages);
-  if (snapshotLastUserIndex < 0) {
-    return { messages: loadedMessages, recovered: false };
-  }
-
-  const snapshotUser = snapshot.messages[snapshotLastUserIndex];
-  const snapshotUserMs = typeof snapshotUser.timestamp === 'number' ? toMs(snapshotUser.timestamp) : 0;
+  const snapshotUserMs = typeof snapshot.lastUserMessageAt === 'number' ? toMs(snapshot.lastUserMessageAt) : 0;
   if (snapshotUserMs && Date.now() - snapshotUserMs > SESSION_VIEW_STORAGE_TTL_MS) {
     return { messages: loadedMessages, recovered: false };
   }
-
-  const loadedUserIndex = (() => {
-    for (let index = loadedMessages.length - 1; index >= 0; index -= 1) {
-      const message = loadedMessages[index];
-      if (message.role !== 'user') continue;
-      if (snapshotUser.id && message.id === snapshotUser.id) return index;
-      const loadedText = getComparableMessageText(message);
-      const snapshotText = getComparableMessageText(snapshotUser);
-      if (snapshotText && loadedText === snapshotText) return index;
-      if (
-        snapshotUserMs
-        && typeof message.timestamp === 'number'
-        && Math.abs(toMs(message.timestamp) - snapshotUserMs) < 60_000
-      ) {
-        return index;
-      }
-    }
-    return -1;
-  })();
-
-  const loadedTurnTail = loadedUserIndex >= 0 ? loadedMessages.slice(loadedUserIndex + 1) : [];
-  const loadedHasAssistantAfterUser = loadedTurnTail.some((message) => (
-    message.role === 'assistant' && hasNonToolAssistantContent(message)
-  ));
-  const snapshotTurnMessages = snapshot.messages.slice(snapshotLastUserIndex);
-  const snapshotStreamingText = typeof snapshot.streamingText === 'string' ? snapshot.streamingText.trim() : '';
-  const snapshotHasAssistantAfterUser = snapshotTurnMessages.slice(1).some((message) => message.role === 'assistant')
-    || snapshot.streamingMessage != null
-    || snapshotStreamingText.length > 0;
-
-  if (!snapshotHasAssistantAfterUser) {
-    return { messages: loadedMessages, recovered: false };
-  }
-  if (loadedHasAssistantAfterUser) {
-    return { messages: loadedMessages, recovered: false };
-  }
-
-  const baseMessages = loadedUserIndex >= 0
-    ? loadedMessages
-    : [...loadedMessages, snapshotUser];
-  const missingMessages = snapshotTurnMessages
-    .slice(loadedUserIndex >= 0 ? 1 : 0)
-    .filter((message) => !messageExistsByIdentityOrText(baseMessages, message));
-
-  const streamingAssistant = snapshot.streamingMessage && typeof snapshot.streamingMessage === 'object'
-    ? snapshot.streamingMessage as RawMessage
-    : null;
-  const recoveredStreamingMessage = streamingAssistant
-    && !isToolResultRole(streamingAssistant.role)
-    && (streamingAssistant.role === 'assistant' || streamingAssistant.role === undefined)
-    && !messageExistsByIdentityOrText([...baseMessages, ...missingMessages], { ...streamingAssistant, role: 'assistant' })
-      ? {
-          ...streamingAssistant,
-          role: 'assistant' as const,
-          id: streamingAssistant.id || `recovered-stream-${Date.now()}`,
-          timestamp: streamingAssistant.timestamp ?? (snapshotUserMs ? (snapshotUserMs + 1) / 1000 : Date.now() / 1000),
-        }
-      : null;
-  const recoveredStreamingTextMessage = !recoveredStreamingMessage && snapshotStreamingText.length > 0
-    ? {
-        id: `recovered-stream-${Date.now()}`,
-        role: 'assistant' as const,
-        content: snapshotStreamingText,
-        timestamp: snapshotUserMs ? (snapshotUserMs + 1) / 1000 : Date.now() / 1000,
-      }
-    : null;
-
-  const recoveredAssistantMessage = recoveredStreamingMessage || recoveredStreamingTextMessage;
-  const merged = recoveredAssistantMessage
-    ? [...baseMessages, ...missingMessages, recoveredAssistantMessage]
-    : [...baseMessages, ...missingMessages];
-
-  return {
-    messages: merged,
-    recovered: merged.length !== loadedMessages.length,
-  };
+  return { messages: loadedMessages, recovered: false };
 }
 
 function schedulePendingFinalRecovery(
@@ -1774,23 +1726,28 @@ async function loadCronFallbackMessages(sessionKey: string, limit = 200): Promis
 
 async function loadLocalSessionHistory(
   sessionKey: string,
-  limit = 200,
-): Promise<{ resolved: boolean; messages: RawMessage[]; thinkingLevel: string | null }> {
+  limit = CHAT_HISTORY_DEFAULT_LIMIT,
+  cursor?: string | null,
+): Promise<{ resolved: boolean; messages: RawMessage[]; thinkingLevel: string | null; cursor: string | null; hasMore: boolean }> {
   try {
     const response = await hostApiFetch<{
       success?: boolean;
       resolved?: boolean;
       messages?: RawMessage[];
       thinkingLevel?: string | null;
+      cursor?: string | null;
+      hasMore?: boolean;
     }>('/api/sessions/history', {
       method: 'POST',
-      body: JSON.stringify({ sessionKey, limit }),
+      body: JSON.stringify({ sessionKey, limit, cursor: cursor ?? null }),
     });
 
     return {
       resolved: response?.resolved === true,
       messages: Array.isArray(response?.messages) ? response.messages : [],
       thinkingLevel: typeof response?.thinkingLevel === 'string' ? response.thinkingLevel : null,
+      cursor: typeof response?.cursor === 'string' ? response.cursor : null,
+      hasMore: response?.hasMore === true,
     };
   } catch (error) {
     console.warn('Failed to load local session history:', error);
@@ -1798,6 +1755,8 @@ async function loadLocalSessionHistory(
       resolved: false,
       messages: [],
       thinkingLevel: null,
+      cursor: null,
+      hasMore: false,
     };
   }
 }
@@ -2148,9 +2107,15 @@ function buildSessionSwitchPatch(
     sessionLastActivity: leavingEmpty
       ? clearSessionEntryFromMap(state.sessionLastActivity, state.currentSessionKey)
       : state.sessionLastActivity,
-    sessionRunningState: leavingEmpty
-      ? clearSessionEntryFromMap(syncedNextSessionRunningState, state.currentSessionKey)
-      : syncedNextSessionRunningState,
+	    sessionRunningState: leavingEmpty
+	      ? clearSessionEntryFromMap(syncedNextSessionRunningState, state.currentSessionKey)
+	      : syncedNextSessionRunningState,
+    historyCursor: null,
+    hasMoreHistory: false,
+    loadingMoreHistory: false,
+    messages: [],
+    streamingText: '',
+    streamingMessage: null,
     ...restoredView,
   };
 }
@@ -2586,6 +2551,8 @@ function shouldRecomputeActiveTurnBuffer(
 // ── Store ────────────────────────────────────────────────────────
 
 export const useChatStore = create<ChatState>((baseSet, get) => {
+  cleanupLegacySessionViewStorage();
+
   const set: ChatStoreSet = (partial, replace = false) => {
     baseSet((state) => {
       const patch = typeof partial === 'function' ? partial(state) : partial;
@@ -2615,6 +2582,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     | 'sendMessage'
     | 'abortRun'
     | 'handleChatEvent'
+    | 'handleChatEvents'
     | 'toggleThinking'
     | 'refresh'
     | 'clearError'
@@ -2625,12 +2593,15 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     | 'flushQueuedMessage'
     | 'clearQueuedMessage'
   > = {
-    messages: [],
-    loading: false,
-    error: null,
-    sessionNotice: null,
+	    messages: [],
+	    loading: false,
+	    error: null,
+	    sessionNotice: null,
+	    historyCursor: null,
+	    hasMoreHistory: false,
+	    loadingMoreHistory: false,
 
-    sending: false,
+	    sending: false,
     activeRunId: null,
     streamingText: '',
     streamingMessage: null,
@@ -2770,7 +2741,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     });
   },
 
-  loadSessions: async () => {
+  loadSessions: async (options?: { lite?: boolean }) => {
     const now = Date.now();
     if (_loadSessionsInFlight) {
       await _loadSessionsInFlight;
@@ -2790,11 +2761,11 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
             success: boolean;
             sessions?: Array<Record<string, unknown>>;
             previews?: Record<string, { firstUserMessage: string | null }>;
-          }>('/api/sessions/catalog');
+          }>(options?.lite ? '/api/sessions/list' : '/api/sessions/catalog');
           if (localCatalog?.success && Array.isArray(localCatalog.sessions)) {
             data = { sessions: localCatalog.sessions };
-            aggregatedPreviews = localCatalog.previews ?? {};
-            usedLocalCatalog = true;
+            aggregatedPreviews = options?.lite ? {} : localCatalog.previews ?? {};
+            usedLocalCatalog = !options?.lite;
           }
         } catch {
           // Fall back to the split local routes when the aggregate route is unavailable.
@@ -2975,7 +2946,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
             && !sessionLabelsAfterLoad[session.key]
           ));
           const shouldUseGatewayHistoryLabelPrefetch = false;
-          if (sessionsToLabel.length > 0) {
+          if (!options?.lite && sessionsToLabel.length > 0) {
             const labelsToPersist: Array<{ sessionKey: string; label: string }> = [];
             const missingPreviewSessionKeys = new Set<string>();
 
@@ -3165,12 +3136,15 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         activeRunId: null,
         error: null,
         sessionNotice: null,
-        pendingFinal: false,
-        lastUserMessageAt: null,
-        pendingToolImages: [],
-        currentSessionKey: next?.key ?? DEFAULT_SESSION_KEY,
-        currentAgentId: getAgentIdFromSessionKey(next?.key ?? DEFAULT_SESSION_KEY),
-      }));
+	        pendingFinal: false,
+	        lastUserMessageAt: null,
+	        pendingToolImages: [],
+	        historyCursor: null,
+	        hasMoreHistory: false,
+	        loadingMoreHistory: false,
+	        currentSessionKey: next?.key ?? DEFAULT_SESSION_KEY,
+	        currentAgentId: getAgentIdFromSessionKey(next?.key ?? DEFAULT_SESSION_KEY),
+	      }));
       if (next) {
         get().loadHistory();
       }
@@ -3235,9 +3209,12 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       sessionLastActivity: leavingEmpty
         ? Object.fromEntries(Object.entries(s.sessionLastActivity).filter(([k]) => k !== currentSessionKey))
         : s.sessionLastActivity,
-      messages: [],
-      loading: false,
-      streamingText: '',
+	      messages: [],
+	      loading: false,
+	      historyCursor: null,
+	      hasMoreHistory: false,
+	      loadingMoreHistory: false,
+	      streamingText: '',
       streamingMessage: null,
       streamingTools: [],
       activeRunId: null,
@@ -3399,9 +3376,10 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
 
   // ── Load chat history ──
 
-  loadHistory: async (quiet = false) => {
+  loadHistory: async (quiet = false, options?: { loadMore?: boolean }) => {
     const currentState = get();
     const { currentSessionKey } = currentState;
+    const loadMore = options?.loadMore === true;
     const shouldSkipUnusedDraftHydration = (
       currentSessionKey.includes(':session-')
       && isUnusedDraftSession(currentState, currentSessionKey)
@@ -3417,6 +3395,9 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       }
       return;
     }
+    if (loadMore && (currentState.loadingMoreHistory || !currentState.hasMoreHistory)) {
+      return;
+    }
     const existingLoad = _historyLoadInFlight.get(currentSessionKey);
     if (existingLoad) {
       await existingLoad.promise;
@@ -3426,17 +3407,24 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     }
 
     const lastLoadAt = _lastHistoryLoadAtBySession.get(currentSessionKey) || 0;
-    if (quiet && Date.now() - lastLoadAt < HISTORY_LOAD_MIN_INTERVAL_MS) {
+    if (!loadMore && quiet && Date.now() - lastLoadAt < HISTORY_LOAD_MIN_INTERVAL_MS) {
       return;
     }
 
-    if (!quiet) set({ error: null });
+    const cursor = loadMore ? currentState.historyCursor : null;
+    const historyLimit = CHAT_HISTORY_DEFAULT_LIMIT;
+
+    if (loadMore) {
+      set({ loadingMoreHistory: true });
+    } else if (!quiet) {
+      set({ error: null, historyCursor: null, hasMoreHistory: false });
+    }
 
     // Safety guard: if history loading takes too long, force loading to false
     // to prevent the UI from being stuck in a spinner forever.
     let loadingTimedOut = false;
     let loadingIndicatorTimer: ReturnType<typeof setTimeout> | null = null;
-    const loadingSafetyTimer = quiet ? null : setTimeout(() => {
+    const loadingSafetyTimer = quiet || loadMore ? null : setTimeout(() => {
       loadingTimedOut = true;
       set({ loading: false });
     }, 15_000);
@@ -3632,6 +3620,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           const hasMessages = state.messages.length > 0;
           return {
             loading: false,
+            loadingMoreHistory: false,
             error: !quiet && errorMessage ? errorMessage : state.error,
             ...(hasMessages ? {} : { messages: [] as RawMessage[] }),
           };
@@ -3878,7 +3867,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
                     streamingMessage: null,
                     streamingTools: recoveredSessionView.streamingTools,
                     pendingToolImages: recoveredSessionView.pendingToolImages,
-                    sessionNotice: recoveredSessionView.sessionNotice,
+                    ...(recoveredSessionView.sessionNotice ? { sessionNotice: recoveredSessionView.sessionNotice } : {}),
                     error: recoveredSessionView.error,
                   }
               : sm.shouldEnterHistoryPendingFinal
@@ -3979,7 +3968,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         });
       };
 
-      const applyLoadedMessages = (rawMessages: RawMessage[], thinkingLevel: string | null) => {
+      const applyLoadedMessages = (rawMessages: RawMessage[], thinkingLevel: string | null, isLoadMore = false) => {
       if (!isCurrentSession()) return;
 
       // 1. Validate
@@ -3989,6 +3978,34 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       const normalizedMessages = normalizeMessagePipeline(validated);
       const filteredMessages = filterMessagePipeline(normalizedMessages);
       const enrichedMessages = enrichCachedAttachments(filteredMessages, _imageCache);
+
+      if (isLoadMore) {
+        const existingKeys = new Set(get().messages.map((message) => (
+          message.id
+            ? `id:${message.id}`
+            : `content:${message.role}:${message.timestamp ?? ''}:${buildMessageContentKey(message.content)}`
+        )));
+        const olderMessages = enrichedMessages.filter((message) => {
+          const key = message.id
+            ? `id:${message.id}`
+            : `content:${message.role}:${message.timestamp ?? ''}:${buildMessageContentKey(message.content)}`;
+          if (existingKeys.has(key)) return false;
+          existingKeys.add(key);
+          return true;
+        });
+        set((state) => ({
+          messages: dedupeMessagePipeline([...olderMessages, ...state.messages]),
+          loadingMoreHistory: false,
+          loading: false,
+        }));
+        void loadMissingPreviews(olderMessages, currentSessionKey).then((updated) => {
+          if (!isCurrentSession() || !updated) return;
+          set((state) => ({
+            messages: mergeHydratedMessages(state.messages, olderMessages),
+          }));
+        });
+        return;
+      }
 
       // 3. Observe history state
       const userMsgAt = get().lastUserMessageAt;
@@ -4011,12 +4028,14 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         recoveredSessionView = readMatchingPersistedSessionView(finalMessages) ?? recoveredSessionView;
       }
       const recoveredMerge = mergeRecoverableSessionView(finalMessages, recoveredSessionView);
-      const restoredViewStillWaiting = recoveredMerge.recovered
+      const restoredViewStillWaiting = (
+        recoveredMerge.recovered
+        || hasRecoverableSessionView(recoveredSessionView)
+      )
+        && !get().sending
         && (
           recoveredSessionView.sending
           || recoveredSessionView.pendingFinal
-          || recoveredSessionView.streamingMessage != null
-          || (typeof recoveredSessionView.streamingText === 'string' && recoveredSessionView.streamingText.trim().length > 0)
         )
         && !observations.loadedHistoryHasSettledAssistant
         && !observations.loadedHistoryHasOrderedAssistantAfterUser;
@@ -4043,62 +4062,83 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
 
       let localHistoryFallback: Awaited<ReturnType<typeof loadLocalSessionHistory>> | null = null;
 
-      try {
-        const stateBeforeHistoryLoad = get();
-        const shouldTryLocalSessionHistory = !isCronSessionKey(currentSessionKey)
-          && (!stateBeforeHistoryLoad.sending || quiet);
-        if (shouldTryLocalSessionHistory) {
-          const localHistory = await loadLocalSessionHistory(currentSessionKey, 200);
+	      const applyPageState = (page: { cursor?: string | null; hasMore?: boolean } | null) => {
+	        if (!isCurrentSession()) return;
+	        set({
+	          historyCursor: page?.cursor ?? null,
+	          hasMoreHistory: page?.hasMore === true,
+	          loadingMoreHistory: false,
+	          loading: false,
+	        });
+	      };
+
+	      try {
+	        const stateBeforeHistoryLoad = get();
+	        const shouldTryLocalSessionHistory = !isCronSessionKey(currentSessionKey)
+	          && (!stateBeforeHistoryLoad.sending || quiet);
+	        if (shouldTryLocalSessionHistory) {
+          const localHistory = await loadLocalSessionHistory(currentSessionKey, historyLimit, cursor);
           if (localHistory.resolved) {
-            if (
-              !stateBeforeHistoryLoad.sending
-              || shouldUseLocalHistoryDuringActiveSend(localHistory.messages, stateBeforeHistoryLoad)
-            ) {
-              applyLoadedMessages(localHistory.messages, localHistory.thinkingLevel);
-              return;
+            const localHistoryHasUsablePage = localHistory.messages.length > 0 || localHistory.hasMore || loadMore;
+            if (localHistoryHasUsablePage) {
+              if (
+                !stateBeforeHistoryLoad.sending
+                || shouldUseLocalHistoryDuringActiveSend(localHistory.messages, stateBeforeHistoryLoad)
+              ) {
+                applyLoadedMessages(localHistory.messages, localHistory.thinkingLevel, loadMore);
+                applyPageState(localHistory);
+                return;
+              }
+              localHistoryFallback = localHistory;
             }
-            localHistoryFallback = localHistory;
           }
         }
 
-        const data = await useGatewayStore.getState().rpc<Record<string, unknown>>(
-          'chat.history',
-          { sessionKey: currentSessionKey, limit: 200 },
-          CHAT_HISTORY_RPC_TIMEOUT_MS,
-        );
-        if (data) {
-          let rawMessages = Array.isArray(data.messages) ? data.messages as RawMessage[] : [];
-          const thinkingLevel = data.thinkingLevel ? String(data.thinkingLevel) : null;
-          if (rawMessages.length === 0 && isCronSessionKey(currentSessionKey)) {
-            rawMessages = await loadCronFallbackMessages(currentSessionKey, 200);
-          }
+	        const data = await useGatewayStore.getState().rpc<Record<string, unknown>>(
+	          'chat.history',
+	          { sessionKey: currentSessionKey, limit: historyLimit, cursor },
+	          CHAT_HISTORY_RPC_TIMEOUT_MS,
+	        );
+	        if (data) {
+	          let rawMessages = Array.isArray(data.messages) ? data.messages as RawMessage[] : [];
+	          const thinkingLevel = data.thinkingLevel ? String(data.thinkingLevel) : null;
+	          const nextCursor = typeof data.cursor === 'string' ? data.cursor : null;
+	          const hasMore = data.hasMore === true;
+	          if (rawMessages.length === 0 && isCronSessionKey(currentSessionKey)) {
+	            rawMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
+	          }
 
-          applyLoadedMessages(rawMessages, thinkingLevel);
-        } else {
-          const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, 200);
-          if (fallbackMessages.length > 0) {
-            applyLoadedMessages(fallbackMessages, null);
-          } else if (localHistoryFallback) {
-            applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel);
-          } else {
-            applyLoadFailure('Failed to load chat history');
-          }
-        }
-      } catch (err) {
-        console.warn('Failed to load chat history:', err);
-        const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, 200);
-        if (fallbackMessages.length > 0) {
-          applyLoadedMessages(fallbackMessages, null);
-        } else if (localHistoryFallback) {
-          applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel);
-        } else {
-          applyLoadFailure(String(err));
-        }
+	          applyLoadedMessages(rawMessages, thinkingLevel, loadMore);
+	          applyPageState({ cursor: nextCursor, hasMore });
+	        } else {
+	          const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
+	          if (fallbackMessages.length > 0) {
+	            applyLoadedMessages(fallbackMessages, null, loadMore);
+	            applyPageState(null);
+	          } else if (localHistoryFallback) {
+	            applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore);
+	            applyPageState(localHistoryFallback);
+	          } else {
+	            applyLoadFailure('Failed to load chat history');
+	          }
+	        }
+	      } catch (err) {
+	        console.warn('Failed to load chat history:', err);
+	        const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
+	        if (fallbackMessages.length > 0) {
+	          applyLoadedMessages(fallbackMessages, null, loadMore);
+	          applyPageState(null);
+	        } else if (localHistoryFallback) {
+	          applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore);
+	          applyPageState(localHistoryFallback);
+	        } else {
+	          applyLoadFailure(String(err));
+	        }
       }
     })();
 
     _historyLoadInFlight.set(currentSessionKey, { promise: loadPromise, quiet });
-    if (!quiet) {
+    if (!quiet && !loadMore) {
       loadingIndicatorTimer = setTimeout(() => {
         const active = _historyLoadInFlight.get(currentSessionKey);
         if (active?.promise !== loadPromise || get().currentSessionKey !== currentSessionKey) {
@@ -4117,7 +4157,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         // Only update load time if we actually didn't time out
         _lastHistoryLoadAtBySession.set(currentSessionKey, Date.now());
       }
-      
+
       const active = _historyLoadInFlight.get(currentSessionKey);
       if (active?.promise === loadPromise) {
         _historyLoadInFlight.delete(currentSessionKey);
@@ -4450,6 +4490,12 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
 
   // ── Handle incoming chat events from Gateway ──
 
+  handleChatEvents: (events: Array<Record<string, unknown>>) => {
+    for (const event of events) {
+      get().handleChatEvent(event);
+    }
+  },
+
   handleChatEvent: (event: Record<string, unknown>) => {
     const runId = String(event.runId || '');
     const eventState = String(event.state || '');
@@ -4577,12 +4623,12 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           clearErrorRecoveryTimer();
           pendingDeltaClearError = true;
         }
+        recordIncomingEvent();
         const updates = collectToolUpdates(event.message, resolvedState);
         if (event.message && typeof event.message === 'object') {
-          pendingDeltaMessages.push(event.message as RawMessage);
+          pendingDeltaMessage = event.message as RawMessage;
         }
         mergePendingDeltaUpdates(updates);
-        set({ sendStage: 'running', sessionNotice: null });
         scheduleDeltaFlush(() => flushPendingDelta(set));
         break;
       }

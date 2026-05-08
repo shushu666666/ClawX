@@ -15,6 +15,9 @@ type ChatTranscriptListProps = {
   chatListRef: RefObject<VirtuosoHandle | null>;
   currentSessionKey: string;
   isEmpty: boolean;
+  hasMoreHistory: boolean;
+  loadingMoreHistory: boolean;
+  onLoadMoreHistory: () => void;
   renderItem: (index: number, item: ChatListItem) => ReactNode;
   setScrollContainerNode: (node: HTMLDivElement | null) => void;
   showSessionLoadingState: boolean;
@@ -207,7 +210,10 @@ export function ChatTranscriptList({
   chatListItems,
   chatListRef,
   currentSessionKey,
+  hasMoreHistory,
   isEmpty,
+  loadingMoreHistory,
+  onLoadMoreHistory,
   renderItem,
   setScrollContainerNode,
   showSessionLoadingState,
@@ -231,6 +237,11 @@ export function ChatTranscriptList({
       context={chatListContext}
       computeItemKey={(_, item) => item.key}
       initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
+      startReached={() => {
+        if (hasMoreHistory && !loadingMoreHistory) {
+          onLoadMoreHistory();
+        }
+      }}
       components={{
         Header: ChatVirtuosoHeader,
         Scroller: ChatVirtuosoScroller,

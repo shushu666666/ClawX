@@ -154,7 +154,7 @@ describe('WeCom plugin configuration', () => {
 
     const config = await readOpenClawJson();
     const plugins = config.plugins as { allow: string[], entries: Record<string, { enabled?: boolean }> };
-    
+
     expect(plugins.allow).toContain('wecom');
     expect(plugins.entries['wecom'].enabled).toBe(true);
   });

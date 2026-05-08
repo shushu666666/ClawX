@@ -252,7 +252,7 @@ export function Sidebar() {
       }
 
       const hasExistingMessages = useChatStore.getState().messages.length > 0;
-      await loadSessions();
+      await loadSessions({ lite: true });
       if (cancelled) return;
       await loadHistory(hasExistingMessages || !isGatewayRunning);
     })();

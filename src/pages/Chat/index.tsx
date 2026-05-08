@@ -120,6 +120,8 @@ export function Chat() {
   const flushQueuedMessage = useChatStore((s) => s.flushQueuedMessage);
   const clearQueuedMessage = useChatStore((s) => s.clearQueuedMessage);
   const loadHistory = useChatStore((s) => s.loadHistory);
+  const hasMoreHistory = useChatStore((s) => s.hasMoreHistory);
+  const loadingMoreHistory = useChatStore((s) => s.loadingMoreHistory);
   const abortRun = useChatStore((s) => s.abortRun);
   const clearSessionFeedback = useChatStore((s) => s.clearSessionFeedback);
   const switchSession = useChatStore((s) => s.switchSession);
@@ -363,6 +365,9 @@ export function Chat() {
     prepareForLocalSend();
     void flushQueuedMessage(currentSessionKey, queuedId);
   };
+  const handleLoadMoreHistory = useCallback(() => {
+    void loadHistory(true, { loadMore: true });
+  }, [loadHistory]);
   const handleSendMessage = useCallback((
     text: string,
     attachments?: Array<{ fileName: string; mimeType: string; fileSize: number; stagedPath: string; preview: string | null }>,
@@ -667,7 +672,10 @@ export function Chat() {
         chatListItems={chatListItems}
         chatListRef={chatListRef}
         currentSessionKey={currentSessionKey}
+        hasMoreHistory={hasMoreHistory}
         isEmpty={isEmpty}
+        loadingMoreHistory={loadingMoreHistory}
+        onLoadMoreHistory={handleLoadMoreHistory}
         renderItem={renderChatListItem}
         setScrollContainerNode={setScrollContainerNode}
         showSessionLoadingState={showSessionLoadingState}

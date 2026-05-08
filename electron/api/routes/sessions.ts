@@ -6,12 +6,18 @@ import {
 } from '../../../shared/inbound-user-text';
 import { getOpenClawConfigDir } from '../../utils/paths';
 import { logger } from '../../utils/logger';
+import {
+  CHAT_HISTORY_MAX_LIMIT,
+  buildHistoryCursor,
+  parseHistoryCursor,
+  normalizeChatHistoryLimit,
+  trimHistoryPageToPayload,
+} from '../../utils/chat-history-payload';
 import type { HostApiContext } from '../context';
 import { parseJsonBody, sendJson } from '../route-utils';
 
 const SESSION_NAME_MAX_CHARS = 30;
 const TRANSCRIPT_TAIL_CHUNK_BYTES = 64 * 1024;
-const SESSION_HISTORY_MAX_LIMIT = 1_000;
 function isPreCompactionMemoryFlushPrompt(text: string): boolean {
   const normalized = text.trim();
   return /^Pre-compaction memory flush\./i.test(normalized)
@@ -73,7 +79,7 @@ type HistoryTailCacheEntry = {
   limit: number;
   initialThinkingLevel: string | null;
   expiresAt: number;
-  result: { messages: Array<Record<string, unknown>>; thinkingLevel: string | null };
+  result: { messages: Array<Record<string, unknown>>; thinkingLevel: string | null; cursor: string | null; hasMore: boolean };
 };
 
 const SESSION_CATALOG_CACHE = new Map<string, CatalogCacheEntry>();
@@ -673,6 +679,10 @@ async function collectLocalSessionsCatalog(options?: {
       const transcriptPath = resolveSessionTranscriptPathFromEntry(sessionsDir, entry);
       let transcriptCreatedAt: number | undefined;
 
+      if (!transcriptPath) {
+        continue;
+      }
+
       if (transcriptPath) {
         try {
           const transcriptStat = await fsP.stat(transcriptPath);
@@ -693,11 +703,11 @@ async function collectLocalSessionsCatalog(options?: {
             });
             continue;
           } catch {
-            // Keep the session row if the transcript is simply missing.
             dependencies.push({
               path: transcriptPath,
               mtimeMs: null,
             });
+            continue;
           }
         }
       }
@@ -918,20 +928,25 @@ async function readSessionHistoryTailUncached(
   filePath: string,
   limit: number,
   initialThinkingLevel: string | null,
-): Promise<{ messages: Array<Record<string, unknown>>; thinkingLevel: string | null }> {
+  cursor?: string | null,
+): Promise<{ messages: Array<Record<string, unknown>>; thinkingLevel: string | null; cursor: string | null; hasMore: boolean }> {
   const fsP = await import('node:fs/promises');
   const handle = await fsP.open(filePath, 'r');
 
   try {
     const stat = await handle.stat();
     if (stat.size <= 0) {
-      return { messages: [], thinkingLevel: initialThinkingLevel };
+      return { messages: [], thinkingLevel: initialThinkingLevel, cursor: null, hasMore: false };
     }
+
+    const cursorTarget = cursor ? parseHistoryCursor(cursor) : null;
 
     let remainingPosition = stat.size;
     let carry = Buffer.alloc(0);
     const messages: Array<Record<string, unknown>> = [];
     let thinkingLevel = initialThinkingLevel;
+    let reachedCursor = false;
+    let hasMoreInFile = false;
 
     while (remainingPosition > 0 && (messages.length < limit || !thinkingLevel)) {
       const readStart = Math.max(0, remainingPosition - TRANSCRIPT_TAIL_CHUNK_BYTES);
@@ -969,17 +984,34 @@ async function readSessionHistoryTailUncached(
             thinkingLevel = parsed.thinkingLevel;
           }
 
-          if (messages.length >= limit) {
-            continue;
-          }
-
           const normalizedMessage = normalizeTranscriptMessage(parsed);
           if (normalizedMessage) {
+            if (cursorTarget && !reachedCursor) {
+              const msgTs = typeof normalizedMessage.timestamp === 'number' ? normalizedMessage.timestamp : 0;
+              const msgId = typeof normalizedMessage.id === 'string' ? normalizedMessage.id : '';
+              if (msgTs === cursorTarget.timestamp && msgId === cursorTarget.id) {
+                reachedCursor = true;
+              }
+              continue;
+            }
+
+            if (messages.length >= limit) {
+              hasMoreInFile = true;
+              continue;
+            }
+
             messages.push(normalizedMessage);
             continue;
           }
 
           if (parsed.type === 'compaction') {
+            if (cursorTarget && !reachedCursor) {
+              continue;
+            }
+            if (messages.length >= limit) {
+              hasMoreInFile = true;
+              continue;
+            }
             messages.push(createCompactionMessage(parsed));
           }
         } catch {
@@ -990,9 +1022,16 @@ async function readSessionHistoryTailUncached(
       remainingPosition = readStart;
     }
 
+    const sortedMessages = messages.reverse();
+    const nextCursor = sortedMessages.length > 0
+      ? buildHistoryCursor(sortedMessages[0])
+      : null;
+
     return {
-      messages: messages.reverse(),
+      messages: sortedMessages,
       thinkingLevel,
+      cursor: nextCursor,
+      hasMore: hasMoreInFile || remainingPosition > 0,
     };
   } finally {
     await handle.close();
@@ -1004,8 +1043,9 @@ async function readSessionHistoryTailCached(
   filePath: string,
   limit: number,
   initialThinkingLevel: string | null,
-): Promise<{ messages: Array<Record<string, unknown>>; thinkingLevel: string | null }> {
-  const cacheKey = `${sessionKey}::${limit}::${initialThinkingLevel ?? 'null'}`;
+  cursor?: string | null,
+): Promise<{ messages: Array<Record<string, unknown>>; thinkingLevel: string | null; cursor: string | null; hasMore: boolean }> {
+  const cacheKey = `${sessionKey}::${limit}::${initialThinkingLevel ?? 'null'}::${cursor ?? 'nocursor'}`;
   const transcriptMtimeMs = await getPathMtimeMs(filePath);
   const cached = SESSION_HISTORY_TAIL_CACHE.get(cacheKey);
 
@@ -1021,12 +1061,14 @@ async function readSessionHistoryTailCached(
     return {
       messages: cached.result.messages.map((message) => ({ ...message })),
       thinkingLevel: cached.result.thinkingLevel,
+      cursor: cached.result.cursor,
+      hasMore: cached.result.hasMore,
     };
   }
 
   logCacheMiss('historyTail', cacheKey);
   const startedAt = Date.now();
-  const result = await readSessionHistoryTailUncached(filePath, limit, initialThinkingLevel);
+  const result = await readSessionHistoryTailUncached(filePath, limit, initialThinkingLevel, cursor);
   SESSION_HISTORY_TAIL_CACHE.set(cacheKey, {
     transcriptPath: filePath,
     transcriptMtimeMs,
@@ -1039,6 +1081,8 @@ async function readSessionHistoryTailCached(
   return {
     messages: result.messages.map((message) => ({ ...message })),
     thinkingLevel: result.thinkingLevel,
+    cursor: result.cursor,
+    hasMore: result.hasMore,
   };
 }
 
@@ -1403,10 +1447,26 @@ export async function handleSessionRoutes(
 
   if (url.pathname === '/api/sessions/list' && req.method === 'GET') {
     try {
-      const catalog = await collectLocalSessionsCatalog();
+      const requestedLimit = url.searchParams.get('limit');
+      const parsedLimit = requestedLimit != null ? Number(requestedLimit) : null;
+      const limit = parsedLimit != null && Number.isFinite(parsedLimit)
+        ? Math.min(Math.max(Math.trunc(parsedLimit), 1), CHAT_HISTORY_MAX_LIMIT)
+        : null;
+      const cursor = url.searchParams.get('cursor');
+      const includeArchived = url.searchParams.get('includeArchived') === 'true';
+      const catalog = await collectLocalSessionsCatalog({ includeArchived });
+      const start = cursor ? catalog.sessions.findIndex((session) => String(session.key || '') === cursor) + 1 : 0;
+      const safeStart = Math.max(0, start);
+      const pageSessions = limit == null
+        ? catalog.sessions
+        : catalog.sessions.slice(safeStart, safeStart + limit);
+      const nextCursor = limit != null && safeStart + limit < catalog.sessions.length
+        ? String(pageSessions[pageSessions.length - 1]?.key || '')
+        : null;
       sendJson(res, 200, {
         success: true,
-        sessions: catalog.sessions,
+        sessions: pageSessions,
+        ...(limit != null ? { cursor: nextCursor, hasMore: nextCursor != null } : {}),
       });
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });
@@ -1575,7 +1635,7 @@ export async function handleSessionRoutes(
 
   if (url.pathname === '/api/sessions/history' && req.method === 'POST') {
     try {
-      const body = await parseJsonBody<{ sessionKey?: string; limit?: number }>(req);
+      const body = await parseJsonBody<{ sessionKey?: string; limit?: number; cursor?: string; direction?: string }>(req);
       const sessionKey = typeof body.sessionKey === 'string' ? body.sessionKey : '';
       const resolved = getSessionPaths(sessionKey);
       if (!resolved) {
@@ -1583,10 +1643,8 @@ export async function handleSessionRoutes(
         return true;
       }
 
-      const requestedLimit = typeof body.limit === 'number' && Number.isFinite(body.limit)
-        ? Math.trunc(body.limit)
-        : 200;
-      const limit = Math.min(Math.max(requestedLimit, 1), SESSION_HISTORY_MAX_LIMIT);
+      const limit = normalizeChatHistoryLimit(body.limit);
+      const cursor = typeof body.cursor === 'string' && body.cursor.length > 0 ? body.cursor : null;
 
       const fsP = await import('node:fs/promises');
       const index = await loadSessionStoreIndex(resolved.sessionsJsonPath, { repairRecovered: true });
@@ -1601,6 +1659,8 @@ export async function handleSessionRoutes(
           resolved: false,
           messages: [],
           thinkingLevel: null,
+          cursor: null,
+          hasMore: false,
         });
         return true;
       }
@@ -1613,6 +1673,8 @@ export async function handleSessionRoutes(
           resolved: false,
           messages: [],
           thinkingLevel: null,
+          cursor: null,
+          hasMore: false,
         });
         return true;
       }
@@ -1621,13 +1683,19 @@ export async function handleSessionRoutes(
       const initialThinkingLevel = typeof sessionEntry?.thinkingLevel === 'string'
         ? sessionEntry.thinkingLevel
         : null;
-      const history = await readSessionHistoryTailCached(sessionKey, transcriptPath, limit, initialThinkingLevel);
+      const history = await readSessionHistoryTailCached(sessionKey, transcriptPath, limit, initialThinkingLevel, cursor);
+      const trimmedHistory = trimHistoryPageToPayload(history, {
+        success: true,
+        resolved: true,
+      });
 
       sendJson(res, 200, {
         success: true,
         resolved: true,
-        messages: history.messages,
-        thinkingLevel: history.thinkingLevel,
+        messages: trimmedHistory.messages,
+        thinkingLevel: trimmedHistory.thinkingLevel,
+        cursor: trimmedHistory.cursor,
+        hasMore: trimmedHistory.hasMore,
       });
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });

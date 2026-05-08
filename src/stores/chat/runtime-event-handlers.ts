@@ -35,8 +35,11 @@ let pendingDeltaClearError = false;
 const _deltaFlushScheduleState: DeltaFlushScheduleState = {
   handle: null,
   usesAnimationFrame: false,
+  lastFlushAt: 0,
+  pendingEventCount: 0,
+  adaptiveWindowMs: 100,
 };
-const { cancelPendingDeltaFlush, scheduleDeltaFlush } = createDeltaFlushScheduler(_deltaFlushScheduleState);
+const { cancelPendingDeltaFlush, scheduleDeltaFlush, recordIncomingEvent } = createDeltaFlushScheduler(_deltaFlushScheduleState);
 let pendingFinalRecoveryHandle: ReturnType<typeof setTimeout> | null = null;
 const PENDING_FINAL_RECOVERY_DELAY_MS = 20_000;
 // 如果距离最后一个 chat 事件不超过此时间，recovery 定时器推迟而非强制终止，
@@ -233,6 +236,7 @@ export function handleRuntimeEventState(
           if (get().pendingFinal) {
             set({ pendingFinal: false });
           }
+          recordIncomingEvent();
           const updates = collectToolUpdates(event.message, resolvedState);
           if (event.message && typeof event.message === 'object') {
             pendingDeltaMessage = event.message as unknown as RawMessage;

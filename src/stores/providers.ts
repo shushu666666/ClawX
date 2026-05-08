@@ -146,7 +146,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   fetchProviders: async () => get().refreshProviderSnapshot(),
-  
+
   addProvider: async (config, apiKey, options) => {
     if (guardGatewayTransitioning()) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
@@ -159,7 +159,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-      
+
       const result = await hostApiFetch<{ success: boolean; error?: string }>('/api/provider-accounts', {
         method: 'POST',
         body: JSON.stringify({
@@ -182,11 +182,11 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
           apiKey,
         }),
       });
-      
+
       if (!result.success) {
         throw new Error(result.error || 'Failed to save provider');
       }
-      
+
       // Refresh the list
       await get().refreshProviderSnapshot();
       return true;
@@ -225,7 +225,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   addAccount: async (account, apiKey, options) => get().createAccount(account, apiKey, options),
-  
+
   updateProvider: async (providerId, updates, apiKey, options) => {
     if (guardGatewayTransitioning()) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
@@ -239,13 +239,13 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
       }
 
       const { hasKey: _hasKey, keyMasked: _keyMasked, ...providerConfig } = existing;
-      
+
       const updatedConfig: ProviderConfig = {
         ...providerConfig,
         ...updates,
         updatedAt: new Date().toISOString(),
       };
-      
+
       const result = await hostApiFetch<{ success: boolean; error?: string }>(`/api/provider-accounts/${encodeURIComponent(providerId)}`, {
         method: 'PUT',
         body: JSON.stringify({
@@ -263,11 +263,11 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
           apiKey,
         }),
       });
-      
+
       if (!result.success) {
         throw new Error(result.error || 'Failed to update provider');
       }
-      
+
       // Refresh the list
       await get().refreshProviderSnapshot();
       return true;
@@ -304,7 +304,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
       throw error;
     }
   },
-  
+
   deleteProvider: async (providerId, options) => {
     if (guardGatewayTransitioning()) return false;
     const confirmed = await confirmProviderGatewayImpact('restart', options);
@@ -315,11 +315,11 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
       const result = await hostApiFetch<{ success: boolean; error?: string }>(`/api/provider-accounts/${encodeURIComponent(providerId)}`, {
         method: 'DELETE',
       });
-      
+
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete provider');
       }
-      
+
       // Refresh the list
       await get().refreshProviderSnapshot();
       return true;
@@ -354,7 +354,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   deleteAccount: async (accountId, options) => get().removeAccount(accountId, options),
-  
+
   setApiKey: async (providerId, apiKey, options) => {
     if (guardGatewayTransitioning()) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
@@ -366,11 +366,11 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
         method: 'PUT',
         body: JSON.stringify({ updates: {}, apiKey }),
       });
-      
+
       if (!result.success) {
         throw new Error(result.error || 'Failed to set API key');
       }
-      
+
       // Refresh the list
       await get().refreshProviderSnapshot();
       return true;
@@ -416,18 +416,18 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
       throw error;
     }
   },
-  
+
   deleteApiKey: async (providerId) => {
     try {
       const result = await hostApiFetch<{ success: boolean; error?: string }>(
         `/api/provider-accounts/${encodeURIComponent(providerId)}?apiKeyOnly=1`,
         { method: 'DELETE' },
       );
-      
+
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete API key');
       }
-      
+
       // Refresh the list
       await get().refreshProviderSnapshot();
     } catch (error) {
@@ -435,7 +435,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
       throw error;
     }
   },
-  
+
   setDefaultProvider: async (providerId, options) => {
     if (guardGatewayTransitioning()) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
@@ -447,11 +447,11 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
         method: 'PUT',
         body: JSON.stringify({ accountId: providerId }),
       });
-      
+
       if (!result.success) {
         throw new Error(result.error || 'Failed to set default provider');
       }
-      
+
       set({ defaultAccountId: providerId });
       return true;
     } catch (error) {
@@ -486,7 +486,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
       throw error;
     }
   },
-  
+
   validateAccountApiKey: async (providerId, apiKey, options) => {
     try {
       const result = await hostApiFetch<{ valid: boolean; error?: string }>(`/api/provider-accounts/${encodeURIComponent(providerId)}/test`, {
@@ -504,7 +504,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   validateApiKey: async (providerId, apiKey, options) => get().validateAccountApiKey(providerId, apiKey, options),
-  
+
   getAccountApiKey: async (providerId) => {
     try {
       const result = await hostApiFetch<{ apiKey: string | null }>(`/api/provider-accounts/${encodeURIComponent(providerId)}/api-key`);

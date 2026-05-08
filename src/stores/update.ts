@@ -22,7 +22,7 @@ export interface ProgressInfo {
   bytesPerSecond: number;
 }
 
-export type UpdateStatus = 
+export type UpdateStatus =
   | 'idle'
   | 'checking'
   | 'available'
@@ -162,7 +162,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         isUpdateInstallDialogOpen: false,
         shouldShowInstallDialogOnDownload: false,
       });
-    
+
     try {
       const result = await Promise.race([
         invokeIpc('update:check'),
@@ -177,7 +177,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
           error?: string;
         };
       };
-      
+
       if (result.status) {
         set({
           status: result.status.status,
@@ -209,7 +209,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       shouldShowInstallDialogOnDownload: !autoInstallAfterDownload,
       isUpdateInstallDialogOpen: false,
     });
-    
+
     try {
       const result = await invokeIpc<{
         success: boolean;
@@ -217,7 +217,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       }>('update:download', {
         autoInstallAfterDownload,
       });
-      
+
       if (!result.success) {
         set({ status: 'error', error: result.error || 'Failed to download update' });
         set({ shouldShowInstallDialogOnDownload: false });

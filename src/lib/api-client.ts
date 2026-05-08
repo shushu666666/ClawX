@@ -239,6 +239,10 @@ function resolveTransportOrder(channel: string): TransportKind[] {
   });
 }
 
+function shouldForceIpcTransport(channel: string, args: unknown[]): boolean {
+  return channel === 'gateway:rpc' && args[0] === 'chat.history';
+}
+
 function markTransportFailure(kind: TransportKind): void {
   if (kind === 'ipc') return;
   transportBackoffUntil[kind] = Date.now() + 5000;
@@ -942,7 +946,7 @@ export function toUserMessage(error: unknown): string {
 
 export async function invokeApi<T>(channel: string, ...args: unknown[]): Promise<T> {
   const requestId = crypto.randomUUID();
-  const order = resolveTransportOrder(channel);
+  const order: TransportKind[] = shouldForceIpcTransport(channel, args) ? ['ipc'] : resolveTransportOrder(channel);
   let lastError: unknown;
 
   for (let i = 0; i < order.length; i += 1) {

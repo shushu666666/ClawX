@@ -55,7 +55,8 @@ const createDeltaFlushScheduler = vi.fn((state: {
       flushFn();
     }, 0);
   };
-  return { cancelPendingDeltaFlush, scheduleDeltaFlush };
+  const recordIncomingEvent = vi.fn();
+  return { cancelPendingDeltaFlush, scheduleDeltaFlush, recordIncomingEvent };
 });
 
 vi.mock('@/stores/chat/helpers', () => ({

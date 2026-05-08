@@ -530,6 +530,60 @@ describe('handleSessionRoutes', () => {
     });
   });
 
+  it('omits metadata-only sessions that cannot hydrate history', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        'agent:main:session-real': {
+          file: 'session-real.jsonl',
+          label: 'Real session',
+          updatedAt: 300,
+        },
+        'agent:main:session-metadata-only': {
+          label: 'Metadata-only session',
+          updatedAt: 200,
+        },
+        'agent:main:session-missing-file': {
+          file: 'session-missing-file.jsonl',
+          label: 'Missing transcript',
+          updatedAt: 100,
+        },
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, 'session-real.jsonl'),
+      JSON.stringify({
+        message: {
+          role: 'user',
+          content: 'hello',
+        },
+      }),
+      'utf8',
+    );
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'GET' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/list'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      sessions: [
+        expect.objectContaining({
+          key: 'agent:main:session-real',
+          label: 'Real session',
+        }),
+      ],
+    });
+  });
+
   it('strips AGENTS, attachment, and execution preludes from preview labels', async () => {
     const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
     await mkdir(sessionsDir, { recursive: true });
@@ -875,6 +929,8 @@ describe('handleSessionRoutes', () => {
       success: true,
       resolved: true,
       thinkingLevel: 'high',
+      cursor: `${Date.parse('2026-04-03T06:36:16.874Z')}:user-latest`,
+      hasMore: true,
       messages: [
         {
           role: 'user',
@@ -893,6 +949,75 @@ describe('handleSessionRoutes', () => {
           content: 'Latest reply',
           id: 'assistant-latest',
           timestamp: Date.parse('2026-04-03T06:36:32.349Z'),
+        },
+      ],
+    });
+  });
+
+  it('returns the page before a supplied history cursor', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        'agent:main:session-history': {
+          sessionId: 'session-history',
+          sessionFile: join(sessionsDir, 'session-history.jsonl'),
+        },
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, 'session-history.jsonl'),
+      [
+        JSON.stringify({
+          type: 'message',
+          id: 'assistant-old',
+          timestamp: '2026-04-03T06:35:41.310Z',
+          message: { role: 'assistant', content: 'Earlier reply' },
+        }),
+        JSON.stringify({
+          type: 'message',
+          id: 'user-latest',
+          timestamp: '2026-04-03T06:36:16.874Z',
+          message: { role: 'user', content: 'Latest question' },
+        }),
+        JSON.stringify({
+          type: 'message',
+          id: 'assistant-latest',
+          timestamp: '2026-04-03T06:36:32.349Z',
+          message: { role: 'assistant', content: 'Latest reply' },
+        }),
+      ].join('\n'),
+      'utf8',
+    );
+    parseJsonBodyMock.mockResolvedValueOnce({
+      sessionKey: 'agent:main:session-history',
+      limit: 1,
+      cursor: `${Date.parse('2026-04-03T06:36:16.874Z')}:user-latest`,
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/history'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      resolved: true,
+      thinkingLevel: null,
+      cursor: `${Date.parse('2026-04-03T06:35:41.310Z')}:assistant-old`,
+      hasMore: false,
+      messages: [
+        {
+          role: 'assistant',
+          content: 'Earlier reply',
+          id: 'assistant-old',
+          timestamp: Date.parse('2026-04-03T06:35:41.310Z'),
         },
       ],
     });
@@ -947,6 +1072,8 @@ describe('handleSessionRoutes', () => {
       success: true,
       resolved: true,
       thinkingLevel: null,
+      cursor: '1712000000:user-1',
+      hasMore: false,
       messages: [
         {
           id: 'user-1',

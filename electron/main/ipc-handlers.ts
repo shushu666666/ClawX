@@ -55,6 +55,13 @@ import { applyProxySettings } from './proxy';
 import { syncLaunchAtStartupSettingFromStore } from './launch-at-startup';
 import { proxyAwareFetch } from '../utils/proxy-fetch';
 import { getRecentTokenUsageHistory } from '../utils/token-usage';
+import {
+  normalizeGatewayHistoryResult,
+  CHAT_HISTORY_MAX_LIMIT,
+  normalizeChatHistoryLimit,
+  trimHistoryPageToPayload,
+  type ChatHistoryRequest,
+} from '../utils/chat-history-payload';
 import { getProviderService } from '../services/providers/provider-service';
 import {
   getOpenClawProviderKey,
@@ -145,6 +152,36 @@ export function registerIpcHandlers(
 
   // File staging handlers (upload/send separation)
   registerFileHandlers();
+}
+
+async function handleGatewayChatHistoryRpc(
+  gatewayManager: GatewayManager,
+  params?: unknown,
+  timeoutMs?: number,
+): Promise<Record<string, unknown>> {
+  const requestParams = params && typeof params === 'object' && !Array.isArray(params)
+    ? params as Record<string, unknown>
+    : {};
+  const request: ChatHistoryRequest = {
+    sessionKey: typeof requestParams.sessionKey === 'string' ? requestParams.sessionKey : undefined,
+    limit: normalizeChatHistoryLimit(requestParams.limit),
+    cursor: typeof requestParams.cursor === 'string' ? requestParams.cursor : null,
+    direction: requestParams.direction === 'before' ? 'before' : 'tail',
+  };
+  const legacyGatewayParams: Record<string, unknown> = {
+    ...(request.sessionKey ? { sessionKey: request.sessionKey } : {}),
+    limit: CHAT_HISTORY_MAX_LIMIT,
+  };
+  const result = await gatewayManager.rpc('chat.history', legacyGatewayParams, timeoutMs);
+  const page = normalizeGatewayHistoryResult(result, request);
+  const trimmed = trimHistoryPageToPayload(page);
+  return {
+    messages: trimmed.messages,
+    thinkingLevel: trimmed.thinkingLevel,
+    cursor: trimmed.cursor,
+    hasMore: trimmed.hasMore,
+    payloadBytes: trimmed.payloadBytes,
+  };
 }
 
 function registerUnifiedRequestHandlers(gatewayManager: GatewayManager): void {
@@ -1236,7 +1273,9 @@ function registerGatewayHandlers(
   // Gateway RPC call
   ipcMain.handle('gateway:rpc', async (_, method: string, params?: unknown, timeoutMs?: number) => {
     try {
-      const result = await gatewayManager.rpc(method, params, timeoutMs);
+      const result = method === 'chat.history'
+        ? await handleGatewayChatHistoryRpc(gatewayManager, params, timeoutMs)
+        : await gatewayManager.rpc(method, params, timeoutMs);
       return { success: true, result };
     } catch (error) {
       logger.warn(`[gateway:rpc] ${method} failed (timeoutMs=${timeoutMs ?? 30000}): ${String(error)}`);

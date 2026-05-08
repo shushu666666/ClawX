@@ -130,6 +130,13 @@ export interface ChatSessionNotice {
   tone: 'info' | 'warning';
 }
 
+export interface HistoryPageResult {
+  messages: RawMessage[];
+  thinkingLevel: string | null;
+  cursor: string | null;
+  hasMore: boolean;
+}
+
 export interface ActiveTurnBuffer {
   historyMessages: RawMessage[];
   userMessage: RawMessage | null;
@@ -151,6 +158,11 @@ export interface ChatState {
   loading: boolean;
   error: string | null;
   sessionNotice: ChatSessionNotice | null;
+
+  // History pagination
+  historyCursor: string | null;
+  hasMoreHistory: boolean;
+  loadingMoreHistory: boolean;
 
   // Streaming
   sending: boolean;
@@ -184,7 +196,7 @@ export interface ChatState {
   thinkingLevel: string | null;
 
   // Actions
-  loadSessions: () => Promise<void>;
+  loadSessions: (options?: { lite?: boolean }) => Promise<void>;
   switchSession: (key: string) => void;
   newSession: () => void;
   renameSession: (key: string, label: string) => Promise<void>;
@@ -194,7 +206,7 @@ export interface ChatState {
   deleteSession: (key: string) => Promise<void>;
   purgeAgentSessions: (agentId: string) => void;
   cleanupEmptySession: () => void;
-  loadHistory: (quiet?: boolean) => Promise<void>;
+  loadHistory: (quiet?: boolean, options?: { loadMore?: boolean }) => Promise<void>;
   sendMessage: (
     text: string,
     attachments?: Array<{
@@ -209,6 +221,7 @@ export interface ChatState {
   ) => Promise<void>;
   abortRun: () => Promise<void>;
   handleChatEvent: (event: Record<string, unknown>) => void;
+  handleChatEvents: (events: Array<Record<string, unknown>>) => void;
   toggleThinking: () => void;
   refresh: () => Promise<void>;
   clearError: () => void;

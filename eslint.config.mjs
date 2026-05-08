@@ -38,6 +38,7 @@ export default [
       ],
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'warn',
+      'no-trailing-spaces': ['error', { skipBlankLines: false, ignoreComments: false }],
     },
   },
   {

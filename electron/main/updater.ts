@@ -117,7 +117,7 @@ export class AppUpdater extends EventEmitter {
       logger.info('[Updater] Skipping electron-updater initialization in development mode');
       return;
     }
-    
+
     // Override feed URL for prerelease channels so that
     // alpha -> /alpha/alpha-mac.yml, beta -> /beta/beta-mac.yml, etc.
     const version = app.getVersion();

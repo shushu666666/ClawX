@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CHAT_HISTORY_PAYLOAD_MAX_BYTES,
+  estimateJsonBytes,
+  normalizeGatewayHistoryResult,
+  trimHistoryPageToPayload,
+} from '@electron/utils/chat-history-payload';
+
+function makeMessages(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `msg-${index + 1}`,
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    content: `message ${index + 1}`,
+    timestamp: index + 1,
+  }));
+}
+
+describe('session route history pagination payload guard', () => {
+  it('paginates gateway history locally when cursor support is absent', () => {
+    const firstPage = normalizeGatewayHistoryResult(
+      { messages: makeMessages(200), thinkingLevel: 'high' },
+      { sessionKey: 'agent:main:main', limit: 50 },
+    );
+
+    expect(firstPage.messages).toHaveLength(50);
+    expect(firstPage.messages[0]?.id).toBe('msg-151');
+    expect(firstPage.messages[49]?.id).toBe('msg-200');
+    expect(firstPage.cursor).toBe('151:msg-151');
+    expect(firstPage.hasMore).toBe(true);
+
+    const previousPage = normalizeGatewayHistoryResult(
+      { messages: makeMessages(200), thinkingLevel: 'high' },
+      { sessionKey: 'agent:main:main', limit: 50, cursor: firstPage.cursor, direction: 'before' },
+    );
+
+    expect(previousPage.messages).toHaveLength(50);
+    expect(previousPage.messages[0]?.id).toBe('msg-101');
+    expect(previousPage.messages[49]?.id).toBe('msg-150');
+    expect(previousPage.cursor).toBe('101:msg-101');
+    expect(previousPage.hasMore).toBe(true);
+  });
+
+  it('keeps history responses under 2MB and strips base64 image data', () => {
+    const base64 = 'a'.repeat(256 * 1024);
+    const page = trimHistoryPageToPayload(
+      {
+        messages: Array.from({ length: 50 }, (_, index) => ({
+          id: `image-${index}`,
+          role: 'user',
+          timestamp: index,
+          content: [
+            {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: 'image/png',
+                data: base64,
+              },
+            },
+          ],
+        })),
+        thinkingLevel: null,
+        cursor: '0:image-0',
+        hasMore: false,
+      },
+      { success: true, resolved: true },
+    );
+
+    const response = {
+      success: true,
+      resolved: true,
+      messages: page.messages,
+      thinkingLevel: page.thinkingLevel,
+      cursor: page.cursor,
+      hasMore: page.hasMore,
+    };
+
+    expect(estimateJsonBytes(response)).toBeLessThanOrEqual(CHAT_HISTORY_PAYLOAD_MAX_BYTES);
+    expect(JSON.stringify(response)).not.toContain(base64);
+    expect(page.messages[0]?.content).toEqual([
+      {
+        type: 'image',
+        source: {
+          type: 'url',
+          url: 'clawx-stripped-base64://image/png',
+          media_type: 'image/png',
+          stripped: true,
+        },
+      },
+    ]);
+  });
+});

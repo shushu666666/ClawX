@@ -33,7 +33,7 @@ describe('Settings Store', () => {
       updateChannel: 'stable',
     });
   });
-  
+
   it('should have default values', () => {
     const state = useSettingsStore.getState();
     expect(state.theme).toBe('system');
@@ -45,13 +45,13 @@ describe('Settings Store', () => {
     expect(state.auditEnabled).toBe(true);
     expect(state.appLogRetentionDays).toBe(14);
   });
-  
+
   it('should update theme', () => {
     const { setTheme } = useSettingsStore.getState();
     setTheme('dark');
     expect(useSettingsStore.getState().theme).toBe('dark');
   });
-  
+
   it('should toggle sidebar collapsed state', () => {
     const { setSidebarCollapsed } = useSettingsStore.getState();
     setSidebarCollapsed(true);
@@ -71,7 +71,7 @@ describe('Settings Store', () => {
       'skills-page-basics': 1,
     });
   });
-  
+
   it('should unlock dev mode', () => {
     const invoke = vi.mocked(window.electron.ipcRenderer.invoke);
     invoke.mockResolvedValueOnce({
@@ -276,17 +276,17 @@ describe('Gateway Store', () => {
       isInitialized: false,
     });
   });
-  
+
   it('should have default status', () => {
     const state = useGatewayStore.getState();
     expect(state.status.state).toBe('stopped');
     expect(state.status.port).toBe(18789);
   });
-  
+
   it('should update status', () => {
     const { setStatus } = useGatewayStore.getState();
     setStatus({ state: 'running', port: 18789, pid: 12345 });
-    
+
     const state = useGatewayStore.getState();
     expect(state.status.state).toBe('running');
     expect(state.status.pid).toBe(12345);

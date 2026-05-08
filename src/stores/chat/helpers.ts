@@ -11,16 +11,25 @@ import type { AttachedFileMeta, ChatComposerDraft, ChatSession, ContentBlock, Ra
 
 export const CHAT_HISTORY_RPC_TIMEOUT_MS = 60_000;
 export const CHAT_HISTORY_LABEL_PREFETCH_LIMIT = 50;
+export const CHAT_HISTORY_DEFAULT_LIMIT = 50;
 export const STREAM_DELTA_FLUSH_FALLBACK_MS = 16;
 
 export type DeltaFlushScheduleState = {
   handle: number | ReturnType<typeof setTimeout> | null;
   usesAnimationFrame: boolean;
+  lastFlushAt: number;
+  pendingEventCount: number;
+  adaptiveWindowMs: number;
 };
+
+const ADAPTIVE_FLUSH_THRESHOLD = 5;
+const ADAPTIVE_FLUSH_WINDOW_MS = 100;
+const ADAPTIVE_FLUSH_MAX_WINDOW_MS = 500;
 
 function createDeltaFlushScheduler(state: DeltaFlushScheduleState): {
   cancelPendingDeltaFlush: () => void;
   scheduleDeltaFlush: (flushFn: () => void) => void;
+  recordIncomingEvent: () => void;
 } {
   const cancelPendingDeltaFlush = () => {
     if (state.handle == null) return;
@@ -40,11 +49,30 @@ function createDeltaFlushScheduler(state: DeltaFlushScheduleState): {
 
   const scheduleDeltaFlush = (flushFn: () => void) => {
     if (state.handle != null) return;
+    const now = Date.now();
+
+    if (state.pendingEventCount > ADAPTIVE_FLUSH_THRESHOLD) {
+      const elapsed = state.lastFlushAt > 0 ? now - state.lastFlushAt : state.adaptiveWindowMs;
+      if (elapsed < state.adaptiveWindowMs) {
+        state.usesAnimationFrame = false;
+        state.handle = setTimeout(() => {
+          state.handle = null;
+          state.usesAnimationFrame = false;
+          state.lastFlushAt = Date.now();
+          state.pendingEventCount = 0;
+          flushFn();
+        }, state.adaptiveWindowMs - elapsed);
+        return;
+      }
+    }
+
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
       state.usesAnimationFrame = true;
       state.handle = window.requestAnimationFrame(() => {
         state.handle = null;
         state.usesAnimationFrame = false;
+        state.lastFlushAt = Date.now();
+        state.pendingEventCount = 0;
         flushFn();
       });
       return;
@@ -53,11 +81,22 @@ function createDeltaFlushScheduler(state: DeltaFlushScheduleState): {
     state.usesAnimationFrame = false;
     state.handle = setTimeout(() => {
       state.handle = null;
+      state.lastFlushAt = Date.now();
+      state.pendingEventCount = 0;
       flushFn();
     }, STREAM_DELTA_FLUSH_FALLBACK_MS);
   };
 
-  return { cancelPendingDeltaFlush, scheduleDeltaFlush };
+  const recordIncomingEvent = () => {
+    state.pendingEventCount += 1;
+    if (state.pendingEventCount > 10 && state.adaptiveWindowMs < ADAPTIVE_FLUSH_MAX_WINDOW_MS) {
+      state.adaptiveWindowMs = Math.min(state.adaptiveWindowMs * 2, ADAPTIVE_FLUSH_MAX_WINDOW_MS);
+    } else if (state.pendingEventCount <= 3 && state.adaptiveWindowMs > ADAPTIVE_FLUSH_WINDOW_MS) {
+      state.adaptiveWindowMs = Math.max(state.adaptiveWindowMs / 2, ADAPTIVE_FLUSH_WINDOW_MS);
+    }
+  };
+
+  return { cancelPendingDeltaFlush, scheduleDeltaFlush, recordIncomingEvent };
 }
 
 type DraftSessionStateLike = {

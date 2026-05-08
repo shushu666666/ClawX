@@ -294,7 +294,7 @@ export function Models({ embedded = false }: ModelsProps) {
       )}
     >
       <div className={cn('w-full max-w-5xl mx-auto flex flex-col h-full', embedded ? 'p-6 md:p-8 pt-6' : 'p-10 pt-16')}>
-        
+
         <PageHeader
           title={t('dashboard:models.title')}
           subtitle={t('dashboard:models.subtitle')}
@@ -303,7 +303,7 @@ export function Models({ embedded = false }: ModelsProps) {
 
         {/* Content Area */}
         <div className="flex-1 overflow-y-auto pr-2 pb-10 min-h-0 -mr-2 space-y-12">
-          
+
           <ProviderConfigPanel />
 
           {/* Token Usage History Section */}
