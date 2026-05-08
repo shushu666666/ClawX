@@ -6,6 +6,8 @@ import { create } from 'zustand';
 import { useSettingsStore } from './settings';
 import { invokeIpc } from '@/lib/api-client';
 
+const DEV_UPDATE_CHECK_MESSAGE = 'Update check skipped (dev mode - app is not packaged)';
+
 export interface UpdateInfo {
   version: string;
   releaseDate?: string;
@@ -190,10 +192,11 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       set({ status: 'error', error: String(error) });
     } finally {
       // In dev mode autoUpdater skips without emitting events, so the
-      // status may still be 'checking' or even 'idle'. Catch both.
+      // status may still be 'checking' or even 'idle'. Catch both with
+      // a neutral UI state instead of surfacing a fake failure.
       const currentStatus = get().status;
       if (currentStatus === 'checking' || currentStatus === 'idle') {
-        set({ status: 'error', error: 'Update check completed without a result. This usually means the app is running in dev mode.' });
+        set({ status: 'not-available', error: DEV_UPDATE_CHECK_MESSAGE });
       }
     }
   },

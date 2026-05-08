@@ -14,6 +14,7 @@ import { setQuitting } from './app-state';
 
 /** Base CDN URL (without trailing channel path) */
 const OSS_BASE_URL = 'https://deep-ai-worker-1253696187.cos.ap-guangzhou.myqcloud.com/deepclaw';
+const DEV_UPDATE_CHECK_MESSAGE = 'Update check skipped (dev mode - app is not packaged)';
 
 type ElectronUpdaterModule = typeof import('electron-updater');
 type AutoUpdaterInstance = NonNullable<ElectronUpdaterModule['autoUpdater']>;
@@ -262,13 +263,13 @@ export class AppUpdater extends EventEmitter {
    *
    * In dev mode (not packed), autoUpdater.checkForUpdates() silently returns
    * null without emitting any events, so we must detect this and force a
-   * final status so the UI never gets stuck in 'checking'.
+   * final neutral status so the UI never gets stuck in 'checking'.
    */
   async checkForUpdates(): Promise<UpdateInfo | null> {
     if (!app?.isPackaged) {
       this.updateStatus({
-        status: 'error',
-        error: 'Update check skipped (dev mode - app is not packaged)',
+        status: 'not-available',
+        error: DEV_UPDATE_CHECK_MESSAGE,
       });
       return null;
     }
@@ -278,8 +279,8 @@ export class AppUpdater extends EventEmitter {
       if (!autoUpdater) {
         logger.info('[Updater] Skip checkForUpdates because application is not packed and dev update config is not forced');
         this.updateStatus({
-          status: 'error',
-          error: 'Update check skipped (dev mode - app is not packaged)',
+          status: 'not-available',
+          error: DEV_UPDATE_CHECK_MESSAGE,
         });
         return null;
       }
@@ -288,11 +289,11 @@ export class AppUpdater extends EventEmitter {
 
       // In dev mode (app not packaged), autoUpdater silently returns null
       // without emitting ANY events (not even checking-for-update).
-      // Detect this and force an error so the UI never stays silent.
+      // Detect this and force a neutral status so the UI never stays silent.
       if (result == null) {
         this.updateStatus({
-          status: 'error',
-          error: 'Update check skipped (dev mode – app is not packaged)',
+          status: 'not-available',
+          error: DEV_UPDATE_CHECK_MESSAGE,
         });
         return null;
       }

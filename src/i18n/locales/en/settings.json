@@ -464,6 +464,7 @@
       "autoInstalling": "Restarting to install update in {{seconds}}s...",
       "failed": "Update check failed",
       "latest": "You have the latest version",
+      "devMode": "Update checks are disabled while running in development mode",
       "check": "Check for updates to get the latest features"
     },
     "action": {
