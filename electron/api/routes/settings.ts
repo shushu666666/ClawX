@@ -4,6 +4,7 @@ import { syncLaunchAtStartupSettingFromStore } from '../../main/launch-at-startu
 import { createMenu } from '../../main/menu';
 import { refreshTray } from '../../main/tray';
 import { syncProxyConfigToOpenClaw } from '../../utils/openclaw-proxy';
+import { syncControlUiDevModeToOpenClawConfig } from '../../utils/openclaw-auth';
 import { getAllSettings, getSetting, resetSettings, setSetting, type AppSettings } from '../../utils/store';
 import { syncDreamModeToOpenClawConfig } from '../../utils/dream-mode';
 import { normalizeDreamMemoryPromotionSpeed } from '../../../shared/dream-memory';
@@ -53,12 +54,15 @@ function patchTouchesDreamMode(patch: Partial<AppSettings>): boolean {
 }
 
 function patchTouchesGatewayConfig(patch: Partial<AppSettings>): boolean {
-  return patchTouchesProxy(patch) || patchTouchesDreamMode(patch);
+  return patchTouchesProxy(patch)
+    || patchTouchesDreamMode(patch)
+    || Object.prototype.hasOwnProperty.call(patch, 'devModeUnlocked');
 }
 
 function settingTouchesGatewayConfig(key: keyof AppSettings): boolean {
   return key === 'dreamModeEnabled'
     || key === 'dreamMemoryPromotionSpeed'
+    || key === 'devModeUnlocked'
     || key === 'proxyEnabled'
     || key === 'proxyServer'
     || key === 'proxyHttpServer'
@@ -78,6 +82,16 @@ async function syncDreamModeAndRestartIfNeeded(
   promotionSpeed: AppSettings['dreamMemoryPromotionSpeed'],
 ): Promise<void> {
   await syncDreamModeToOpenClawConfig(enabled, normalizeDreamMemoryPromotionSpeed(promotionSpeed));
+  if (ctx.gatewayManager.getStatus().state === 'running') {
+    await ctx.gatewayManager.restart();
+  }
+}
+
+async function syncControlUiDevModeAndRestartIfNeeded(
+  ctx: HostApiContext,
+  devModeUnlocked: boolean,
+): Promise<void> {
+  await syncControlUiDevModeToOpenClawConfig(devModeUnlocked);
   if (ctx.gatewayManager.getStatus().state === 'running') {
     await ctx.gatewayManager.restart();
   }
@@ -207,6 +221,10 @@ export async function handleSettingsRoutes(
         const settings = await getAllSettings();
         await syncDreamModeAndRestartIfNeeded(ctx, settings.dreamModeEnabled, settings.dreamMemoryPromotionSpeed);
       }
+      if (Object.prototype.hasOwnProperty.call(patch, 'devModeUnlocked')) {
+        const settings = await getAllSettings();
+        await syncControlUiDevModeAndRestartIfNeeded(ctx, settings.devModeUnlocked);
+      }
       emitMutationAudit(req, ctx, {
         startedAt,
         action: 'settings.update',
@@ -285,6 +303,10 @@ export async function handleSettingsRoutes(
         const settings = await getAllSettings();
         await syncDreamModeAndRestartIfNeeded(ctx, settings.dreamModeEnabled, settings.dreamMemoryPromotionSpeed);
       }
+      if (key === 'devModeUnlocked') {
+        const settings = await getAllSettings();
+        await syncControlUiDevModeAndRestartIfNeeded(ctx, settings.devModeUnlocked);
+      }
       emitMutationAudit(req, ctx, {
         startedAt,
         action: 'settings.update',
@@ -339,6 +361,7 @@ export async function handleSettingsRoutes(
       await syncLaunchAtStartupSettingFromStore();
       await refreshNativeMenus(ctx);
       await syncDreamModeAndRestartIfNeeded(ctx, settings.dreamModeEnabled, settings.dreamMemoryPromotionSpeed);
+      await syncControlUiDevModeAndRestartIfNeeded(ctx, settings.devModeUnlocked);
       emitMutationAudit(req, ctx, {
         startedAt,
         action: 'settings.reset',

@@ -101,6 +101,10 @@ export function SettingsHub({ mode = 'sheet', onRequestClose }: SettingsHubProps
   };
 
   const handleOpenConsole = async () => {
+    if (!devModeUnlocked) {
+      toast.error(t('settingsHub.console.failed'));
+      return;
+    }
     try {
       const result = await hostApiFetch<ControlUiResult>('/api/gateway/control-ui');
       if (result.success && result.url) {

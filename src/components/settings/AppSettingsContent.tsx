@@ -204,6 +204,10 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
   };
 
   const refreshControlUiInfo = async () => {
+    if (!devModeUnlocked) {
+      setControlUiInfo(null);
+      return;
+    }
     try {
       const result = await hostApiFetch<{
         success: boolean;
@@ -213,8 +217,11 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
       }>('/api/gateway/control-ui');
       if (result.success && result.url && result.token && typeof result.port === 'number') {
         setControlUiInfo({ url: result.url, token: result.token, port: result.port });
+      } else {
+        setControlUiInfo(null);
       }
     } catch {
+      setControlUiInfo(null);
       // Ignore refresh errors
     }
   };
@@ -306,6 +313,12 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
     );
     return () => { unsubscribe?.(); };
   }, []);
+
+  useEffect(() => {
+    if (!devModeUnlocked) {
+      setControlUiInfo(null);
+    }
+  }, [devModeUnlocked]);
 
   useEffect(() => {
     setWsDiagnosticEnabled(getGatewayWsDiagnosticEnabled());

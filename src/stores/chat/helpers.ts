@@ -1,7 +1,6 @@
 import i18n from '@/i18n';
 import { invokeIpc } from '@/lib/api-client';
 import { normalizeAppError } from '@/lib/error-model';
-import { hostApiFetch } from '@/lib/host-api';
 import { sanitizeToolOutputText } from '@/lib/tool-output-text';
 import {
   hasNonToolAssistantContent,

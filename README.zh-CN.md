@@ -212,7 +212,7 @@ Deep AI Worker 内置了代理设置，适用于需要通过本地代理客户�
 - 如果启用了 Telegram，Deep AI Worker 还会把代理同步到 OpenClaw 的 Telegram 通道配置中。
 - 当 Deep AI Worker 代理处于关闭状态时，Gateway 的常规重启会保留已有的 Telegram 通道代理配置。
 - 如果你要明确清空 OpenClaw 中的 Telegram 代理，请在关闭代理后点一次“保存代理设置”。
-- 设置中心里的 **OpenClaw Console** 入口属于开发者工具，只有开启 **开发者模式** 后才会显示。
+- 设置中心里的 **OpenClaw Console** 入口属于开发者工具，只有开启 **开发者模式** 后才会显示；非开发者模式下也不会返回原始控制台 URL、端口或 token。
 - 在 **设置 → 高级 → 开发者** 中，可以直接运行 **OpenClaw Doctor**，执行 `openclaw doctor --json` 并在应用内查看诊断输出。
 - 在 Windows 打包版本中，内置的 `openclaw` CLI/TUI 会通过随包分发的 `node.exe` 入口运行，以保证终端输入行为稳定。
 
