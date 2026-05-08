@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   sanitizeInboundUserText,
 } from '../../../shared/inbound-user-text';
@@ -362,6 +362,7 @@ async function writeSessionStoreDocument(
   const fsP = await import('node:fs/promises');
   const nextRaw = `${JSON.stringify(sessionsJson, null, 2)}\n`;
   const tempPath = `${sessionsJsonPath}.tmp-${process.pid}-${Date.now()}`;
+  await fsP.mkdir(dirname(sessionsJsonPath), { recursive: true });
   await fsP.writeFile(tempPath, nextRaw, 'utf8');
   try {
     await fsP.rename(tempPath, sessionsJsonPath);
@@ -1243,7 +1244,7 @@ export async function handleSessionRoutes(
 
       const sessionsIndex = await loadMutableSessionStoreDocument(resolved.sessionsJsonPath);
       const sessionsJson = sessionsIndex.document;
-      const found = updateSessionEntry(
+      upsertSessionEntry(
         sessionsJson,
         sessionKey,
         (session) => ({
@@ -1251,11 +1252,6 @@ export async function handleSessionRoutes(
           label: truncateUnicode(trimmed, SESSION_NAME_MAX_CHARS),
         }),
       );
-
-      if (!found) {
-        sendJson(res, 404, { success: false, error: `Session not found: ${sessionKey}` });
-        return true;
-      }
 
       await writeSessionStoreDocument(resolved.sessionsJsonPath, sessionsJson);
       sendJson(res, 200, { success: true, label: truncateUnicode(trimmed, SESSION_NAME_MAX_CHARS) });
@@ -1309,7 +1305,7 @@ export async function handleSessionRoutes(
 
   if (url.pathname === '/api/sessions/archive' && req.method === 'POST') {
     try {
-      const body = await parseJsonBody<{ sessionKey: string; archived: boolean }>(req);
+      const body = await parseJsonBody<{ sessionKey: string; archived: boolean; label?: string }>(req);
       const sessionKey = typeof body.sessionKey === 'string' ? body.sessionKey : '';
       const resolved = getSessionPaths(sessionKey);
       if (!resolved) {
@@ -1319,27 +1315,44 @@ export async function handleSessionRoutes(
 
       const archived = body.archived === true;
       const archivedAt = archived ? Date.now() : undefined;
+      const fallbackLabel = typeof body.label === 'string'
+        ? truncateUnicode(body.label.trim(), SESSION_NAME_MAX_CHARS)
+        : '';
       const sessionsIndex = await loadMutableSessionStoreDocument(resolved.sessionsJsonPath);
       const sessionsJson = sessionsIndex.document;
 
-      const found = updateSessionEntry(
-        sessionsJson,
-        sessionKey,
-        (session) => {
-          const nextSession = { ...session };
-          if (archived) {
-            nextSession.archived = true;
-            nextSession.archivedAt = archivedAt;
-            if (normalizeSessionUpdatedAt(nextSession.createdAt) == null) {
-              nextSession.createdAt = normalizeSessionUpdatedAt(nextSession.updatedAt) ?? archivedAt;
-            }
-          } else {
-            delete nextSession.archived;
-            delete nextSession.archivedAt;
+      const applyArchiveMetadata = (session: Record<string, unknown>) => {
+        const nextSession = { ...session };
+        if (archived) {
+          nextSession.archived = true;
+          nextSession.archivedAt = archivedAt;
+          if (fallbackLabel && typeof nextSession.label !== 'string') {
+            nextSession.label = fallbackLabel;
           }
-          return nextSession;
-        },
-      );
+          if (normalizeSessionUpdatedAt(nextSession.createdAt) == null) {
+            nextSession.createdAt = normalizeSessionUpdatedAt(nextSession.updatedAt) ?? archivedAt;
+          }
+        } else {
+          delete nextSession.archived;
+          delete nextSession.archivedAt;
+        }
+        return nextSession;
+      };
+
+      let found = true;
+      if (archived) {
+        upsertSessionEntry(
+          sessionsJson,
+          sessionKey,
+          applyArchiveMetadata,
+        );
+      } else {
+        found = updateSessionEntry(
+          sessionsJson,
+          sessionKey,
+          applyArchiveMetadata,
+        );
+      }
 
       if (!found) {
         sendJson(res, 404, { success: false, error: `Session not found: ${sessionKey}` });

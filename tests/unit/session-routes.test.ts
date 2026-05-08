@@ -71,6 +71,42 @@ describe('handleSessionRoutes', () => {
     expect(stored.sessions[0]?.label).toBe('新名字ABC123');
   });
 
+  it('renames an optimistic in-flight session before the gateway has indexed it', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({ sessions: [] }, null, 2),
+      'utf8',
+    );
+    parseJsonBodyMock.mockResolvedValueOnce({
+      sessionKey: 'agent:main:session-in-flight',
+      label: 'Manual running title',
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/rename'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      label: 'Manual running title',
+    });
+
+    const stored = JSON.parse(await readFile(join(sessionsDir, 'sessions.json'), 'utf8')) as {
+      sessions: Array<{ key: string; label?: string }>;
+    };
+    expect(stored.sessions).toContainEqual({
+      key: 'agent:main:session-in-flight',
+      label: 'Manual running title',
+    });
+  });
+
   it('rejects labels longer than 30 characters', async () => {
     const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
     await mkdir(sessionsDir, { recursive: true });
@@ -304,6 +340,48 @@ describe('handleSessionRoutes', () => {
     };
     expect(stored.sessions[0]?.archived).toBeUndefined();
     expect(stored.sessions[0]?.archivedAt).toBeUndefined();
+  });
+
+  it('archives an optimistic in-flight session before the gateway has indexed it', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({ sessions: [] }, null, 2),
+      'utf8',
+    );
+
+    parseJsonBodyMock.mockResolvedValueOnce({
+      sessionKey: 'agent:main:session-in-flight',
+      archived: true,
+      label: 'Running archive title',
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/archive'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(
+      expect.anything(),
+      200,
+      expect.objectContaining({ success: true, archived: true }),
+    );
+
+    const stored = JSON.parse(await readFile(join(sessionsDir, 'sessions.json'), 'utf8')) as {
+      sessions: Array<{ key: string; label?: string; archived?: boolean; archivedAt?: number; createdAt?: number }>;
+    };
+    expect(stored.sessions[0]).toMatchObject({
+      key: 'agent:main:session-in-flight',
+      label: 'Running archive title',
+      archived: true,
+    });
+    expect(typeof stored.sessions[0]?.archivedAt).toBe('number');
+    expect(typeof stored.sessions[0]?.createdAt).toBe('number');
   });
 
   it('persists a session model override in sessions.json', async () => {
