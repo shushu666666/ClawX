@@ -4,10 +4,17 @@ import { syncLaunchAtStartupSettingFromStore } from '../../main/launch-at-startu
 import { createMenu } from '../../main/menu';
 import { refreshTray } from '../../main/tray';
 import { syncProxyConfigToOpenClaw } from '../../utils/openclaw-proxy';
+import { syncControlUiDevModeToOpenClawConfig } from '../../utils/openclaw-auth';
 import { getAllSettings, getSetting, resetSettings, setSetting, type AppSettings } from '../../utils/store';
 import { syncDreamModeToOpenClawConfig } from '../../utils/dream-mode';
 import { normalizeDreamMemoryPromotionSpeed } from '../../../shared/dream-memory';
 import { applyRuntimeLoggingSettings, patchTouchesLoggingSettings } from '../../utils/logging-config';
+import {
+  getGeneratedOutputRootConfigKey,
+  getOpenClawGeneratedOutputRoot,
+  setOpenClawGeneratedOutputRoot,
+  unsetOpenClawGeneratedOutputRoot,
+} from '../../utils/openclaw-generated-output-root';
 import type { HostApiContext } from '../context';
 import { emitMutationAudit } from '../audit-utils';
 import { parseJsonBody, sendJson, isGatewayTransitioning } from '../route-utils';
@@ -47,12 +54,15 @@ function patchTouchesDreamMode(patch: Partial<AppSettings>): boolean {
 }
 
 function patchTouchesGatewayConfig(patch: Partial<AppSettings>): boolean {
-  return patchTouchesProxy(patch) || patchTouchesDreamMode(patch);
+  return patchTouchesProxy(patch)
+    || patchTouchesDreamMode(patch)
+    || Object.prototype.hasOwnProperty.call(patch, 'devModeUnlocked');
 }
 
 function settingTouchesGatewayConfig(key: keyof AppSettings): boolean {
   return key === 'dreamModeEnabled'
     || key === 'dreamMemoryPromotionSpeed'
+    || key === 'devModeUnlocked'
     || key === 'proxyEnabled'
     || key === 'proxyServer'
     || key === 'proxyHttpServer'
@@ -77,12 +87,107 @@ async function syncDreamModeAndRestartIfNeeded(
   }
 }
 
+async function syncControlUiDevModeAndRestartIfNeeded(
+  ctx: HostApiContext,
+  devModeUnlocked: boolean,
+): Promise<void> {
+  await syncControlUiDevModeToOpenClawConfig(devModeUnlocked);
+  if (ctx.gatewayManager.getStatus().state === 'running') {
+    await ctx.gatewayManager.restart();
+  }
+}
+
 export async function handleSettingsRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
   ctx: HostApiContext,
 ): Promise<boolean> {
+  if (url.pathname === '/api/settings/openclaw-generated-output-root' && req.method === 'GET') {
+    sendJson(res, 200, {
+      key: getGeneratedOutputRootConfigKey(),
+      value: await getOpenClawGeneratedOutputRoot(),
+    });
+    return true;
+  }
+
+  if (url.pathname === '/api/settings/openclaw-generated-output-root' && req.method === 'PUT') {
+    if (isGatewayTransitioning(ctx)) {
+      sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
+      return true;
+    }
+    const startedAt = Date.now();
+    try {
+      const body = await parseJsonBody<{ value?: string }>(req);
+      const value = typeof body.value === 'string' ? body.value : '';
+      const nextValue = await setOpenClawGeneratedOutputRoot(value);
+      ctx.gatewayManager.debouncedReload();
+      emitMutationAudit(req, ctx, {
+        startedAt,
+        action: 'settings.update',
+        resourceType: 'settings',
+        resourceId: getGeneratedOutputRootConfigKey(),
+        result: 'success',
+        changedKeys: [getGeneratedOutputRootConfigKey()],
+        metadata: {
+          scope: 'single',
+          source: 'openclaw-config',
+        },
+      });
+      sendJson(res, 200, { success: true, value: nextValue });
+    } catch (error) {
+      emitMutationAudit(req, ctx, {
+        startedAt,
+        action: 'settings.update',
+        resourceType: 'settings',
+        resourceId: getGeneratedOutputRootConfigKey(),
+        result: 'failure',
+        changedKeys: [getGeneratedOutputRootConfigKey()],
+        error,
+      });
+      sendJson(res, 500, { success: false, error: String(error) });
+    }
+    return true;
+  }
+
+  if (url.pathname === '/api/settings/openclaw-generated-output-root' && req.method === 'DELETE') {
+    if (isGatewayTransitioning(ctx)) {
+      sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
+      return true;
+    }
+    const startedAt = Date.now();
+    try {
+      await unsetOpenClawGeneratedOutputRoot();
+      ctx.gatewayManager.debouncedReload();
+      emitMutationAudit(req, ctx, {
+        startedAt,
+        action: 'settings.update',
+        resourceType: 'settings',
+        resourceId: getGeneratedOutputRootConfigKey(),
+        result: 'success',
+        changedKeys: [getGeneratedOutputRootConfigKey()],
+        metadata: {
+          scope: 'single',
+          source: 'openclaw-config',
+          unset: true,
+        },
+      });
+      sendJson(res, 200, { success: true, value: '' });
+    } catch (error) {
+      emitMutationAudit(req, ctx, {
+        startedAt,
+        action: 'settings.update',
+        resourceType: 'settings',
+        resourceId: getGeneratedOutputRootConfigKey(),
+        result: 'failure',
+        changedKeys: [getGeneratedOutputRootConfigKey()],
+        error,
+      });
+      sendJson(res, 500, { success: false, error: String(error) });
+    }
+    return true;
+  }
+
   if (url.pathname === '/api/settings' && req.method === 'GET') {
     sendJson(res, 200, await getAllSettings());
     return true;
@@ -115,6 +220,10 @@ export async function handleSettingsRoutes(
       if (patchTouchesDreamMode(patch)) {
         const settings = await getAllSettings();
         await syncDreamModeAndRestartIfNeeded(ctx, settings.dreamModeEnabled, settings.dreamMemoryPromotionSpeed);
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, 'devModeUnlocked')) {
+        const settings = await getAllSettings();
+        await syncControlUiDevModeAndRestartIfNeeded(ctx, settings.devModeUnlocked);
       }
       emitMutationAudit(req, ctx, {
         startedAt,
@@ -194,6 +303,10 @@ export async function handleSettingsRoutes(
         const settings = await getAllSettings();
         await syncDreamModeAndRestartIfNeeded(ctx, settings.dreamModeEnabled, settings.dreamMemoryPromotionSpeed);
       }
+      if (key === 'devModeUnlocked') {
+        const settings = await getAllSettings();
+        await syncControlUiDevModeAndRestartIfNeeded(ctx, settings.devModeUnlocked);
+      }
       emitMutationAudit(req, ctx, {
         startedAt,
         action: 'settings.update',
@@ -248,6 +361,7 @@ export async function handleSettingsRoutes(
       await syncLaunchAtStartupSettingFromStore();
       await refreshNativeMenus(ctx);
       await syncDreamModeAndRestartIfNeeded(ctx, settings.dreamModeEnabled, settings.dreamMemoryPromotionSpeed);
+      await syncControlUiDevModeAndRestartIfNeeded(ctx, settings.devModeUnlocked);
       emitMutationAudit(req, ctx, {
         startedAt,
         action: 'settings.reset',

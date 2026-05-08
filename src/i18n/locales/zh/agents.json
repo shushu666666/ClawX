@@ -14,6 +14,8 @@
     "workflowCount": "{{count}} 个流程步骤",
     "triggerCount": "{{count}} 种触发方式",
     "deleteAgent": "删除 Role",
+    "startChat": "立即对话",
+    "startChatWithAgent": "使用 {{name}} 发起新对话",
     "settings": "设置",
     "creating": "创建中...",
     "createDialog": {

@@ -104,7 +104,7 @@ Deep AI Worker 直接基于官方 **OpenClaw** 核心构建。无需单独安装
 每个 Agent 还可以单独覆盖自己的 `provider/model` 运行时设置；未覆盖的 Agent 会继续继承全局默认模型。
 现在也支持从侧边栏归档会话，并在 **设置 → 会话归档** 中统一查看和恢复，归档不会删除消息、文件或会话内容。
 聊天中的附件和生成文件现在默认仍可在会话页右侧分栏预览，常见文档、PDF、图片、代码、表格和演示文稿都支持内嵌查看。Word 使用可交互的 DOCX/HTML 渲染并保留目录定位，Excel 和 CSV 使用可选择的 sheet 表格、sheet 标签页、固定首行，并在大表时滚动到边缘自动加载行/列窗口，而不是静态页图。点击放大后，会打开一个较大的独立预览窗口，方便拖到副屏或软件外单独查看，但不会默认整屏，同时保留下载等操作。演示文稿预览还单独放宽了文件体积阈值；当可视化渲染成功时，会按连续纵向翻页的方式展示更接近真实幻灯片的页面内容，并只保留临时本地预览缓存，不会把这些页图当作用户导出的图片长期保存。Deep AI Worker 现在会使用本地 LibreOffice / Impress 运行时处理演示文稿类预览；如果用户机器未检测到 LibreOffice，会在预览时弹窗提示用户按需下载，下载完成后自动重新加载预览，不再把 LibreOffice 内置进安装包。
-在 **设置 → 通用** 中，你现在也可以为聊天附件选择独立的上传目录；ClawX 会按 agent / session 自动创建 `uploads` 子目录来管理这些文件，而不是把所有附件都混在同一个共享目录里。你也可以单独设置模型输出目录，ClawX 会把识别到的模型产出复制到按 agent / session 分组的 `outputs` 子目录中，方便按会话整理文件。
+在 **设置 → 通用** 中，你现在可以直接设置 OpenClaw 的模型输出根目录。该设置会同步到 OpenClaw 配置项 `tools.media.generatedOutputRoot`，模型生成文件后会按 `<root>/<agent>/<YYYY-MM>/<files|images|videos|music>/<filename>` 的结构落盘，例如 `/Users/hakukyu/OpenClaw Outputs/baga/2026-05/files/hello.py`。聊天中的附件上传路径不再由 Deep AI Worker 单独接管。
 
 ### 📡 多通道管理
 同时配置和监控多个 AI 通道。每个通道独立运行，允许你为不同任务运行专门的智能体。
@@ -212,7 +212,7 @@ Deep AI Worker 内置了代理设置，适用于需要通过本地代理客户�
 - 如果启用了 Telegram，Deep AI Worker 还会把代理同步到 OpenClaw 的 Telegram 通道配置中。
 - 当 Deep AI Worker 代理处于关闭状态时，Gateway 的常规重启会保留已有的 Telegram 通道代理配置。
 - 如果你要明确清空 OpenClaw 中的 Telegram 代理，请在关闭代理后点一次“保存代理设置”。
-- 设置中心里的 **OpenClaw Console** 入口属于开发者工具，只有开启 **开发者模式** 后才会显示。
+- 设置中心里的 **OpenClaw Console** 入口属于开发者工具，只有开启 **开发者模式** 后才会显示；非开发者模式下也不会返回原始控制台 URL、端口或 token。
 - 在 **设置 → 高级 → 开发者** 中，可以直接运行 **OpenClaw Doctor**，执行 `openclaw doctor --json` 并在应用内查看诊断输出。
 - 在 Windows 打包版本中，内置的 `openclaw` CLI/TUI 会通过随包分发的 `node.exe` 入口运行，以保证终端输入行为稳定。
 

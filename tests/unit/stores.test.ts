@@ -14,6 +14,7 @@ describe('Settings Store', () => {
       sidebarCollapsed: false,
       sidebarWidth: 256,
       devModeUnlocked: false,
+      devModeSaving: false,
       guideSeenVersions: {},
       gatewayAutoStart: true,
       gatewayPort: 18789,
@@ -72,28 +73,80 @@ describe('Settings Store', () => {
     });
   });
   
-  it('should unlock dev mode', () => {
-    const invoke = vi.mocked(window.electron.ipcRenderer.invoke);
-    invoke.mockResolvedValueOnce({
-      ok: true,
-      data: {
-        status: 200,
+  it('should unlock dev mode', async () => {
+    vi.useFakeTimers();
+    try {
+      const invoke = vi.mocked(window.electron.ipcRenderer.invoke);
+      invoke.mockResolvedValueOnce({
         ok: true,
-        json: { success: true },
-      },
-    });
+        data: {
+          status: 200,
+          ok: true,
+          json: { success: true },
+        },
+      });
 
-    const { setDevModeUnlocked } = useSettingsStore.getState();
-    setDevModeUnlocked(true);
+      const { setDevModeUnlocked } = useSettingsStore.getState();
+      setDevModeUnlocked(true);
 
-    expect(useSettingsStore.getState().devModeUnlocked).toBe(true);
-    expect(invoke).toHaveBeenCalledWith(
-      'hostapi:fetch',
-      expect.objectContaining({
-        path: '/api/settings/devModeUnlocked',
-        method: 'PUT',
-      }),
-    );
+      expect(useSettingsStore.getState().devModeSaving).toBe(true);
+      expect(useSettingsStore.getState().devModeUnlocked).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(useSettingsStore.getState().devModeUnlocked).toBe(true);
+      expect(invoke).toHaveBeenCalledWith(
+        'hostapi:fetch',
+        expect.objectContaining({
+          path: '/api/settings/devModeUnlocked',
+          method: 'PUT',
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('should expose dev mode saving state while host api sync is pending', async () => {
+    vi.useFakeTimers();
+    try {
+      const invoke = vi.mocked(window.electron.ipcRenderer.invoke);
+      let resolveRequest: (value: unknown) => void = () => { };
+      invoke.mockReturnValueOnce(new Promise((resolve) => {
+        resolveRequest = resolve;
+      }));
+
+      const { setDevModeUnlocked } = useSettingsStore.getState();
+      setDevModeUnlocked(true);
+
+      expect(useSettingsStore.getState().devModeUnlocked).toBe(false);
+      expect(useSettingsStore.getState().devModeSaving).toBe(true);
+      expect(invoke).not.toHaveBeenCalledWith(
+        'hostapi:fetch',
+        expect.objectContaining({
+          path: '/api/settings/devModeUnlocked',
+          method: 'PUT',
+        }),
+      );
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(useSettingsStore.getState().devModeUnlocked).toBe(true);
+
+      resolveRequest({
+        ok: true,
+        data: {
+          status: 200,
+          ok: true,
+          json: { success: true },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(useSettingsStore.getState().devModeSaving).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('should persist launch-at-startup setting through host api', () => {

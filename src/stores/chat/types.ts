@@ -186,7 +186,7 @@ export interface ChatState {
   // Actions
   loadSessions: () => Promise<void>;
   switchSession: (key: string) => void;
-  newSession: () => void;
+  newSession: (agentId?: string | null) => string;
   renameSession: (key: string, label: string) => Promise<void>;
   toggleSessionPin: (key: string) => Promise<void>;
   archiveSession: (key: string) => Promise<void>;
