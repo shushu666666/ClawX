@@ -120,6 +120,28 @@ test.describe('Settings hub menu', () => {
     }
   });
 
+  test('shows development update checks as a neutral settings state', async ({ launchElectronApp }) => {
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      const page = await getStableWindow(app);
+      await expect(page.getByTestId('main-layout')).toBeVisible();
+
+      await openSettingsHub(page);
+      await page.getByTestId('settings-hub-menu-settings').click({ force: true });
+      await expect(page.getByTestId('settings-page')).toBeVisible();
+      await expect(page.getByTestId('settings-updates-section')).toBeVisible();
+
+      await page.getByRole('button', { name: /检查更新|Check for Updates|重试|Retry/ }).click({ force: true });
+
+      await expect(page.getByTestId('settings-update-status-text')).toContainText(/开发模式|development mode/);
+      await expect(page.getByTestId('settings-update-error-details')).toHaveCount(0);
+      await expect(page.getByTestId('settings-updates-section')).not.toContainText(/错误详情|Error Details/);
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
   test('keeps selected menu visuals coordinated with the icon shell', async ({ launchElectronApp }) => {
     const app = await launchElectronApp({ skipSetup: true });
 

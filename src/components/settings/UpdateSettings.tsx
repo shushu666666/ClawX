@@ -17,6 +17,12 @@ function formatBytes(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
+function isDevelopmentUpdateSkip(message: string | null): boolean {
+  if (!message) return false;
+  const normalized = message.toLowerCase();
+  return normalized.includes('dev mode') && normalized.includes('not packaged');
+}
+
 export function UpdateSettings() {
   const { t } = useTranslation('settings');
   const {
@@ -34,6 +40,8 @@ export function UpdateSettings() {
     cancelAutoInstall,
     clearError,
   } = useUpdateStore();
+  const isDevUpdateSkip = isDevelopmentUpdateSkip(error);
+  const shouldShowErrorDetails = Boolean(error) && (status === 'downloaded' || (status === 'error' && !isDevUpdateSkip));
 
   // Initialize on mount
   useEffect(() => {
@@ -56,6 +64,9 @@ export function UpdateSettings() {
       case 'downloaded':
         return <Rocket className="h-4 w-4 text-primary" />;
       case 'error':
+        if (isDevUpdateSkip) {
+          return <RefreshCw className="h-4 w-4 text-muted-foreground" />;
+        }
         return <RefreshCw className="h-4 w-4 text-destructive" />;
       default:
         return <RefreshCw className="h-4 w-4 text-muted-foreground" />;
@@ -78,8 +89,14 @@ export function UpdateSettings() {
       case 'installing':
         return t('updates.status.installing');
       case 'error':
+        if (isDevUpdateSkip) {
+          return t('updates.status.devMode');
+        }
         return error || t('updates.status.failed');
       case 'not-available':
+        if (isDevUpdateSkip) {
+          return t('updates.status.devMode');
+        }
         return t('updates.status.latest');
       default:
         return t('updates.status.check');
@@ -170,7 +187,7 @@ export function UpdateSettings() {
 
       {/* Status */}
       <div className="flex items-center justify-between py-3 border-t border-b">
-        <p className="text-sm text-muted-foreground">{renderStatusText()}</p>
+        <p className="text-sm text-muted-foreground" data-testid="settings-update-status-text">{renderStatusText()}</p>
         {renderAction()}
       </div>
 
@@ -211,8 +228,11 @@ export function UpdateSettings() {
       )}
 
       {/* Error Details */}
-      {error && (status === 'error' || status === 'downloaded') && (
-        <div className="rounded-lg bg-red-50 dark:bg-red-900/10 p-4 text-red-600 dark:text-red-400 text-sm">
+      {shouldShowErrorDetails && (
+        <div
+          className="rounded-lg bg-red-50 dark:bg-red-900/10 p-4 text-red-600 dark:text-red-400 text-sm"
+          data-testid="settings-update-error-details"
+        >
           <p className="font-medium mb-1">{t('updates.errorDetails')}</p>
           <p>{error}</p>
         </div>

@@ -464,6 +464,7 @@
       "autoInstalling": "将在 {{seconds}} 秒后重启并安装更新...",
       "failed": "检查更新失败",
       "latest": "您已拥有最新版本",
+      "devMode": "开发模式下不会检查应用更新",
       "check": "检查更新以获取最新功能"
     },
     "action": {
