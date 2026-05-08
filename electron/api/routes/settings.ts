@@ -8,6 +8,12 @@ import { getAllSettings, getSetting, resetSettings, setSetting, type AppSettings
 import { syncDreamModeToOpenClawConfig } from '../../utils/dream-mode';
 import { normalizeDreamMemoryPromotionSpeed } from '../../../shared/dream-memory';
 import { applyRuntimeLoggingSettings, patchTouchesLoggingSettings } from '../../utils/logging-config';
+import {
+  getGeneratedOutputRootConfigKey,
+  getOpenClawGeneratedOutputRoot,
+  setOpenClawGeneratedOutputRoot,
+  unsetOpenClawGeneratedOutputRoot,
+} from '../../utils/openclaw-generated-output-root';
 import type { HostApiContext } from '../context';
 import { emitMutationAudit } from '../audit-utils';
 import { parseJsonBody, sendJson, isGatewayTransitioning } from '../route-utils';
@@ -83,6 +89,91 @@ export async function handleSettingsRoutes(
   url: URL,
   ctx: HostApiContext,
 ): Promise<boolean> {
+  if (url.pathname === '/api/settings/openclaw-generated-output-root' && req.method === 'GET') {
+    sendJson(res, 200, {
+      key: getGeneratedOutputRootConfigKey(),
+      value: await getOpenClawGeneratedOutputRoot(),
+    });
+    return true;
+  }
+
+  if (url.pathname === '/api/settings/openclaw-generated-output-root' && req.method === 'PUT') {
+    if (isGatewayTransitioning(ctx)) {
+      sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
+      return true;
+    }
+    const startedAt = Date.now();
+    try {
+      const body = await parseJsonBody<{ value?: string }>(req);
+      const value = typeof body.value === 'string' ? body.value : '';
+      const nextValue = await setOpenClawGeneratedOutputRoot(value);
+      ctx.gatewayManager.debouncedReload();
+      emitMutationAudit(req, ctx, {
+        startedAt,
+        action: 'settings.update',
+        resourceType: 'settings',
+        resourceId: getGeneratedOutputRootConfigKey(),
+        result: 'success',
+        changedKeys: [getGeneratedOutputRootConfigKey()],
+        metadata: {
+          scope: 'single',
+          source: 'openclaw-config',
+        },
+      });
+      sendJson(res, 200, { success: true, value: nextValue });
+    } catch (error) {
+      emitMutationAudit(req, ctx, {
+        startedAt,
+        action: 'settings.update',
+        resourceType: 'settings',
+        resourceId: getGeneratedOutputRootConfigKey(),
+        result: 'failure',
+        changedKeys: [getGeneratedOutputRootConfigKey()],
+        error,
+      });
+      sendJson(res, 500, { success: false, error: String(error) });
+    }
+    return true;
+  }
+
+  if (url.pathname === '/api/settings/openclaw-generated-output-root' && req.method === 'DELETE') {
+    if (isGatewayTransitioning(ctx)) {
+      sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
+      return true;
+    }
+    const startedAt = Date.now();
+    try {
+      await unsetOpenClawGeneratedOutputRoot();
+      ctx.gatewayManager.debouncedReload();
+      emitMutationAudit(req, ctx, {
+        startedAt,
+        action: 'settings.update',
+        resourceType: 'settings',
+        resourceId: getGeneratedOutputRootConfigKey(),
+        result: 'success',
+        changedKeys: [getGeneratedOutputRootConfigKey()],
+        metadata: {
+          scope: 'single',
+          source: 'openclaw-config',
+          unset: true,
+        },
+      });
+      sendJson(res, 200, { success: true, value: '' });
+    } catch (error) {
+      emitMutationAudit(req, ctx, {
+        startedAt,
+        action: 'settings.update',
+        resourceType: 'settings',
+        resourceId: getGeneratedOutputRootConfigKey(),
+        result: 'failure',
+        changedKeys: [getGeneratedOutputRootConfigKey()],
+        error,
+      });
+      sendJson(res, 500, { success: false, error: String(error) });
+    }
+    return true;
+  }
+
   if (url.pathname === '/api/settings' && req.method === 'GET') {
     sendJson(res, 200, await getAllSettings());
     return true;

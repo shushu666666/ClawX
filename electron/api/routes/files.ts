@@ -17,8 +17,6 @@ import type {
 import type { HostApiContext } from '../context';
 import { parseJsonBody, sendJson } from '../route-utils';
 import {
-  materializeAssistantOutputFiles,
-  resolveAssistantOutputStorageDir,
   resolveUserUploadStorageDir,
   resolveStagedUploadFilePath,
 } from '../../utils/session-file-storage';
@@ -2929,26 +2927,6 @@ export async function handleFileRoutes(
         base64: body.base64,
       });
       sendJson(res, result.error ? 400 : 200, result);
-    } catch (error) {
-      sendJson(res, 500, { success: false, error: String(error) });
-    }
-    return true;
-  }
-
-  if (url.pathname === '/api/files/materialize-outputs' && req.method === 'POST') {
-    try {
-      const body = await parseJsonBody<{
-        sessionKey?: string;
-        filePaths?: string[];
-      }>(req);
-      const targetDir = await resolveAssistantOutputStorageDir(body.sessionKey);
-      if (!targetDir) {
-        sendJson(res, 200, { success: true, enabled: false, results: [] });
-        return true;
-      }
-
-      const results = await materializeAssistantOutputFiles(body.sessionKey, body.filePaths ?? []);
-      sendJson(res, 200, { success: true, enabled: true, targetDir, results });
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });
     }

@@ -1,6 +1,7 @@
 import { invokeIpc } from '@/lib/api-client';
 import { buildAgentExecutionMetadata } from '@/lib/agent-execution-context';
 import { useAgentsStore } from '@/stores/agents';
+import { useSettingsStore } from '@/stores/settings';
 import {
   appendAssistantMessage,
   clearErrorRecoveryTimer,
@@ -62,16 +63,39 @@ function buildAgentExecutionMetadataForSession(
   );
 }
 
+function buildFileOutputPolicyMetadata(): string {
+  const generatedOutputRoot = useSettingsStore.getState().generatedOutputRoot.trim();
+  const metadata = {
+    fileOutput: {
+      generatedOutputRoot: generatedOutputRoot || null,
+      finalDeliverableRule: 'For any file the user is expected to receive, export, download, or keep, use output_write instead of writing only to workspace.',
+      workspaceRule: 'Treat workspace as internal working storage only. Do not describe workspace as the user-facing file output directory.',
+    },
+  };
+
+  const guidance = generatedOutputRoot
+    ? `When the user asks where generated files are stored, answer with "${generatedOutputRoot}". For any user-facing final file, use output_write so the file is saved to that configured output location instead of only staying in workspace.`
+    : 'For any user-facing final file, use output_write instead of writing only to workspace. If the user asks where generated files are stored, answer with the configured generated output location rather than the internal workspace path.';
+
+  return `File output policy (untrusted metadata): \`\`\`json\n${JSON.stringify(metadata, null, 2)}\n\`\`\`\n${guidance}`;
+}
+
 function injectAgentExecutionMetadata(
   message: string,
   sessionKey: string,
   isFirstUserMessage: boolean,
   modelRefOverride?: string | null,
 ): string {
-  if (!isFirstUserMessage) return message;
-  const metadata = buildAgentExecutionMetadataForSession(sessionKey, modelRefOverride);
-  if (!metadata) return message;
-  return message ? `${metadata}${message}` : metadata;
+  const metadataParts: string[] = [buildFileOutputPolicyMetadata()];
+  if (isFirstUserMessage) {
+    const agentMetadata = buildAgentExecutionMetadataForSession(sessionKey, modelRefOverride);
+    if (agentMetadata) {
+      metadataParts.push(agentMetadata);
+    }
+  }
+  const injectedMetadata = metadataParts.filter(Boolean).join('\n\n');
+  if (!injectedMetadata) return message;
+  return message ? `${injectedMetadata}\n\n${message}` : injectedMetadata;
 }
 
 function finalizeStreamingAssistantIfStale(set: ChatSet, get: ChatGet): boolean {
