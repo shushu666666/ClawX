@@ -512,9 +512,14 @@ export function createSessionActions(
     },
 
     archiveSession: async (key: string) => {
+      const currentSession = get().sessions.find((session) => session.key === key);
+      const fallbackLabel = get().sessionLabels[key]
+        ?? currentSession?.label
+        ?? currentSession?.displayName;
+
       await hostApiFetch<{ success: boolean; archived: boolean; archivedAt?: number }>('/api/sessions/archive', {
         method: 'POST',
-        body: JSON.stringify({ sessionKey: key, archived: true }),
+        body: JSON.stringify({ sessionKey: key, archived: true, label: fallbackLabel }),
       });
 
       const { currentSessionKey, sessions } = get();
