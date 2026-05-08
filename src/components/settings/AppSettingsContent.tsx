@@ -55,8 +55,9 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
   const {
     launchAtStartup,
     setLaunchAtStartup,
-    fileStorageBaseDir,
-    setFileStorageBaseDir,
+    generatedOutputRoot,
+    setGeneratedOutputRoot,
+    resetGeneratedOutputRoot,
     gatewayAutoStart,
     setGatewayAutoStart,
     autoCheckUpdate,
@@ -267,24 +268,32 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
     }
   };
 
-  const handleChooseFileStorageDirectory = async () => {
+  const handleChooseGeneratedOutputRoot = async () => {
     try {
       const result = await invokeIpc<{ canceled: boolean; filePaths?: string[] }>('dialog:open', {
-        defaultPath: fileStorageBaseDir || undefined,
+        defaultPath: generatedOutputRoot || undefined,
         properties: ['openDirectory', 'createDirectory'],
       });
       const nextPath = result.filePaths?.[0]?.trim() || '';
       if (result.canceled || !nextPath) return;
-      setFileStorageBaseDir(nextPath);
-      toast.success(t('storage.saved'));
+      const updated = await setGeneratedOutputRoot(nextPath);
+      if (updated) {
+        toast.success(t('storage.saved'));
+      }
     } catch (error) {
       toast.error(`${t('storage.saveFailed')}: ${String(error)}`);
     }
   };
 
-  const handleClearFileStorageDirectory = () => {
-    setFileStorageBaseDir('');
-    toast.success(t('storage.reset'));
+  const handleResetGeneratedOutputRoot = async () => {
+    try {
+      const updated = await resetGeneratedOutputRoot();
+      if (updated) {
+        toast.success(t('storage.reset'));
+      }
+    } catch (error) {
+      toast.error(`${t('storage.saveFailed')}: ${String(error)}`);
+    }
   };
 
   useEffect(() => {
@@ -581,30 +590,29 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
                   <h3 className="text-lg font-semibold tracking-tight text-foreground">
                     {t('storage.title')}
                   </h3>
-                  <p className="text-[13px] text-muted-foreground mt-1">
-                    {t('storage.description')}
-                  </p>
                 </div>
                 <div className="space-y-3 rounded-2xl border border-black/6 bg-black/[0.02] px-4 py-4 dark:border-white/8 dark:bg-white/[0.02]">
                   <div>
-                    <Label className="text-[15px] font-medium text-foreground/80">{t('storage.fileStorageDir')}</Label>
+                    <p className="text-[13px] text-muted-foreground">
+                      {t('storage.description')}
+                    </p>
                     <p className="text-[13px] text-muted-foreground mt-1">
-                      {t('storage.fileStorageDirDesc')}
+                      {t('storage.generatedOutputRootDesc')}
                     </p>
                   </div>
                   <Input
                     readOnly
-                    value={fileStorageBaseDir}
-                    placeholder={t('storage.defaultPlaceholder', { path: '~/.openclaw/media/outbound' })}
-                    data-testid="settings-file-storage-dir-input"
+                    value={generatedOutputRoot}
+                    placeholder={t('storage.defaultPlaceholder', { path: t('storage.openClawDefault') })}
+                    data-testid="settings-generated-output-root-input"
                     className="h-10 rounded-xl bg-black/5 dark:bg-white/5 border-transparent font-mono text-[13px]"
                   />
                   <div className="flex flex-wrap gap-2">
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => void handleChooseFileStorageDirectory()}
-                      data-testid="settings-file-storage-dir-choose"
+                      onClick={() => void handleChooseGeneratedOutputRoot()}
+                      data-testid="settings-generated-output-root-choose"
                       className="rounded-xl h-10 px-4 bg-transparent border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5"
                     >
                       {t('storage.chooseFolder')}
@@ -612,16 +620,16 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={handleClearFileStorageDirectory}
-                      disabled={!fileStorageBaseDir}
-                      data-testid="settings-file-storage-dir-clear"
+                      onClick={() => void handleResetGeneratedOutputRoot()}
+                      disabled={!generatedOutputRoot}
+                      data-testid="settings-generated-output-root-clear"
                       className="rounded-xl h-10 px-4 bg-transparent border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5"
                     >
-                      {t('storage.clearFolder')}
+                      {t('storage.resetToDefault')}
                     </Button>
                   </div>
                   <p className="text-[12px] text-muted-foreground">
-                    {t('storage.sessionLayoutHint')}
+                    {t('storage.layoutHint')}
                   </p>
                 </div>
               </div>

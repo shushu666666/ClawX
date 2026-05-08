@@ -53,7 +53,7 @@ interface SettingsState {
   chatFontScale: number;
   dreamModeEnabled: boolean;
   dreamMemoryPromotionSpeed: DreamMemoryPromotionSpeed;
-  fileStorageBaseDir: string;
+  generatedOutputRoot: string;
 
   // Gateway
   gatewayAutoStart: boolean;
@@ -100,7 +100,8 @@ interface SettingsState {
   setChatFontScale: (value: number) => void;
   setDreamModeEnabled: (value: boolean) => Promise<boolean>;
   setDreamMemoryPromotionSpeed: (value: DreamMemoryPromotionSpeed) => Promise<boolean>;
-  setFileStorageBaseDir: (value: string) => void;
+  setGeneratedOutputRoot: (value: string) => Promise<boolean>;
+  resetGeneratedOutputRoot: () => Promise<boolean>;
   setGatewayAutoStart: (value: boolean) => void;
   setGatewayPort: (port: number) => void;
   setProxyEnabled: (value: boolean) => void;
@@ -139,7 +140,7 @@ const defaultSettings = {
   chatFontScale: 100,
   dreamModeEnabled: false,
   dreamMemoryPromotionSpeed: DEFAULT_DREAM_MEMORY_PROMOTION_SPEED,
-  fileStorageBaseDir: '',
+  generatedOutputRoot: '',
   gatewayAutoStart: true,
   gatewayPort: 18789,
   proxyEnabled: false,
@@ -165,27 +166,20 @@ export const useSettingsStore = create<SettingsState>()(
 
       init: async () => {
         try {
-          const settings = await hostApiFetch<Partial<typeof defaultSettings> & {
-            userUploadBaseDir?: string;
-            assistantOutputBaseDir?: string;
-          }>('/api/settings');
+          const [settings, generatedOutputRoot] = await Promise.all([
+            hostApiFetch<Partial<typeof defaultSettings>>('/api/settings'),
+            hostApiFetch<{ value?: string }>('/api/settings/openclaw-generated-output-root'),
+          ]);
           const resolvedLanguage = settings.language
             ? resolveSupportedLanguage(settings.language)
             : undefined;
-          const resolvedFileStorageBaseDir = typeof settings.fileStorageBaseDir === 'string'
-            ? settings.fileStorageBaseDir.trim()
-            : '';
-          const legacyUploadBaseDir = typeof settings.userUploadBaseDir === 'string'
-            ? settings.userUploadBaseDir.trim()
-            : '';
-          const legacyOutputBaseDir = typeof settings.assistantOutputBaseDir === 'string'
-            ? settings.assistantOutputBaseDir.trim()
-            : '';
           set((state) => ({
             ...state,
             ...settings,
             dreamMemoryPromotionSpeed: normalizeDreamMemoryPromotionSpeed(settings.dreamMemoryPromotionSpeed),
-            fileStorageBaseDir: resolvedFileStorageBaseDir || legacyUploadBaseDir || legacyOutputBaseDir,
+            generatedOutputRoot: typeof generatedOutputRoot?.value === 'string'
+              ? generatedOutputRoot.value.trim()
+              : '',
             ...(resolvedLanguage ? { language: resolvedLanguage } : {}),
           }));
           if (resolvedLanguage) {
@@ -334,13 +328,37 @@ export const useSettingsStore = create<SettingsState>()(
         set({ dreamMemoryPromotionSpeed });
         return true;
       },
-      setFileStorageBaseDir: (fileStorageBaseDir) => {
-        const normalized = fileStorageBaseDir.trim();
-        set({ fileStorageBaseDir: normalized });
-        void hostApiFetch('/api/settings/fileStorageBaseDir', {
+      setGeneratedOutputRoot: async (value) => {
+        if (guardGatewayTransitioning()) return false;
+        const confirmed = await confirmGatewayImpact({
+          mode: 'refresh',
+          willApplyChanges: true,
+        });
+        if (!confirmed) {
+          return false;
+        }
+        const normalized = value.trim();
+        await hostApiFetch('/api/settings/openclaw-generated-output-root', {
           method: 'PUT',
           body: JSON.stringify({ value: normalized }),
-        }).catch(() => { });
+        });
+        set({ generatedOutputRoot: normalized });
+        return true;
+      },
+      resetGeneratedOutputRoot: async () => {
+        if (guardGatewayTransitioning()) return false;
+        const confirmed = await confirmGatewayImpact({
+          mode: 'refresh',
+          willApplyChanges: true,
+        });
+        if (!confirmed) {
+          return false;
+        }
+        await hostApiFetch('/api/settings/openclaw-generated-output-root', {
+          method: 'DELETE',
+        });
+        set({ generatedOutputRoot: '' });
+        return true;
       },
       setGatewayAutoStart: (gatewayAutoStart) => {
         set({ gatewayAutoStart });

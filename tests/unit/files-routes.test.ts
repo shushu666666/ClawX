@@ -108,15 +108,11 @@ vi.mock('../../electron/api/route-utils', () => ({
 }));
 
 vi.mock('@electron/utils/session-file-storage', () => ({
-  materializeAssistantOutputFiles: vi.fn(),
-  resolveAssistantOutputStorageDir: vi.fn(),
   resolveUserUploadStorageDir: (...args: unknown[]) => resolveUserUploadStorageDirMock(...args),
   resolveStagedUploadFilePath: (...args: unknown[]) => resolveStagedUploadFilePathMock(...args),
 }));
 
 vi.mock('../../electron/utils/session-file-storage', () => ({
-  materializeAssistantOutputFiles: vi.fn(),
-  resolveAssistantOutputStorageDir: vi.fn(),
   resolveUserUploadStorageDir: (...args: unknown[]) => resolveUserUploadStorageDirMock(...args),
   resolveStagedUploadFilePath: (...args: unknown[]) => resolveStagedUploadFilePathMock(...args),
 }));
