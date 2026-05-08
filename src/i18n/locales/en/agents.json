@@ -14,6 +14,8 @@
     "workflowCount": "{{count}} workflow steps",
     "triggerCount": "{{count}} trigger modes",
     "deleteAgent": "Delete Role",
+    "startChat": "Start chat",
+    "startChatWithAgent": "Start a new chat with {{name}}",
     "settings": "Settings",
     "creating": "Creating...",
     "createDialog": {

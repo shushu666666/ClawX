@@ -3188,7 +3188,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
 
   // ── New session ──
 
-  newSession: () => {
+  newSession: (agentId?: string | null) => {
     // Generate a new unique session key and switch to it.
     // NOTE: We intentionally do NOT call sessions.reset on the old session.
     // sessions.reset archives (renames) the session JSONL file, making old
@@ -3198,10 +3198,15 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       { currentSessionKey, messages, sessions, composerDrafts, sessionLabels, sessionLastActivity },
       currentSessionKey,
     );
-    const prefix = resolveDefaultCanonicalPrefix()
-      || getCanonicalPrefixFromSessionKey(currentSessionKey)
-      || getCanonicalPrefixFromSessions(sessions)
-      || DEFAULT_CANONICAL_PREFIX;
+    const explicitAgentId = typeof agentId === 'string' && agentId.trim()
+      ? normalizeAgentId(agentId)
+      : null;
+    const prefix = explicitAgentId
+      ? `agent:${explicitAgentId}`
+      : resolveDefaultCanonicalPrefix()
+        || getCanonicalPrefixFromSessionKey(currentSessionKey)
+        || getCanonicalPrefixFromSessions(sessions)
+        || DEFAULT_CANONICAL_PREFIX;
     const newKey = `${prefix}:session-${Date.now()}`;
     const newAgentId = getAgentIdFromSessionKey(newKey);
     clearHistoryIncompleteRetry(currentSessionKey);
@@ -3247,6 +3252,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       lastUserMessageAt: null,
       pendingToolImages: [],
     }));
+    return newKey;
   },
 
   // ── Cleanup empty session on navigate away ──

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowDown, ArrowUp, Bot, Check, Plus, RefreshCw, Search, Settings2, Trash2, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, Bot, Check, MessageCircle, Plus, RefreshCw, Search, Settings2, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -296,9 +296,11 @@ function buildRuntimeProviderOptions(
 
 export function Agents() {
   const { t } = useTranslation('agents');
+  const navigate = useNavigate();
   const branding = useBranding();
   const gatewayStatus = useGatewayStore((state) => state.status);
   const refreshProviderSnapshot = useProviderStore((state) => state.refreshProviderSnapshot);
+  const newSession = useChatStore((state) => state.newSession);
   const lastGatewayStateRef = useRef(gatewayStatus.state);
   const {
     agents,
@@ -372,6 +374,10 @@ export function Agents() {
   const handleRefresh = () => {
     void Promise.all([fetchAgents(), fetchChannelAccounts()]);
   };
+  const handleStartChat = useCallback((agent: AgentSummary) => {
+    newSession(agent.id);
+    navigate('/');
+  }, [navigate, newSession]);
 
   if (loading && !hasCompletedInitialLoad) {
     return (
@@ -438,6 +444,7 @@ export function Agents() {
                 key={agent.id}
                 agent={agent}
                 channelGroups={visibleChannelGroups}
+                onStartChat={() => handleStartChat(agent)}
                 onOpenSettings={() => setActiveAgentId(agent.id)}
                 onDelete={() => setAgentToDelete(agent)}
               />
@@ -505,11 +512,13 @@ export function Agents() {
 function AgentOverviewCard({
   agent,
   channelGroups,
+  onStartChat,
   onOpenSettings,
   onDelete,
 }: {
   agent: AgentSummary;
   channelGroups: ChannelGroupItem[];
+  onStartChat: () => void;
   onOpenSettings: () => void;
   onDelete: () => void;
 }) {
@@ -527,7 +536,7 @@ function AgentOverviewCard({
     <div
       data-testid="agent-overview-card"
       className={cn(
-        'group relative flex h-full min-h-[232px] flex-col overflow-hidden rounded-[18px] border px-5 pb-4 pt-5 transition-all',
+        'group relative flex h-full min-h-[272px] flex-col overflow-hidden rounded-[18px] border px-5 pb-4 pt-5 transition-all',
         'border-black/8 bg-white shadow-[0_18px_40px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 hover:shadow-[0_22px_48px_rgba(15,23,42,0.12)]',
         'dark:border-white/8 dark:bg-white/[0.03] dark:shadow-none dark:hover:bg-white/[0.05]',
         agent.isDefault && 'ring-1 ring-primary/30'
@@ -589,11 +598,21 @@ function AgentOverviewCard({
       </p>
 
       <Button
+        data-testid="agent-start-chat-button"
+        onClick={onStartChat}
+        title={t('startChatWithAgent', { name: safeAgentName })}
+        className="mt-auto h-10 w-full rounded-lg bg-[linear-gradient(135deg,#4f8df7_0%,#2f6fe4_100%)] text-[13px] font-medium text-white shadow-[0_10px_24px_rgba(47,111,228,0.20)] transition-all hover:brightness-105"
+      >
+        <MessageCircle className="mr-2 h-4 w-4" />
+        {t('startChat')}
+      </Button>
+
+      <Button
         data-testid="agent-open-settings-button"
         variant="outline"
         onClick={onOpenSettings}
         title={t('settings')}
-        className="mt-auto h-10 w-full rounded-lg border-black/10 bg-white/70 text-[13px] font-medium text-foreground opacity-0 shadow-none transition-all duration-200 group-hover:opacity-100 hover:bg-black/5 dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]"
+        className="mt-2 h-10 w-full rounded-lg border-black/10 bg-white/70 text-[13px] font-medium text-foreground shadow-none transition-all duration-200 hover:bg-black/5 dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]"
       >
         <Settings2 className="mr-2 h-4 w-4" />
         {t('settings')}
@@ -605,11 +624,13 @@ function AgentOverviewCard({
 function AgentCard({
   agent,
   channelGroups,
+  onStartChat,
   onOpenSettings,
   onDelete,
 }: {
   agent: AgentSummary;
   channelGroups: ChannelGroupItem[];
+  onStartChat: () => void;
   onOpenSettings: () => void;
   onDelete: () => void;
 }) {
@@ -617,6 +638,7 @@ function AgentCard({
     <AgentOverviewCard
       agent={agent}
       channelGroups={channelGroups}
+      onStartChat={onStartChat}
       onOpenSettings={onOpenSettings}
       onDelete={onDelete}
     />
