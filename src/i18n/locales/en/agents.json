@@ -47,8 +47,8 @@
     },
     "deleteDialog": {
         "title": "Delete Role",
-        "message": "Delete \"{{name}}\" from {{appName}}? This permanently deletes the role, its related sidebar chat history and session files, and restarts the Gateway. Ongoing chats, channel connections, or scheduled tasks may be briefly interrupted.",
-        "confirmLabel": "Delete and Restart"
+        "message": "Delete \"{{name}}\" from {{appName}}? This permanently deletes the role and its related sidebar chat history and session files.",
+        "confirmLabel": "Delete"
     },
     "settingsDialog": {
         "title": "{{name}} Settings",

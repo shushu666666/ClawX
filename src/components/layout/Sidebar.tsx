@@ -8,6 +8,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import {
   Bot,
+  Download,
   Puzzle,
   Clock,
   Settings as SettingsIcon,
@@ -228,6 +229,10 @@ export function Sidebar() {
   const gatewayStatus = useGatewayStore((s) => s.status);
   const isGatewayRunning = gatewayStatus.state === 'running';
   const currentVersion = useUpdateStore((s) => s.currentVersion);
+  const updateStatus = useUpdateStore((s) => s.status);
+  const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
+  const clearUpdateError = useUpdateStore((s) => s.clearError);
+  const setUpdateAvailableDialogOpen = useUpdateStore((s) => s.setUpdateAvailableDialogOpen);
   const startupDraftInitializedRef = useRef(false);
 
   useEffect(() => {
@@ -276,12 +281,13 @@ export function Sidebar() {
   const getSessionLabel = (key: string, displayName?: string, label?: string) =>
     sessionLabels[key] ?? label ?? displayName ?? key;
 
-  const { t, i18n } = useTranslation(['common', 'chat']);
+  const { t, i18n } = useTranslation(['common', 'chat', 'settings']);
   const [sessionToDelete, setSessionToDelete] = useState<{ key: string; label: string } | null>(null);
   const [editingSessionKey, setEditingSessionKey] = useState<string | null>(null);
   const [editingSessionName, setEditingSessionName] = useState('');
   const [openSessionMenuKey, setOpenSessionMenuKey] = useState<string | null>(null);
   const [settingsHubOpen, setSettingsHubOpen] = useState(false);
+  const [checkingSidebarUpdate, setCheckingSidebarUpdate] = useState(false);
   const [gatewayHintNow, setGatewayHintNow] = useState(() => Date.now());
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const sessionMenuPanelRef = useRef<HTMLDivElement | null>(null);
@@ -333,6 +339,31 @@ export function Sidebar() {
       toast.error(t('chat:archive.error'));
     }
   }, [archiveSession, navigate, t]);
+
+  const handleSidebarUpdateClick = useCallback(async () => {
+    if (checkingSidebarUpdate) return;
+
+    setCheckingSidebarUpdate(true);
+    clearUpdateError();
+    try {
+      await checkForUpdates();
+      const { status, error } = useUpdateStore.getState();
+      if (status === 'available') {
+        setUpdateAvailableDialogOpen(true);
+        return;
+      }
+      if (status === 'not-available') {
+        toast.success(t('settings:settingsHub.update.latest'));
+        return;
+      }
+      toast.error(error || t('settings:settingsHub.update.failed'));
+    } catch {
+      const { error } = useUpdateStore.getState();
+      toast.error(error || t('settings:settingsHub.update.failed'));
+    } finally {
+      setCheckingSidebarUpdate(false);
+    }
+  }, [checkingSidebarUpdate, checkForUpdates, clearUpdateError, setUpdateAvailableDialogOpen, t]);
 
   useLayoutEffect(() => {
     if (!openSessionMenuKey) return;
@@ -684,6 +715,7 @@ export function Sidebar() {
     { to: `/skills${lastSkillsSearch}`, icon: <Puzzle className="h-[18px] w-[18px]" strokeWidth={2} />, label: t('sidebar.skills'), testId: 'sidebar-nav-skills' },
     { to: '/cron', icon: <Clock className="h-[18px] w-[18px]" strokeWidth={2} />, label: t('sidebar.cronTasks'), testId: 'sidebar-nav-cron' },
   ];
+  const showSidebarUpdateButton = !sidebarCollapsed && (updateStatus === 'available' || checkingSidebarUpdate);
 
   return (
     <aside
@@ -889,21 +921,46 @@ export function Sidebar() {
 
       {/* Footer */}
       <div className="relative mt-auto border-t border-black/5 p-2.5">
-        <Button
-          data-testid="sidebar-nav-settings"
-          variant="ghost"
-          className={cn(
-            'flex h-auto w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-[14px] font-medium transition-all duration-200',
-            'text-foreground/78 hover:bg-[#eef3fb] dark:hover:bg-white/5',
-            sidebarCollapsed ? 'justify-center px-0' : 'justify-start',
+        <div className={cn('flex items-center gap-2', sidebarCollapsed && 'justify-center')}>
+          <Button
+            data-testid="sidebar-nav-settings"
+            variant="ghost"
+            className={cn(
+              'flex h-auto min-w-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-[14px] font-medium transition-all duration-200',
+              'text-foreground/78 hover:bg-[#eef3fb] dark:hover:bg-white/5',
+              sidebarCollapsed ? 'w-full justify-center px-0' : 'flex-1 justify-start',
+            )}
+            onClick={() => setSettingsHubOpen(true)}
+          >
+            <div className="flex shrink-0 items-center justify-center text-muted-foreground">
+              <SettingsIcon className="h-[18px] w-[18px]" strokeWidth={2} />
+            </div>
+            {!sidebarCollapsed && <span className="min-w-0 flex-1 overflow-hidden text-left text-ellipsis whitespace-nowrap">{t('sidebar.settings')}</span>}
+          </Button>
+          {showSidebarUpdateButton && (
+            <Button
+              data-testid="sidebar-update-available-button"
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t('settings:settingsHub.update.available')}
+              title={t('settings:settingsHub.update.available')}
+              onClick={() => { void handleSidebarUpdateClick(); }}
+              disabled={checkingSidebarUpdate}
+              className={cn(
+                'h-9 w-9 shrink-0 rounded-lg bg-emerald-500/10 text-emerald-600 ring-1 ring-emerald-500/20 transition-all',
+                'hover:bg-emerald-500/15 hover:text-emerald-700 hover:ring-emerald-500/30',
+                'dark:bg-emerald-400/10 dark:text-emerald-300 dark:ring-emerald-400/20 dark:hover:bg-emerald-400/15 dark:hover:text-emerald-200',
+              )}
+            >
+              {checkingSidebarUpdate ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+            </Button>
           )}
-          onClick={() => setSettingsHubOpen(true)}
-        >
-          <div className="flex shrink-0 items-center justify-center text-muted-foreground">
-            <SettingsIcon className="h-[18px] w-[18px]" strokeWidth={2} />
-          </div>
-          {!sidebarCollapsed && <span className="flex-1 text-left overflow-hidden text-ellipsis whitespace-nowrap">{t('sidebar.settings')}</span>}
-        </Button>
+        </div>
 
         {!sidebarCollapsed && (
           <div

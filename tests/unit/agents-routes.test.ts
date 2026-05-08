@@ -54,7 +54,6 @@ import {
   createAgent,
   deleteAgentConfig,
   prepareAgentModelUpdate,
-  removeAgentRuntimeDirectory,
   removeAgentWorkspaceDirectory,
   updateAgentModel,
   updateAgentStudio,
@@ -122,7 +121,7 @@ describe('handleAgentRoutes create flow', () => {
     vi.resetModules();
   });
 
-  it('awaits provider auth sync before returning create success', async () => {
+  it('awaits provider auth sync before returning create success without reloading the gateway', async () => {
     const { handleAgentRoutes } = await import('@electron/api/routes/agents');
 
     vi.mocked(parseJsonBody).mockResolvedValue({
@@ -170,6 +169,8 @@ describe('handleAgentRoutes create flow', () => {
         },
       } as never,
     );
+
+    expect(syncAllProviderAuthToRuntime).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -179,14 +180,8 @@ describe('handleAgentRoutes delete flow', () => {
     vi.resetModules();
   });
 
-  it('retries runtime cleanup after restarting the gateway', async () => {
+  it('deletes the role without restarting the gateway and still removes the workspace', async () => {
     const { handleAgentRoutes } = await import('@electron/api/routes/agents');
-    let state = 'running';
-    mockExec.mockImplementation((_cmd: string, cb: (err: Error | null, stdout: string) => void) => {
-      state = 'stopped';
-      cb(null, '');
-      return {} as never;
-    });
 
     vi.mocked(deleteAgentConfig).mockResolvedValue({
       snapshot: {
@@ -202,8 +197,8 @@ describe('handleAgentRoutes delete flow', () => {
         workspace: '/tmp/workspace-role',
       },
     } as never);
-    vi.mocked(removeAgentRuntimeDirectory).mockResolvedValue(undefined);
     vi.mocked(removeAgentWorkspaceDirectory).mockResolvedValue(undefined);
+    const gatewayStart = vi.fn().mockResolvedValue(undefined);
 
     await handleAgentRoutes(
       { method: 'DELETE' } as never,
@@ -211,15 +206,13 @@ describe('handleAgentRoutes delete flow', () => {
       new URL('http://localhost/api/agents/role'),
       {
         gatewayManager: {
-          getStatus: () => ({ state, pid: 4321, port: 18789 }),
-          start: vi.fn().mockImplementation(async () => {
-            state = 'running';
-          }),
+          getStatus: () => ({ state: 'running', pid: 4321, port: 18789 }),
+          start: gatewayStart,
         },
       } as never,
     );
 
-    expect(removeAgentRuntimeDirectory).toHaveBeenCalledWith('role');
+    expect(gatewayStart).not.toHaveBeenCalled();
     expect(removeAgentWorkspaceDirectory).toHaveBeenCalledWith({
       id: 'role',
       workspace: '/tmp/workspace-role',

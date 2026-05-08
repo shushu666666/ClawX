@@ -308,7 +308,7 @@ describe('chat session actions', () => {
 
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/archive', {
       method: 'POST',
-      body: JSON.stringify({ sessionKey: 'agent:foo:session-a', archived: true }),
+      body: JSON.stringify({ sessionKey: 'agent:foo:session-a', archived: true, label: 'Alpha' }),
     });
     expect(h.read().currentSessionKey).toBe('agent:foo:session-b');
     expect(h.read().sessions.map((session) => session.key)).toEqual(['agent:foo:session-b']);
