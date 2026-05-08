@@ -530,6 +530,7 @@ function AgentOverviewCard({
   const safeObjective = toSafeText(agent.objective);
   const safeDescription = toSafeText(agent.description);
   const roleDescription = safeDescription || safeObjective || t(`profileTypes.${agent.profileType || 'specialist'}.description`);
+  const actionButtonClasses = 'h-10 w-full rounded-lg border-black/10 bg-white/70 text-[13px] font-medium text-foreground opacity-0 shadow-none transition-all duration-200 hover:bg-black/5 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]';
   void channelGroups;
 
   return (
@@ -599,9 +600,10 @@ function AgentOverviewCard({
 
       <Button
         data-testid="agent-start-chat-button"
+        variant="outline"
         onClick={onStartChat}
         title={t('startChatWithAgent', { name: safeAgentName })}
-        className="mt-auto h-10 w-full rounded-lg bg-[linear-gradient(135deg,#4f8df7_0%,#2f6fe4_100%)] text-[13px] font-medium text-white shadow-[0_10px_24px_rgba(47,111,228,0.20)] transition-all hover:brightness-105"
+        className={cn('pointer-events-none mt-auto', actionButtonClasses)}
       >
         <MessageCircle className="mr-2 h-4 w-4" />
         {t('startChat')}
@@ -612,7 +614,7 @@ function AgentOverviewCard({
         variant="outline"
         onClick={onOpenSettings}
         title={t('settings')}
-        className="mt-2 h-10 w-full rounded-lg border-black/10 bg-white/70 text-[13px] font-medium text-foreground shadow-none transition-all duration-200 hover:bg-black/5 dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]"
+        className={cn('pointer-events-none mt-2', actionButtonClasses)}
       >
         <Settings2 className="mr-2 h-4 w-4" />
         {t('settings')}

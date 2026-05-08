@@ -287,6 +287,7 @@ test.describe('Agents start chat entry', () => {
 
       const card = page.getByTestId('agent-overview-card').filter({ hasText: TARGET_AGENT_NAME });
       await expect(card).toBeVisible();
+      await card.hover();
       await expect(card.getByTestId('agent-start-chat-button')).toBeVisible();
       await card.getByTestId('agent-start-chat-button').click();
 
