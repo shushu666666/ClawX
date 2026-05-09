@@ -457,7 +457,7 @@ describe('Chat process turn rendering', () => {
     render(<Chat />);
 
     expect(virtuosoState.lastProps).toMatchObject({
-      increaseViewportBy: { top: 720, bottom: 360 },
+      increaseViewportBy: { top: 0, bottom: 360 },
       initialTopMostItemIndex: { index: 'LAST', align: 'end' },
     });
     expect(virtuosoState.lastProps).not.toHaveProperty('alignToBottom');

@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, type ForwardedRef, type ReactNode, type RefObject } from 'react';
+import { forwardRef, useCallback, useEffect, useMemo, useRef, type ForwardedRef, type ReactNode, type RefObject, type UIEventHandler, type WheelEventHandler } from 'react';
 import { Virtuoso, type ContextProp, type ItemProps, type ListProps, type ScrollerProps, type VirtuosoHandle } from 'react-virtuoso';
 import { useTranslation } from 'react-i18next';
 import { AppLogo } from '@/components/branding/AppLogo';
@@ -8,6 +8,9 @@ import { CHAT_CONTENT_COLUMN_MAX_WIDTH_CLASS, CHAT_CONTENT_COLUMN_WIDTH_CSS } fr
 import type { ChatListItem, ChatVirtuosoContext } from './transcript-types';
 
 const CHAT_SCROLL_TOP_BREATHING_ROOM_PX = 20;
+const CHAT_SCROLL_TOP_LOAD_THRESHOLD_PX = 24;
+const CHAT_HISTORY_LOAD_MORE_COOLDOWN_MS = 300;
+const CHAT_VIRTUOSO_FIRST_ITEM_INDEX_BASE = 1_000_000;
 
 type ChatTranscriptListProps = {
   chatListContext: ChatVirtuosoContext;
@@ -50,6 +53,8 @@ function ChatContentMeasureRail({ horizontalOffsetPx = 0 }: { horizontalOffsetPx
 
 const ChatVirtuosoScroller = forwardRef<HTMLDivElement, ScrollerProps & ContextProp<ChatVirtuosoContext>>(
   function ChatVirtuosoScroller({ children, context, style, tabIndex, ...restProps }, ref) {
+    const forwardedOnScroll = (restProps as { onScroll?: UIEventHandler<HTMLDivElement> }).onScroll;
+    const forwardedOnWheel = (restProps as { onWheel?: WheelEventHandler<HTMLDivElement> }).onWheel;
     const resolvedClassName = (restProps as { className?: string }).className;
     const handleRef = useCallback((node: HTMLDivElement | null) => {
       assignForwardedRef(ref, node);
@@ -61,6 +66,18 @@ const ChatVirtuosoScroller = forwardRef<HTMLDivElement, ScrollerProps & ContextP
         ref={handleRef}
         tabIndex={tabIndex}
         {...restProps}
+        onScroll={(event) => {
+          forwardedOnScroll?.(event);
+          if (event.currentTarget.scrollTop <= CHAT_SCROLL_TOP_LOAD_THRESHOLD_PX) {
+            context.onTopBoundaryInteraction?.();
+          }
+        }}
+        onWheel={(event) => {
+          forwardedOnWheel?.(event);
+          if (event.deltaY < 0 && event.currentTarget.scrollTop <= CHAT_SCROLL_TOP_LOAD_THRESHOLD_PX) {
+            context.onTopBoundaryInteraction?.();
+          }
+        }}
         data-testid="chat-scroll-container"
         data-chat-scroll-container="true"
         className={cn('relative flex-1 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto px-4 pb-8', resolvedClassName)}
@@ -218,6 +235,74 @@ export function ChatTranscriptList({
   setScrollContainerNode,
   showSessionLoadingState,
 }: ChatTranscriptListProps) {
+  const lastTopLoadItemCountRef = useRef<number | null>(null);
+  const loadMoreLockedRef = useRef(false);
+  const loadingMoreHistoryRef = useRef(loadingMoreHistory);
+  const previousSessionKeyRef = useRef(currentSessionKey);
+  const unlockLoadMoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearUnlockLoadMoreTimer = useCallback(() => {
+    if (unlockLoadMoreTimerRef.current == null) return;
+    clearTimeout(unlockLoadMoreTimerRef.current);
+    unlockLoadMoreTimerRef.current = null;
+  }, []);
+
+  const scheduleUnlockLoadMore = useCallback(() => {
+    clearUnlockLoadMoreTimer();
+    unlockLoadMoreTimerRef.current = setTimeout(() => {
+      unlockLoadMoreTimerRef.current = null;
+      if (!loadingMoreHistoryRef.current) {
+        loadMoreLockedRef.current = false;
+      }
+    }, CHAT_HISTORY_LOAD_MORE_COOLDOWN_MS);
+  }, [clearUnlockLoadMoreTimer]);
+
+  useEffect(() => {
+    loadingMoreHistoryRef.current = loadingMoreHistory;
+    if (loadingMoreHistory) {
+      clearUnlockLoadMoreTimer();
+      return;
+    }
+
+    if (loadMoreLockedRef.current) {
+      scheduleUnlockLoadMore();
+    }
+  }, [clearUnlockLoadMoreTimer, loadingMoreHistory, scheduleUnlockLoadMore]);
+
+  useEffect(() => () => {
+    clearUnlockLoadMoreTimer();
+  }, [clearUnlockLoadMoreTimer]);
+
+  useEffect(() => {
+    if (previousSessionKeyRef.current === currentSessionKey) return;
+    previousSessionKeyRef.current = currentSessionKey;
+    clearUnlockLoadMoreTimer();
+    loadMoreLockedRef.current = false;
+    lastTopLoadItemCountRef.current = null;
+  }, [clearUnlockLoadMoreTimer, currentSessionKey]);
+
+  const requestMoreHistoryAtTop = useCallback(() => {
+    if (loadMoreLockedRef.current) return;
+    if (!hasMoreHistory || loadingMoreHistory) return;
+    if (lastTopLoadItemCountRef.current === chatListItems.length) return;
+
+    loadMoreLockedRef.current = true;
+    lastTopLoadItemCountRef.current = chatListItems.length;
+    onLoadMoreHistory();
+    if (!loadingMoreHistoryRef.current) {
+      scheduleUnlockLoadMore();
+    }
+  }, [chatListItems.length, hasMoreHistory, loadingMoreHistory, onLoadMoreHistory, scheduleUnlockLoadMore]);
+
+  const handleTopBoundaryInteraction = useCallback(() => {
+    requestMoreHistoryAtTop();
+  }, [requestMoreHistoryAtTop]);
+
+  const chatListContextWithTopBoundary = useMemo(() => ({
+    ...chatListContext,
+    onTopBoundaryInteraction: handleTopBoundaryInteraction,
+  }), [chatListContext, handleTopBoundaryInteraction]);
+
   if (showSessionLoadingState) {
     return <ChatLoadingTranscript setScrollContainerNode={setScrollContainerNode} />;
   }
@@ -233,15 +318,12 @@ export function ChatTranscriptList({
       className="flex-1 min-h-0 min-w-0 overflow-x-hidden"
       style={{ width: '100%' }}
       data={chatListItems}
-      increaseViewportBy={{ top: 720, bottom: 360 }}
-      context={chatListContext}
+      increaseViewportBy={{ top: 0, bottom: 360 }}
+      context={chatListContextWithTopBoundary}
       computeItemKey={(_, item) => item.key}
+      firstItemIndex={CHAT_VIRTUOSO_FIRST_ITEM_INDEX_BASE - chatListItems.length}
       initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
-      startReached={() => {
-        if (hasMoreHistory && !loadingMoreHistory) {
-          onLoadMoreHistory();
-        }
-      }}
+      startReached={handleTopBoundaryInteraction}
       components={{
         Header: ChatVirtuosoHeader,
         Scroller: ChatVirtuosoScroller,

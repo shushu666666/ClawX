@@ -260,7 +260,7 @@ describe('chat store session resume', () => {
     const next = useChatStore.getState();
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/history', {
       method: 'POST',
-      body: JSON.stringify({ sessionKey: 'agent:main:main', limit: 50, cursor: null }),
+      body: JSON.stringify({ sessionKey: 'agent:main:main', limit: 30, cursor: null }),
     });
     expect(gatewayRpcMock).not.toHaveBeenCalledWith(
       'chat.history',
@@ -332,7 +332,7 @@ describe('chat store session resume', () => {
       method: 'POST',
       body: JSON.stringify({
         sessionKey: 'agent:main:main',
-        limit: 50,
+        limit: 30,
         cursor: `${userTimestampSeconds}:latest-user`,
       }),
     });
@@ -1304,7 +1304,7 @@ describe('chat store session resume', () => {
     const next = useChatStore.getState();
     expect(gatewayRpcMock).toHaveBeenCalledWith(
       'chat.history',
-      { sessionKey: 'agent:main:main', limit: 50, cursor: null },
+      { sessionKey: 'agent:main:main', limit: 30, cursor: null },
       expect.any(Number),
     );
     expect(next.sending).toBe(false);
@@ -2047,7 +2047,7 @@ describe('chat store session resume', () => {
     const next = useChatStore.getState();
     expect(gatewayRpcMock).toHaveBeenCalledWith(
       'chat.history',
-      { sessionKey: 'agent:main:main', limit: 50, cursor: null },
+      { sessionKey: 'agent:main:main', limit: 30, cursor: null },
       expect.any(Number),
     );
     expect(next.sending).toBe(false);
@@ -2664,7 +2664,7 @@ describe('chat store session resume', () => {
 
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/history', {
       method: 'POST',
-      body: JSON.stringify({ sessionKey: 'agent:main:session-local', limit: 50, cursor: null }),
+      body: JSON.stringify({ sessionKey: 'agent:main:session-local', limit: 30, cursor: null }),
     });
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/auto-label', {
       method: 'POST',
@@ -2750,7 +2750,7 @@ describe('chat store session resume', () => {
 
     expect(gatewayRpcMock).toHaveBeenCalledWith(
       'chat.history',
-      { sessionKey: 'agent:main:session-empty-local', limit: 50, cursor: null },
+      { sessionKey: 'agent:main:session-empty-local', limit: 30, cursor: null },
       60_000,
     );
     expect(useChatStore.getState().messages.map((message) => message.id)).toEqual([

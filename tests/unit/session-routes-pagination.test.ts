@@ -19,24 +19,24 @@ describe('session route history pagination payload guard', () => {
   it('paginates gateway history locally when cursor support is absent', () => {
     const firstPage = normalizeGatewayHistoryResult(
       { messages: makeMessages(200), thinkingLevel: 'high' },
-      { sessionKey: 'agent:main:main', limit: 50 },
+      { sessionKey: 'agent:main:main', limit: 30 },
     );
 
-    expect(firstPage.messages).toHaveLength(50);
-    expect(firstPage.messages[0]?.id).toBe('msg-151');
-    expect(firstPage.messages[49]?.id).toBe('msg-200');
-    expect(firstPage.cursor).toBe('151:msg-151');
+    expect(firstPage.messages).toHaveLength(30);
+    expect(firstPage.messages[0]?.id).toBe('msg-171');
+    expect(firstPage.messages[29]?.id).toBe('msg-200');
+    expect(firstPage.cursor).toBe('171:msg-171');
     expect(firstPage.hasMore).toBe(true);
 
     const previousPage = normalizeGatewayHistoryResult(
       { messages: makeMessages(200), thinkingLevel: 'high' },
-      { sessionKey: 'agent:main:main', limit: 50, cursor: firstPage.cursor, direction: 'before' },
+      { sessionKey: 'agent:main:main', limit: 30, cursor: firstPage.cursor, direction: 'before' },
     );
 
-    expect(previousPage.messages).toHaveLength(50);
-    expect(previousPage.messages[0]?.id).toBe('msg-101');
-    expect(previousPage.messages[49]?.id).toBe('msg-150');
-    expect(previousPage.cursor).toBe('101:msg-101');
+    expect(previousPage.messages).toHaveLength(30);
+    expect(previousPage.messages[0]?.id).toBe('msg-141');
+    expect(previousPage.messages[29]?.id).toBe('msg-170');
+    expect(previousPage.cursor).toBe('141:msg-141');
     expect(previousPage.hasMore).toBe(true);
   });
 

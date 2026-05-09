@@ -44,6 +44,7 @@ export type ChatListItem =
 export type ChatVirtuosoContext = {
   disableOverflowAnchor: boolean;
   horizontalOffsetPx: number;
+  onTopBoundaryInteraction?: () => void;
   scrollbarGutter?: 'auto' | 'stable both-edges';
   setScrollElement: (node: HTMLDivElement | null) => void;
 };
