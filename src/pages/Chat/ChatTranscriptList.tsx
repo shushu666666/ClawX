@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, type ForwardedRef, type ReactNode, type RefObject } from 'react';
+import { forwardRef, useCallback, type ForwardedRef, type ReactNode, type RefCallback, type RefObject } from 'react';
 import { Virtuoso, type ContextProp, type ItemProps, type ListProps, type ScrollerProps, type VirtuosoHandle } from 'react-virtuoso';
 import { useTranslation } from 'react-i18next';
 import { AppLogo } from '@/components/branding/AppLogo';
@@ -18,6 +18,9 @@ type ChatTranscriptListProps = {
   renderItem: (index: number, item: ChatListItem) => ReactNode;
   setScrollContainerNode: (node: HTMLDivElement | null) => void;
   showSessionLoadingState: boolean;
+  topInsetPx: number;
+  /** 非 Virtuoso 分支（空会话/加载）下与会话列 DOM 同步，供顶栏宽度策略测量 */
+  contentColumnMeasureRef?: RefObject<HTMLDivElement | null>;
 };
 
 function assignForwardedRef<T>(ref: ForwardedRef<T>, value: T | null) {
@@ -75,12 +78,12 @@ const ChatVirtuosoScroller = forwardRef<HTMLDivElement, ScrollerProps & ContextP
   },
 );
 
-function ChatVirtuosoHeader() {
+function ChatVirtuosoHeader({ context }: Partial<ContextProp<ChatVirtuosoContext>>) {
   return (
     <div
       aria-hidden="true"
       data-testid="chat-scroll-top-inset"
-      style={{ height: `${CHAT_SCROLL_TOP_BREATHING_ROOM_PX}px`, flexShrink: 0 }}
+      style={{ height: `${context?.topInsetPx ?? CHAT_SCROLL_TOP_BREATHING_ROOM_PX}px`, flexShrink: 0 }}
     />
   );
 }
@@ -88,9 +91,16 @@ function ChatVirtuosoHeader() {
 const ChatVirtuosoList = forwardRef<HTMLDivElement, ListProps & ContextProp<ChatVirtuosoContext>>(
   function ChatVirtuosoList({ children, context, style, ...restProps }, ref) {
     const resolvedClassName = (restProps as { className?: string }).className;
+    const { contentColumnMeasureRef, horizontalOffsetPx } = context;
+    const setListNode = useCallback<RefCallback<HTMLDivElement>>((node) => {
+      assignForwardedRef(ref, node);
+      if (contentColumnMeasureRef) {
+        contentColumnMeasureRef.current = node;
+      }
+    }, [contentColumnMeasureRef, ref]);
     return (
       <div
-        ref={ref}
+        ref={setListNode}
         {...restProps}
         data-testid="chat-content-column"
         data-chat-content-column="true"
@@ -101,7 +111,7 @@ const ChatVirtuosoList = forwardRef<HTMLDivElement, ListProps & ContextProp<Chat
           display: 'flex',
           flexDirection: 'column',
           gap: '1rem',
-          transform: context.horizontalOffsetPx === 0 ? undefined : `translateX(${context.horizontalOffsetPx}px)`,
+          transform: horizontalOffsetPx === 0 ? undefined : `translateX(${horizontalOffsetPx}px)`,
           width: CHAT_CONTENT_COLUMN_WIDTH_CSS,
         }}
       >
@@ -137,16 +147,25 @@ const ChatVirtuosoItem = forwardRef<HTMLDivElement, ItemProps<ChatListItem> & Co
   },
 );
 
-function ChatLoadingTranscript({ setScrollContainerNode }: { setScrollContainerNode: (node: HTMLDivElement | null) => void }) {
+function ChatLoadingTranscript({
+  setScrollContainerNode,
+  contentColumnMeasureRef,
+  topInsetPx,
+}: {
+  setScrollContainerNode: (node: HTMLDivElement | null) => void;
+  contentColumnMeasureRef?: RefObject<HTMLDivElement | null>;
+  topInsetPx: number;
+}) {
   return (
     <div
       ref={setScrollContainerNode}
       data-testid="chat-scroll-container"
       data-chat-scroll-container="true"
-      className="flex-1 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-8"
-      style={{ scrollbarGutter: 'stable both-edges' }}
+      className="flex-1 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto px-4 pb-8"
+      style={{ paddingTop: `${topInsetPx}px`, scrollbarGutter: 'stable both-edges' }}
     >
       <div
+        ref={contentColumnMeasureRef ?? undefined}
         data-testid="chat-content-column"
         className={cn(CHAT_CONTENT_COLUMN_MAX_WIDTH_CLASS, 'mx-auto flex min-h-full min-w-0 items-center justify-center')}
         style={{ width: CHAT_CONTENT_COLUMN_WIDTH_CSS }}
@@ -159,16 +178,25 @@ function ChatLoadingTranscript({ setScrollContainerNode }: { setScrollContainerN
   );
 }
 
-function ChatEmptyTranscript({ setScrollContainerNode }: { setScrollContainerNode: (node: HTMLDivElement | null) => void }) {
+function ChatEmptyTranscript({
+  setScrollContainerNode,
+  contentColumnMeasureRef,
+  topInsetPx,
+}: {
+  setScrollContainerNode: (node: HTMLDivElement | null) => void;
+  contentColumnMeasureRef?: RefObject<HTMLDivElement | null>;
+  topInsetPx: number;
+}) {
   return (
     <div
       ref={setScrollContainerNode}
       data-testid="chat-scroll-container"
       data-chat-scroll-container="true"
-      className="flex-1 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-8"
-      style={{ scrollbarGutter: 'stable both-edges' }}
+      className="flex-1 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto px-4 pb-8"
+      style={{ paddingTop: `${topInsetPx}px`, scrollbarGutter: 'stable both-edges' }}
     >
       <div
+        ref={contentColumnMeasureRef ?? undefined}
         data-testid="chat-content-column"
         className={cn(CHAT_CONTENT_COLUMN_MAX_WIDTH_CLASS, 'mx-auto min-w-0')}
         style={{ width: CHAT_CONTENT_COLUMN_WIDTH_CSS }}
@@ -211,13 +239,27 @@ export function ChatTranscriptList({
   renderItem,
   setScrollContainerNode,
   showSessionLoadingState,
+  topInsetPx,
+  contentColumnMeasureRef,
 }: ChatTranscriptListProps) {
   if (showSessionLoadingState) {
-    return <ChatLoadingTranscript setScrollContainerNode={setScrollContainerNode} />;
+    return (
+      <ChatLoadingTranscript
+        setScrollContainerNode={setScrollContainerNode}
+        contentColumnMeasureRef={contentColumnMeasureRef}
+        topInsetPx={topInsetPx}
+      />
+    );
   }
 
   if (isEmpty) {
-    return <ChatEmptyTranscript setScrollContainerNode={setScrollContainerNode} />;
+    return (
+      <ChatEmptyTranscript
+        setScrollContainerNode={setScrollContainerNode}
+        contentColumnMeasureRef={contentColumnMeasureRef}
+        topInsetPx={topInsetPx}
+      />
+    );
   }
 
   return (

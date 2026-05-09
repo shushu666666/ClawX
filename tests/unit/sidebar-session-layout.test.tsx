@@ -143,6 +143,10 @@ describe('Sidebar session layout', () => {
     chatState.streamingMessage = null;
     chatState.streamingTools = [];
     chatState.sessionRunningState = {};
+    chatState.sessionLastActivity = {
+      'agent:main:sidebar-layout-a': 2,
+      'agent:research:sidebar-layout-b': 1,
+    };
     gatewayState.status = { state: 'stopped' };
     updateState.currentVersion = '2026.4.9';
   });
@@ -235,6 +239,36 @@ describe('Sidebar session layout', () => {
     expect(backgroundMenuTrigger).toHaveClass('pointer-events-none', 'opacity-0', 'group-hover:pointer-events-auto', 'group-hover:opacity-100');
     expect(activeButton).toHaveClass('pr-10');
     expect(backgroundButton).toHaveClass('pr-10');
+  });
+
+  it('orders sessions by updatedAt before activity timestamps are hydrated', () => {
+    chatState.sessions = [
+      {
+        key: 'agent:main:sidebar-layout-a',
+        label: 'Older title',
+        pinned: false,
+        updatedAt: 1_000,
+      },
+      {
+        key: 'agent:research:sidebar-layout-b',
+        label: 'Newer title',
+        pinned: false,
+        updatedAt: 3_000,
+      },
+    ];
+    chatState.sessionLastActivity = {};
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    const sessionButtons = screen.getAllByTestId(/^sidebar-session-button-/);
+    expect(sessionButtons.map((button) => button.getAttribute('data-testid'))).toEqual([
+      'sidebar-session-button-agent:research:sidebar-layout-b',
+      'sidebar-session-button-agent:main:sidebar-layout-a',
+    ]);
   });
 
   it('shows the version and a green status dot below settings when the system is healthy', () => {

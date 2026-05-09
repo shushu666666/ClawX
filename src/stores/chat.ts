@@ -1672,6 +1672,18 @@ function parseSessionArchivedAt(value: unknown): number | undefined {
   return parseSessionUpdatedAtMs(value);
 }
 
+function getSessionUpdatedAtSortValue(session: Pick<ChatSession, 'updatedAt'>): number {
+  return typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
+    ? session.updatedAt
+    : 0;
+}
+
+function compareSessionsByUpdatedAtDesc(left: ChatSession, right: ChatSession): number {
+  const updatedAtDiff = getSessionUpdatedAtSortValue(right) - getSessionUpdatedAtSortValue(left);
+  if (updatedAtDiff !== 0) return updatedAtDiff;
+  return left.key.localeCompare(right.key);
+}
+
 function getCronRunBaseSessionKey(sessionKey: string): string | null {
   const parts = sessionKey.split(':');
   if (parts.length === 6 && parts[0] === 'agent' && parts[2] === 'cron' && parts[4] === 'run' && parts[5]) {
@@ -2818,7 +2830,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
             if (seen.has(s.key)) return false;
             seen.add(s.key);
             return true;
-          });
+          }).sort(compareSessionsByUpdatedAtDesc);
 
           const { currentSessionKey, sessions: localSessions } = get();
           let nextSessionKey = currentSessionKey || DEFAULT_SESSION_KEY;
