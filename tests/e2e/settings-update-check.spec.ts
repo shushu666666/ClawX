@@ -38,6 +38,86 @@ function compositeOver(color: Rgba, background: Rgba): Rgba {
 }
 
 test.describe('Settings update check', () => {
+  test('shows sidebar update shortcut only when startup check finds a new version', async ({ launchElectronApp }) => {
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      const page = await getStableWindow(app);
+      await expect(page.getByTestId('main-layout')).toBeVisible();
+
+      await app.evaluate(({ ipcMain }, mockVersion) => {
+        const state = globalThis as typeof globalThis & { __e2eUpdateShortcutCalls?: string[] };
+        state.__e2eUpdateShortcutCalls = [];
+
+        ipcMain.removeHandler('app:request');
+        ipcMain.handle('app:request', async (_event, request: { module?: string; action?: string }) => {
+          if (request?.module !== 'update') {
+            return {
+              ok: false,
+              error: { message: `Unexpected app request: ${String(request?.module)}.${String(request?.action)}` },
+            };
+          }
+
+          const action = String(request.action || '');
+          state.__e2eUpdateShortcutCalls?.push(action);
+
+          if (action === 'check') {
+            return {
+              ok: true,
+              data: {
+                success: true,
+                status: {
+                  status: 'available',
+                  info: { version: mockVersion },
+                },
+              },
+            };
+          }
+
+          return { ok: true, data: { success: true } };
+        });
+      }, '9.9.9');
+
+      await expect(page.getByTestId('sidebar-update-available-button')).toHaveCount(0);
+
+      await app.evaluate(({ BrowserWindow }, mockVersion) => {
+        BrowserWindow.getAllWindows()[0]?.webContents.send('update:status-changed', {
+          status: 'available',
+          info: { version: mockVersion },
+        });
+      }, '9.9.9');
+
+      const updateShortcut = page.getByTestId('sidebar-update-available-button');
+      await expect(updateShortcut).toBeVisible();
+
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.webContents.send('update:status-changed', {
+          status: 'not-available',
+        });
+      });
+      await expect(updateShortcut).toHaveCount(0);
+
+      await app.evaluate(({ BrowserWindow }, mockVersion) => {
+        BrowserWindow.getAllWindows()[0]?.webContents.send('update:status-changed', {
+          status: 'available',
+          info: { version: mockVersion },
+        });
+      }, '9.9.9');
+      await expect(updateShortcut).toBeVisible();
+      await updateShortcut.click();
+
+      await expect(page.getByTestId('app-update-available-dialog')).toBeVisible();
+
+      const calls = await app.evaluate(() => {
+        const state = globalThis as typeof globalThis & { __e2eUpdateShortcutCalls?: string[] };
+        return state.__e2eUpdateShortcutCalls ?? [];
+      });
+      expect(calls).toEqual(expect.arrayContaining(['check']));
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
   test('shows global update dialogs and download/install overlays', async ({ launchElectronApp }) => {
     const app = await launchElectronApp({ skipSetup: true });
 

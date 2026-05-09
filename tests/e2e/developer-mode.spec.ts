@@ -16,7 +16,10 @@ test.describe('Developer mode gating', () => {
       await expect(page.getByTestId('settings-dev-mode-switch')).toHaveAttribute('data-state', 'unchecked');
 
       await page.getByTestId('settings-dev-mode-switch').click({ force: true });
+      await expect(page.getByTestId('settings-dev-mode-saving')).toBeVisible();
+      await expect(page.getByTestId('settings-dev-mode-switch')).toBeDisabled();
       await expect(page.getByTestId('settings-dev-mode-switch')).toHaveAttribute('data-state', 'checked');
+      await expect(page.getByTestId('settings-dev-mode-saving')).toHaveCount(0);
       await expect(page.getByTestId('settings-developer-section')).toBeVisible();
       await expect(page.getByTestId('settings-developer-gateway-token')).toBeVisible();
 

@@ -8,7 +8,6 @@ import {
   type AgentWorkflowNode,
   listAgentsSnapshot,
   prepareAgentModelUpdate,
-  removeAgentRuntimeDirectory,
   removeAgentWorkspaceDirectory,
   resolveAccountIdForAgent,
   updateAgentModel,
@@ -266,7 +265,6 @@ export async function handleAgentRoutes(
       } catch (err) {
         logger.warn('[agents] Failed to sync provider auth after agent creation:', err);
       }
-      scheduleGatewayReload(ctx, 'create-agent');
       emitMutationAudit(req, ctx, {
         startedAt,
         action: 'agent.create',
@@ -487,17 +485,8 @@ export async function handleAgentRoutes(
       try {
         const agentId = decodeURIComponent(parts[0]);
         const { snapshot, removedEntry } = await deleteAgentConfig(agentId);
-        // Await reload synchronously BEFORE responding to the client.
-        // This ensures the Feishu plugin has disconnected the deleted bot
-        // before the UI shows "delete success" and the user tries chatting.
-        await restartGatewayForAgentDeletion(ctx);
-        // Retry runtime cleanup after restart so stale session indexes and
-        // transcripts are removed even if the old process still had files open
-        // during the initial config deletion step.
-        await removeAgentRuntimeDirectory(agentId).catch((err) => {
-          logger.warn('[agents] Failed to remove runtime after agent deletion:', err);
-        });
-        // Delete workspace after reload so the new config is already live.
+        // Delete workspace after the config entry is removed so local role
+        // cleanup matches the persisted state without forcing a gateway restart.
         await removeAgentWorkspaceDirectory(removedEntry).catch((err) => {
           logger.warn('[agents] Failed to remove workspace after agent deletion:', err);
         });

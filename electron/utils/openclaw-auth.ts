@@ -361,6 +361,39 @@ async function writeOpenClawJson(config: Record<string, unknown>): Promise<void>
   await writeOpenClawRuntimeConfig(config);
 }
 
+export function applyOpenClawControlUiEnabled(
+  config: Record<string, unknown>,
+  enabled: boolean,
+): Record<string, unknown> {
+  const nextConfig = { ...config };
+  const gateway = (
+    nextConfig.gateway && typeof nextConfig.gateway === 'object'
+      ? { ...(nextConfig.gateway as Record<string, unknown>) }
+      : {}
+  ) as Record<string, unknown>;
+  const controlUi = (
+    gateway.controlUi && typeof gateway.controlUi === 'object'
+      ? { ...(gateway.controlUi as Record<string, unknown>) }
+      : {}
+  ) as Record<string, unknown>;
+
+  controlUi.enabled = enabled;
+  gateway.controlUi = controlUi;
+  if (!gateway.mode) gateway.mode = 'local';
+  nextConfig.gateway = gateway;
+  return nextConfig;
+}
+
+export async function syncControlUiDevModeToOpenClawConfig(
+  devModeUnlocked: boolean,
+): Promise<void> {
+  return withConfigLock(async () => {
+    const config = await readOpenClawJson();
+    await writeOpenClawJson(applyOpenClawControlUiEnabled(config, devModeUnlocked));
+    console.log(`Synced OpenClaw Control UI ${devModeUnlocked ? 'enabled' : 'disabled'} to openclaw.json`);
+  });
+}
+
 // ── Exported Functions (all async) ───────────────────────────────
 
 /**

@@ -1442,6 +1442,13 @@ function registerGatewayHandlers(
   // Get the Control UI URL with token for embedding
   ipcMain.handle('gateway:getControlUiUrl', async () => {
     try {
+      const devModeUnlocked = await getSetting('devModeUnlocked');
+      if (!devModeUnlocked) {
+        return {
+          success: false,
+          error: 'OpenClaw Console is only available in Developer Mode',
+        };
+      }
       const status = gatewayManager.getStatus();
       const token = await getSetting('gatewayToken');
       const port = status.port || 18789;

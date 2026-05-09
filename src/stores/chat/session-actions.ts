@@ -419,14 +419,19 @@ export function createSessionActions(
 
     // ── New session ──
 
-    newSession: () => {
+    newSession: (agentId?: string | null) => {
       // Generate a new unique session key and switch to it.
       // NOTE: We intentionally do NOT call sessions.reset on the old session.
       // sessions.reset archives (renames) the session JSONL file, making old
       // conversation history inaccessible when the user switches back to it.
       const { currentSessionKey, messages, sessionLastActivity, sessionLabels, sessions } = get();
       const leavingEmpty = isUnusedDraftSession({ currentSessionKey, messages, sessions, sessionLastActivity, sessionLabels }, currentSessionKey);
-      const prefix = resolveDefaultCanonicalPrefix() || getCanonicalPrefixFromSessions(get().sessions) || DEFAULT_CANONICAL_PREFIX;
+      const explicitAgentId = typeof agentId === 'string' && agentId.trim()
+        ? normalizeAgentId(agentId)
+        : null;
+      const prefix = explicitAgentId
+        ? `agent:${explicitAgentId}`
+        : resolveDefaultCanonicalPrefix() || getCanonicalPrefixFromSessions(get().sessions) || DEFAULT_CANONICAL_PREFIX;
       const newKey = `${prefix}:session-${Date.now()}`;
       set((s) => ({
         currentSessionKey: newKey,
@@ -449,6 +454,7 @@ export function createSessionActions(
         lastUserMessageAt: null,
         pendingToolImages: [],
       }));
+      return newKey;
     },
 
     // ── Cleanup empty session on navigate away ──
@@ -512,9 +518,14 @@ export function createSessionActions(
     },
 
     archiveSession: async (key: string) => {
+      const currentSession = get().sessions.find((session) => session.key === key);
+      const fallbackLabel = get().sessionLabels[key]
+        ?? currentSession?.label
+        ?? currentSession?.displayName;
+
       await hostApiFetch<{ success: boolean; archived: boolean; archivedAt?: number }>('/api/sessions/archive', {
         method: 'POST',
-        body: JSON.stringify({ sessionKey: key, archived: true }),
+        body: JSON.stringify({ sessionKey: key, archived: true, label: fallbackLabel }),
       });
 
       const { currentSessionKey, sessions } = get();

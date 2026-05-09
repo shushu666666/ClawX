@@ -21,7 +21,13 @@ import { getProviderEnvVar, getKeyableProviderTypes } from '../utils/provider-re
 import { getOpenClawDir, getOpenClawEntryPath, getOpenClawStatus, isOpenClawPresent } from '../utils/paths';
 import { getUvMirrorEnv } from '../utils/uv-env';
 import { cleanupDanglingWeChatPluginState, listConfiguredChannels, readOpenClawConfig } from '../utils/channel-config';
-import { syncGatewayTokenToConfig, syncBrowserConfigToOpenClaw, syncSessionResetPolicyToOpenClaw, sanitizeOpenClawConfig } from '../utils/openclaw-auth';
+import {
+  syncGatewayTokenToConfig,
+  syncBrowserConfigToOpenClaw,
+  syncSessionResetPolicyToOpenClaw,
+  sanitizeOpenClawConfig,
+  syncControlUiDevModeToOpenClawConfig,
+} from '../utils/openclaw-auth';
 import { buildProxyEnv, resolveProxySettings } from '../utils/proxy';
 import { syncProxyConfigToOpenClaw } from '../utils/openclaw-proxy';
 import { syncDreamModeToOpenClawConfig } from '../utils/dream-mode';
@@ -330,6 +336,7 @@ export async function syncGatewayConfigBeforeLaunch(
 ): Promise<void> {
   await syncProxyConfigToOpenClaw(appSettings, { preserveExistingWhenDisabled: true });
   await syncDreamModeToOpenClawConfig(appSettings.dreamModeEnabled, appSettings.dreamMemoryPromotionSpeed);
+  await syncControlUiDevModeToOpenClawConfig(appSettings.devModeUnlocked);
 
   try {
     await sanitizeOpenClawConfig();

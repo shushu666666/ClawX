@@ -58,11 +58,8 @@ export interface AppSettings {
   hideInternalRoutineProcesses: boolean;
   assistantMessageStyle: AssistantMessageStyle;
   chatFontScale: number;
-  fileStorageBaseDir: string;
   dreamModeEnabled: boolean;
   dreamMemoryPromotionSpeed: DreamMemoryPromotionSpeed;
-  userUploadBaseDir: string;
-  assistantOutputBaseDir: string;
   machineId: string;
   hasReportedInstall: boolean;
 
@@ -125,11 +122,8 @@ function createDefaultSettings(): AppSettings {
     hideInternalRoutineProcesses: true,
     assistantMessageStyle: 'bubble',
     chatFontScale: 100,
-    fileStorageBaseDir: '',
     dreamModeEnabled: false,
     dreamMemoryPromotionSpeed: DEFAULT_DREAM_MEMORY_PROMOTION_SPEED,
-    userUploadBaseDir: '',
-    assistantOutputBaseDir: '',
     machineId: '',
     hasReportedInstall: false,
 

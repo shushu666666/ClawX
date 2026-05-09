@@ -66,6 +66,14 @@ export async function handleGatewayRoutes(
 
   if (url.pathname === '/api/gateway/control-ui' && req.method === 'GET') {
     try {
+      const devModeUnlocked = await getSetting('devModeUnlocked');
+      if (!devModeUnlocked) {
+        sendJson(res, 403, {
+          success: false,
+          error: 'OpenClaw Console is only available in Developer Mode',
+        });
+        return true;
+      }
       const status = ctx.gatewayManager.getStatus();
       const token = await getSetting('gatewayToken');
       const port = status.port || PORTS.OPENCLAW_GATEWAY;

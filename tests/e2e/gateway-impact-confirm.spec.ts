@@ -48,7 +48,6 @@ async function installGatewayImpactMocks(app: ElectronApplication): Promise<void
                     assistantMessageStyle: 'bubble',
                     chatFontScale: 100,
                     dreamModeEnabled: current.dreamModeEnabled,
-                    fileStorageBaseDir: '',
                     gatewayAutoStart: true,
                     gatewayPort: 18789,
                     proxyEnabled: false,
@@ -73,6 +72,17 @@ async function installGatewayImpactMocks(app: ElectronApplication): Promise<void
                   status: 200,
                   ok: true,
                   json: { state: 'running', port: 18789, pid: 12345, connectedAt: Date.now() - 30_000 },
+                },
+              };
+            }
+
+            if (path === '/api/settings/openclaw-generated-output-root' && method === 'GET') {
+              return {
+                ok: true,
+                data: {
+                  status: 200,
+                  ok: true,
+                  json: { value: '' },
                 },
               };
             }
