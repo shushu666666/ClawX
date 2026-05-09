@@ -52,6 +52,7 @@ const electronAPI = {
         'window:close',
         'window:isMaximized',
         'window:openFilePreview',
+        'window:resizeToContent',
         // Settings
         'settings:get',
         'settings:set',

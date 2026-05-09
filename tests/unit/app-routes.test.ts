@@ -6,6 +6,12 @@ const runOpenClawDoctorFixMock = vi.fn();
 const sendJsonMock = vi.fn();
 const sendNoContentMock = vi.fn();
 
+vi.mock('electron', () => ({
+  app: {
+    getPath: vi.fn((name: string) => `C:/test/${name}`),
+  },
+}));
+
 vi.mock('@electron/utils/openclaw-doctor', () => ({
   runOpenClawDoctor: (...args: unknown[]) => runOpenClawDoctorMock(...args),
   runOpenClawDoctorFix: (...args: unknown[]) => runOpenClawDoctorFixMock(...args),

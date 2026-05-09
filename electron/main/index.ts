@@ -41,6 +41,7 @@ import { acquireProcessInstanceFileLock } from './process-instance-lock';
 import { getSetting } from '../utils/store';
 import { ensureBuiltinSkillsInstalled, ensurePreinstalledSkillsInstalled } from '../utils/skill-config';
 import { startHostApiServer } from '../api/server';
+import { HOST_API_BIND_HOST, getHostApiToken } from '../api/host-api-auth';
 import { HostEventBus } from '../api/event-bus';
 import { deviceOAuthManager } from '../utils/device-oauth';
 import { browserOAuthManager } from '../utils/browser-oauth';
@@ -49,11 +50,18 @@ import { syncAllProviderAuthToRuntime } from '../services/providers/provider-run
 import { migrateLegacyUserDataIfNeeded } from '../utils/user-data-migration';
 import { auditAndRepairOpenClawRuntimeConfig } from '../utils/openclaw-runtime-audit';
 import { syncRuntimeLoggingSettingsFromStore } from '../utils/logging-config';
+import { getPort } from '../utils/config';
+import { logStartupSecuritySelfCheck, runStartupSecuritySelfCheck } from '../utils/startup-security-self-check';
 import type { FilePreviewWindowRequest } from '../../shared/file-preview';
 
 const WINDOWS_APP_USER_MODEL_ID = 'app.clawx.desktop';
 const isE2EMode = process.env.CLAWX_E2E === '1';
 const requestedUserDataDir = process.env.CLAWX_USER_DATA_DIR?.trim();
+const SECURE_RENDERER_WEB_PREFERENCES = {
+  nodeIntegration: false,
+  contextIsolation: true,
+  webSecurity: true,
+} as const;
 
 if (isE2EMode && requestedUserDataDir) {
   app.setPath('userData', requestedUserDataDir);
@@ -130,6 +138,7 @@ const gotTheLock = gotElectronLock && gotFileLock;
 // Global references
 let mainWindow: BrowserWindow | null = null;
 let filePreviewWindow: BrowserWindow | null = null;
+let startupSecurityWindow: BrowserWindow | null = null;
 let gatewayManager!: GatewayManager;
 let clawHubService!: ClawHubService;
 let hostEventBus!: HostEventBus;
@@ -235,9 +244,8 @@ function createWindow(): BrowserWindow {
     minHeight: 600,
     icon: getAppIcon(),
     webPreferences: {
+      ...SECURE_RENDERER_WEB_PREFERENCES,
       preload: join(__dirname, '../preload/index.js'),
-      nodeIntegration: false,
-      contextIsolation: true,
       sandbox: false,
       webviewTag: true, // Enable <webview> for embedding OpenClaw Control UI
     },
@@ -304,9 +312,8 @@ function createFilePreviewWindow(file: FilePreviewWindowRequest): BrowserWindow 
     backgroundColor: '#f8fafc',
     icon: getAppIcon(),
     webPreferences: {
+      ...SECURE_RENDERER_WEB_PREFERENCES,
       preload: join(__dirname, '../preload/index.js'),
-      nodeIntegration: false,
-      contextIsolation: true,
       sandbox: false,
       webviewTag: true,
     },
@@ -338,6 +345,73 @@ function createFilePreviewWindow(file: FilePreviewWindowRequest): BrowserWindow 
 
   filePreviewWindow = previewWindow;
   return previewWindow;
+}
+
+function getStartupSecurityWindowBounds(): Electron.Rectangle {
+  const display = mainWindow && !mainWindow.isDestroyed()
+    ? screen.getDisplayMatching(mainWindow.getBounds())
+    : screen.getPrimaryDisplay();
+  const workArea = display.workArea;
+  const width = 320;
+  const height = 320;
+
+  return {
+    x: workArea.x + workArea.width - width - 24,
+    y: workArea.y + workArea.height - height - 24,
+    width,
+    height,
+  };
+}
+
+function createStartupSecurityWindow(): BrowserWindow {
+  if (startupSecurityWindow && !startupSecurityWindow.isDestroyed()) {
+    return startupSecurityWindow;
+  }
+
+  const bounds = getStartupSecurityWindowBounds();
+  const overlayWindow = new BrowserWindow({
+    ...bounds,
+    transparent: true,
+    frame: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      ...SECURE_RENDERER_WEB_PREFERENCES,
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+    },
+  });
+
+  overlayWindow.setAlwaysOnTop(true);
+  loadRendererWindow(overlayWindow, { hash: '/startup-security' });
+
+  overlayWindow.once('ready-to-show', () => {
+    if (overlayWindow.isDestroyed()) {
+      return;
+    }
+    if (process.platform === 'win32') {
+      overlayWindow.show();
+      return;
+    }
+    overlayWindow.showInactive();
+  });
+
+  overlayWindow.on('closed', () => {
+    if (startupSecurityWindow === overlayWindow) {
+      startupSecurityWindow = null;
+    }
+  });
+
+  startupSecurityWindow = overlayWindow;
+  return overlayWindow;
 }
 
 function focusWindow(win: BrowserWindow): void {
@@ -534,6 +608,23 @@ async function initialize(): Promise<void> {
     eventBus: hostEventBus,
     mainWindow: window,
   });
+
+  logStartupSecuritySelfCheck(runStartupSecuritySelfCheck({
+    hostApiBindHost: HOST_API_BIND_HOST,
+    hostApiPort: getPort('CLAWX_HOST_API'),
+    hostApiToken: getHostApiToken(),
+    gatewayBindHost: '127.0.0.1',
+    gatewayPort: getPort('OPENCLAW_GATEWAY'),
+    mainWindowWebPreferences: SECURE_RENDERER_WEB_PREFERENCES,
+  }));
+
+  if (hostApiServer.listening) {
+    createStartupSecurityWindow();
+  } else {
+    hostApiServer.once('listening', () => {
+      createStartupSecurityWindow();
+    });
+  }
 
   // Register update handlers
   registerUpdateHandlers(appUpdater, window);
