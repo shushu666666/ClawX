@@ -14,6 +14,7 @@ import { Progress } from './components/ui/progress';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { GatewayImpactConfirmProvider } from '@/components/gateway/GatewayImpactConfirmProvider';
+import { StartupSecurityWindow } from '@/components/security/StartupSecurityOverlay';
 import { PageLoader } from './components/common/LoadingSpinner';
 import { useSettingsStore } from './stores/settings';
 import { useGatewayStore } from './stores/gateway';
@@ -333,6 +334,7 @@ function App() {
   const skipSetupForE2E = typeof window !== 'undefined'
     && new URLSearchParams(window.location.search).get('e2eSkipSetup') === '1';
   const isFilePreviewWindow = location.pathname === '/file-preview';
+  const isStartupSecurityWindow = location.pathname === '/startup-security';
   const initSettings = useSettingsStore((state) => state.init);
   const theme = useSettingsStore((state) => state.theme);
   const language = useSettingsStore((state) => state.language);
@@ -368,10 +370,10 @@ function App() {
 
   // Redirect to setup wizard if not complete
   useEffect(() => {
-    if (!setupComplete && !skipSetupForE2E && !isFilePreviewWindow && !location.pathname.startsWith('/setup')) {
+    if (!setupComplete && !skipSetupForE2E && !isFilePreviewWindow && !isStartupSecurityWindow && !location.pathname.startsWith('/setup')) {
       navigate('/setup');
     }
-  }, [isFilePreviewWindow, setupComplete, skipSetupForE2E, location.pathname, navigate]);
+  }, [isFilePreviewWindow, isStartupSecurityWindow, setupComplete, skipSetupForE2E, location.pathname, navigate]);
 
   // Listen for navigation events from main process
   useEffect(() => {
@@ -419,6 +421,7 @@ function App() {
               {/* Setup wizard (shown on first launch) */}
               <Route path="/setup/*" element={<Setup />} />
               <Route path="/file-preview" element={<ChatFilePreviewWindowPage />} />
+              <Route path="/startup-security" element={<StartupSecurityWindow />} />
 
               {/* Main application routes */}
               <Route element={<MainLayout />}>

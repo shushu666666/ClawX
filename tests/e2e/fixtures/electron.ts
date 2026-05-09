@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 type LaunchElectronOptions = {
   skipSetup?: boolean;
   setupStep?: string;
+  extraEnv?: Record<string, string>;
 };
 
 type ElectronFixtures = {
@@ -57,7 +58,8 @@ async function allocatePort(): Promise<number> {
 
 async function getStableWindow(app: ElectronApplication): Promise<Page> {
   const deadline = Date.now() + 60_000;
-  let page = app.windows().find((candidate) => !candidate.isClosed()) ?? null;
+  const isMainCandidate = (candidate: Page) => !candidate.isClosed() && !candidate.url().includes('#/startup-security');
+  let page = app.windows().find(isMainCandidate) ?? null;
 
   while (Date.now() < deadline) {
     if (!page || page.isClosed()) {
@@ -66,11 +68,11 @@ async function getStableWindow(app: ElectronApplication): Promise<Page> {
           timeout: Math.min(5_000, Math.max(1_000, deadline - Date.now())),
         });
       } catch {
-        page = app.windows().find((candidate) => !candidate.isClosed()) ?? null;
+        page = app.windows().find(isMainCandidate) ?? null;
       }
     }
 
-    const openWindows = app.windows().filter((candidate) => !candidate.isClosed());
+    const openWindows = app.windows().filter(isMainCandidate);
     const currentWindow = openWindows.at(-1) ?? page;
 
     if (currentWindow && !currentWindow.isClosed()) {
@@ -174,6 +176,7 @@ async function launchDeepAiWorkerElectron(
       CLAWX_USER_DATA_DIR: userDataDir,
       ...(options.skipSetup ? { CLAWX_E2E_SKIP_SETUP: '1' } : {}),
       ...(options.setupStep ? { CLAWX_E2E_SETUP_STEP: options.setupStep } : {}),
+      ...(options.extraEnv ?? {}),
       CLAWX_PORT_CLAWX_HOST_API: String(hostApiPort),
     },
     timeout: 90_000,

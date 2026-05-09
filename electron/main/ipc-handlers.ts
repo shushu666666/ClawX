@@ -2382,6 +2382,20 @@ function registerWindowHandlers(
     return resolveTargetWindow(event.sender).isMaximized();
   });
 
+  ipcMain.handle('window:resizeToContent', (event, payload: { width?: unknown; height?: unknown }) => {
+    const targetWindow = resolveTargetWindow(event.sender);
+    const currentBounds = targetWindow.getBounds();
+    const width = Math.min(640, Math.max(220, Math.ceil(Number(payload?.width) || currentBounds.width)));
+    const height = Math.min(640, Math.max(160, Math.ceil(Number(payload?.height) || currentBounds.height)));
+
+    targetWindow.setBounds({
+      x: currentBounds.x + currentBounds.width - width,
+      y: currentBounds.y + currentBounds.height - height,
+      width,
+      height,
+    });
+  });
+
   ipcMain.handle('window:openFilePreview', async (_event, payload: FilePreviewWindowRequest) => {
     if (!payload || typeof payload.fileName !== 'string' || typeof payload.mimeType !== 'string') {
       throw new Error('Invalid file preview payload');

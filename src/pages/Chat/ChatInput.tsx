@@ -1098,7 +1098,7 @@ export function ChatInput({
                   data-target-agent-id={targetAgentId ?? ''}
                 className={cn(
                   'inline-flex h-9 items-center gap-2 rounded-[10px] px-3 text-[13px] font-medium text-foreground/68 transition-colors hover:bg-black/5 hover:text-foreground/82 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/8',
-                  (pickerOpen || selectedTarget || currentAgent) && 'bg-primary/10 text-primary hover:bg-primary/20'
+                  pickerOpen && 'bg-black/5 text-foreground/82 dark:bg-white/8'
                 )}
                 onClick={() => setPickerOpen((open) => !open)}
                 disabled={!canEditDraft}
@@ -1152,6 +1152,8 @@ export function ChatInput({
                 }}
                 disabled={isModelSwitchDisabled}
                 aria-busy={modelSwitchPending}
+                aria-haspopup="menu"
+                aria-expanded={modelMenuOpen && !isModelSwitchDisabled}
               >
                 <Cpu aria-hidden="true" className="pointer-events-none h-4 w-4 shrink-0 text-current" />
                 <span
@@ -1161,7 +1163,10 @@ export function ChatInput({
                   {selectedModelLabel}
                 </span>
                 <span
-                  className="pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center"
+                  className={cn(
+                    'pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center transition-transform duration-200 ease-out',
+                    !modelSwitchPending && modelMenuOpen && !isModelSwitchDisabled && 'rotate-180',
+                  )}
                   data-testid="chat-model-switch-trailing"
                 >
                   {modelSwitchPending ? (
