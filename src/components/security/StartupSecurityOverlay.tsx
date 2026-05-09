@@ -48,9 +48,9 @@ function getSummary(checks: StartupSecurityCheck[]) {
     return { tone: 'warn' as const, text: '安全沙箱提醒' };
   }
   if (checks.some((check) => check.status === 'checking')) {
-    return { tone: 'checking' as const, text: '启动安全沙箱保护' };
+    return { tone: 'checking' as const, text: '正在启动安全沙箱保护' };
   }
-  return { tone: 'pass' as const, text: '安全沙箱已保护' };
+  return { tone: 'pass' as const, text: '安全沙箱已启动' };
 }
 
 function normalizeDisplayCheck(check: StartupSecurityCheck): StartupSecurityCheck {

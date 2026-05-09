@@ -36,7 +36,7 @@ describe('StartupSecurityOverlay', () => {
     render(<StartupSecurityOverlay />);
 
     expect(screen.getByTestId('startup-security-overlay')).toBeVisible();
-    expect(screen.getByText('启动安全沙箱保护')).toBeVisible();
+    expect(screen.getByText('正在启动安全沙箱保护')).toBeVisible();
 
     await act(async () => {
       await Promise.resolve();
