@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type RefObject } from 'react';
 import { RefreshCw, Brain, Bot, Type, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -8,7 +8,18 @@ import { useSettingsStore } from '@/stores/settings';
 import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 
-export function ChatToolbarV2() {
+type ChatToolbarV2Props = {
+  /** 测量工具栏中间留白宽度（角色与右侧控件之间的 flex 区域） */
+  toolbarLeftMeasureRef?: RefObject<HTMLDivElement | null>;
+  toolbarMiddleMeasureRef?: RefObject<HTMLDivElement | null>;
+  toolbarRightMeasureRef?: RefObject<HTMLDivElement | null>;
+};
+
+export function ChatToolbarV2({
+  toolbarLeftMeasureRef,
+  toolbarMiddleMeasureRef,
+  toolbarRightMeasureRef,
+}: ChatToolbarV2Props = {}) {
   const refresh = useChatStore((s) => s.refresh);
   const loading = useChatStore((s) => s.loading);
   const showThinking = useChatStore((s) => s.showThinking);
@@ -30,10 +41,11 @@ export function ChatToolbarV2() {
   const dividerClassName = 'h-4 w-px bg-black/10 dark:bg-white/10';
 
   return (
-    <div data-testid="chat-toolbar" className="flex h-full w-full items-center justify-between gap-4">
+    <div data-testid="chat-toolbar" className="flex h-full w-full items-center gap-4">
       <div
+        ref={toolbarLeftMeasureRef}
         data-testid="chat-toolbar-current-agent"
-        className="flex min-w-0 items-center gap-2 text-left text-foreground/84"
+        className="flex min-w-0 shrink-0 items-center gap-2 text-left text-foreground/84"
         title={currentAgentName}
       >
         <Bot className="h-4 w-4 shrink-0 text-primary" />
@@ -45,7 +57,14 @@ export function ChatToolbarV2() {
         </div>
       </div>
 
-      <div data-testid="chat-toolbar-controls" className="flex items-center gap-3">
+      <div
+        ref={toolbarMiddleMeasureRef}
+        data-testid="chat-toolbar-middle-spacer"
+        className="min-h-0 min-w-0 flex-1"
+        aria-hidden
+      />
+
+      <div ref={toolbarRightMeasureRef} data-testid="chat-toolbar-controls" className="flex shrink-0 items-center gap-3">
         <div data-testid="chat-toolbar-refresh-group" className="flex items-center">
           <Tooltip>
             <TooltipTrigger asChild>

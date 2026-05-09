@@ -40,6 +40,9 @@ const CHAT_PREVIEW_MIN_PANE_WIDTH_PX = 280;
 const CHAT_PREVIEW_MIN_MAIN_WIDTH_PX = 280;
 const CHAT_PREVIEW_RESIZE_KEY_STEP_PERCENT = 2;
 const CHAT_PREVIEW_RESIZE_KEY_LARGE_STEP_PERCENT = 8;
+const CHAT_TOOLBAR_HEIGHT_PX = 56;
+const CHAT_TOOLBAR_TOP_INSET_PX = CHAT_TOOLBAR_HEIGHT_PX + 20;
+const CHAT_TOOLBAR_GUTTER_SAFETY_PX = 12;
 const LIBREOFFICE_BACKED_PREVIEW_EXTENSIONS = new Set(['.pptx', '.docx', '.xlsx', '.xls', '.csv']);
 
 type LibreOfficeDownloadPrompt = {
@@ -146,6 +149,14 @@ export function Chat() {
   const [libreOfficeDownloadPrompt, setLibreOfficeDownloadPrompt] = useState<LibreOfficeDownloadPrompt | null>(null);
   const [previewPaneWidthPercent, setPreviewPaneWidthPercent] = useState(CHAT_PREVIEW_DEFAULT_WIDTH_PERCENT);
   const lastConsumedLocationKeyRef = useRef<string | null>(null);
+  /** 与会话正文列同宽的测量节点（Virtuoso List 根或空会话占位列） */
+  const chatContentColumnRef = useRef<HTMLDivElement | null>(null);
+  const chatToolbarHeaderRef = useRef<HTMLDivElement | null>(null);
+  const toolbarLeftMeasureRef = useRef<HTMLDivElement | null>(null);
+  const toolbarMiddleMeasureRef = useRef<HTMLDivElement | null>(null);
+  const toolbarRightMeasureRef = useRef<HTMLDivElement | null>(null);
+  /** 中间留白 ≤ 会话列宽时显示顶栏底边与背景（窄窗）；宽窗隐藏以让正文视觉上更连贯 */
+  const [chatToolbarShowsFrame, setChatToolbarShowsFrame] = useState(true);
 
   previewPaneOpenRef.current = !!selectedPreviewFile;
   sidebarCollapsedRef.current = sidebarCollapsed;
@@ -346,6 +357,7 @@ export function Chat() {
     : showQueuedMessageNotice
       ? 124
       : 92;
+  const chatToolbarTopInsetPx = CHAT_TOOLBAR_TOP_INSET_PX;
   const chatListContext = useMemo<ChatVirtuosoContext>(() => ({
     // Let the controller own bottom-following. Native anchoring is only useful
     // after the user detaches from the latest output to read older content.
@@ -353,7 +365,48 @@ export function Chat() {
     horizontalOffsetPx: contentColumnHorizontalOffsetPx,
     scrollbarGutter: 'stable both-edges',
     setScrollElement: setScrollContainerNode,
-  }), [contentColumnHorizontalOffsetPx, disableOverflowAnchor, setScrollContainerNode]);
+    topInsetPx: chatToolbarTopInsetPx,
+    contentColumnMeasureRef: chatContentColumnRef,
+  }), [chatToolbarTopInsetPx, contentColumnHorizontalOffsetPx, disableOverflowAnchor, setScrollContainerNode]);
+
+  // 根据顶栏中间留白与正文列相对宽度，切换是否绘制顶栏「框」样式（缩放/分栏时自动更新）
+  useLayoutEffect(() => {
+    const header = chatToolbarHeaderRef.current;
+    const column = chatContentColumnRef.current;
+    const left = toolbarLeftMeasureRef.current;
+    const right = toolbarRightMeasureRef.current;
+    if (!header || !column || !left || !right) {
+      return;
+    }
+
+    const apply = () => {
+      const headerRect = header.getBoundingClientRect();
+      const columnRect = column.getBoundingClientRect();
+      const leftRect = left.getBoundingClientRect();
+      const rightRect = right.getBoundingClientRect();
+      const leftGutter = Math.max(0, columnRect.left - headerRect.left);
+      const rightGutter = Math.max(0, headerRect.right - columnRect.right);
+      const leftToolbarOccupancy = Math.max(0, leftRect.right - headerRect.left);
+      const rightToolbarOccupancy = Math.max(0, headerRect.right - rightRect.left);
+      const toolbarsFitSideGutters =
+        leftToolbarOccupancy + CHAT_TOOLBAR_GUTTER_SAFETY_PX <= leftGutter
+        && rightToolbarOccupancy + CHAT_TOOLBAR_GUTTER_SAFETY_PX <= rightGutter;
+      setChatToolbarShowsFrame(!toolbarsFitSideGutters);
+    };
+
+    apply();
+    if (typeof ResizeObserver !== 'function') {
+      window.addEventListener('resize', apply);
+      return () => window.removeEventListener('resize', apply);
+    }
+
+    const observer = new ResizeObserver(apply);
+    observer.observe(header);
+    observer.observe(column);
+    observer.observe(left);
+    observer.observe(right);
+    return () => observer.disconnect();
+  }, [currentSessionKey, isEmpty, showSessionLoadingState]);
   const handleEditQueuedDraft = (queuedId: string, text: string) => {
     setComposerPrefill({ text, nonce: Date.now() });
     clearQueuedMessage(currentSessionKey, queuedId);
@@ -655,23 +708,55 @@ export function Chat() {
               }
             : undefined}
         >
-          <div
-            data-testid="chat-toolbar-header"
-            className="flex h-14 shrink-0 items-center justify-end border-b border-black/5 bg-white/32 px-4 backdrop-blur-md dark:border-white/5 dark:bg-white/[0.02]"
-          >
-            <ChatToolbarV2 />
-          </div>
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              ref={chatToolbarHeaderRef}
+              data-testid="chat-toolbar-header"
+              data-chat-toolbar-chrome={chatToolbarShowsFrame ? 'on' : 'off'}
+              className={cn(
+                'absolute inset-x-0 top-0 z-[3] flex h-14 items-center px-4 transition-[background-color,border-color,backdrop-filter] duration-200 ease-out',
+                chatToolbarShowsFrame
+                  ? 'border-b border-black/5 bg-background dark:border-white/5 dark:bg-background'
+                  : 'bg-transparent shadow-none',
+              )}
+            >
+              <ChatToolbarV2
+                toolbarLeftMeasureRef={toolbarLeftMeasureRef}
+                toolbarMiddleMeasureRef={toolbarMiddleMeasureRef}
+                toolbarRightMeasureRef={toolbarRightMeasureRef}
+              />
+            </div>
+            {/* 顶栏与滚动区域交界处用云雾遮罩过渡，避免出现硬分界线 */}
+            {!chatToolbarShowsFrame ? (
+              <div
+                className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-7 opacity-15 backdrop-blur-[0.75px] transition-opacity duration-200 dark:opacity-15"
+                style={{
+                  backgroundImage: [
+                    'linear-gradient(to bottom, rgba(255,255,255,0.12), rgba(255,255,255,0.06) 54%, transparent 100%)',
+                    'radial-gradient(ellipse 76% 88% at 50% 8%, rgba(255,255,255,0.09), transparent 74%)',
+                    'radial-gradient(ellipse 48% 70% at 18% 8%, rgba(219,234,254,0.03), transparent 72%)',
+                    'radial-gradient(ellipse 42% 64% at 84% 10%, rgba(226,232,240,0.03), transparent 74%)',
+                  ].join(', '),
+                  maskImage: 'linear-gradient(to bottom, black 0%, black 58%, transparent 100%)',
+                  WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 58%, transparent 100%)',
+                }}
+                aria-hidden
+              />
+            ) : null}
 
-      <ChatTranscriptList
-        chatListContext={chatListContext}
-        chatListItems={chatListItems}
-        chatListRef={chatListRef}
-        currentSessionKey={currentSessionKey}
-        isEmpty={isEmpty}
-        renderItem={renderChatListItem}
-        setScrollContainerNode={setScrollContainerNode}
-        showSessionLoadingState={showSessionLoadingState}
-      />
+            <ChatTranscriptList
+              chatListContext={chatListContext}
+              chatListItems={chatListItems}
+              chatListRef={chatListRef}
+              contentColumnMeasureRef={chatContentColumnRef}
+              currentSessionKey={currentSessionKey}
+              isEmpty={isEmpty}
+              renderItem={renderChatListItem}
+              setScrollContainerNode={setScrollContainerNode}
+              showSessionLoadingState={showSessionLoadingState}
+              topInsetPx={chatToolbarTopInsetPx}
+            />
+          </div>
 
       {/* Session notice bar */}
       {sessionBanner && (

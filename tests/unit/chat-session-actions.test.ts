@@ -232,6 +232,46 @@ describe('chat session actions', () => {
     nowSpy.mockRestore();
   });
 
+  it('loadSessions normalizes startup session order by updatedAt descending', async () => {
+    const { createSessionActions } = await import('@/stores/chat/session-actions');
+    const h = makeHarness({
+      currentSessionKey: 'agent:main:main',
+      sessions: [{ key: 'agent:main:main' }],
+      messages: [{ role: 'assistant' }],
+      sessionLabels: {},
+      sessionLastActivity: {},
+    });
+    const actions = createSessionActions(h.set as never, h.get as never);
+
+    invokeIpcMock.mockResolvedValueOnce({
+      success: true,
+      result: {
+        sessions: [
+          { key: 'agent:main:main', displayName: 'Main', updatedAt: 1_713_000_001_000 },
+          { key: 'agent:main:session-newest', label: 'Newest', updatedAt: 1_713_000_003_000 },
+          { key: 'agent:main:session-middle', label: 'Middle', updatedAt: 1_713_000_002_000 },
+        ],
+      },
+    });
+    hostApiFetchMock.mockResolvedValueOnce({
+      success: true,
+      metadata: {},
+    });
+
+    await actions.loadSessions();
+
+    expect(h.read().sessions.map((session) => session.key)).toEqual([
+      'agent:main:session-newest',
+      'agent:main:session-middle',
+      'agent:main:main',
+    ]);
+    expect(h.read().sessionLastActivity).toMatchObject({
+      'agent:main:session-newest': 1_713_000_003_000,
+      'agent:main:session-middle': 1_713_000_002_000,
+      'agent:main:main': 1_713_000_001_000,
+    });
+  });
+
   it('renameSession persists and updates the local label with a 30-character cap', async () => {
     const { createSessionActions } = await import('@/stores/chat/session-actions');
     const h = makeHarness({

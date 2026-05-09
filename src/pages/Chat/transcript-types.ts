@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import type { ActiveTurnBuffer, RawMessage, ToolStatus } from '@/stores/chat';
 import type { AssistantMessageStyle, ChatProcessDisplayMode } from '@/stores/settings';
 import type { HistoryDisplayItem } from './history-grouping';
@@ -46,6 +47,9 @@ export type ChatVirtuosoContext = {
   horizontalOffsetPx: number;
   scrollbarGutter?: 'auto' | 'stable both-edges';
   setScrollElement: (node: HTMLDivElement | null) => void;
+  topInsetPx: number;
+  /** 用于与会话列宽度比较，以决定是否显示顶部栏背景框 */
+  contentColumnMeasureRef?: RefObject<HTMLDivElement | null>;
 };
 
 export type ChatTranscriptModel = {
