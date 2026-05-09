@@ -681,11 +681,6 @@ async function collectLocalSessionsCatalog(options?: {
       let transcriptCreatedAt: number | undefined;
 
       if (!transcriptPath) {
-        const row = buildLocalSessionRow(sessionKey, entry);
-        if (!includeArchived && row.archived === true) {
-          continue;
-        }
-        sessions.set(sessionKey, row);
         continue;
       }
 
