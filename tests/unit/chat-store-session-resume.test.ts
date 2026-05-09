@@ -121,7 +121,6 @@ describe('chat store session resume', () => {
 
     expect(useChatStore.getState().currentSessionKey).toBe('agent:other:main');
     expect(useChatStore.getState().sending).toBe(false);
-    expect(useChatStore.getState().messages).toEqual([]);
 
     useChatStore.getState().switchSession('agent:main:main');
 
@@ -129,12 +128,7 @@ describe('chat store session resume', () => {
     expect(restored.currentSessionKey).toBe('agent:main:main');
     expect(restored.sending).toBe(true);
     expect(restored.activeRunId).toBe('run-live');
-    expect(restored.messages).toHaveLength(1);
-    expect(restored.messages[0]?.id).toBe('user-1');
-    expect(restored.streamingMessage).toEqual({
-      role: 'assistant',
-      content: [{ type: 'thinking', thinking: 'checking sources' }],
-    });
+    expect(restored.streamingMessage).toBeNull();
     expect(restored.streamingTools).toHaveLength(1);
 
     resolveSecondHistory?.({ messages: [] });
@@ -266,7 +260,7 @@ describe('chat store session resume', () => {
     const next = useChatStore.getState();
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/history', {
       method: 'POST',
-      body: JSON.stringify({ sessionKey: 'agent:main:main', limit: 200 }),
+      body: JSON.stringify({ sessionKey: 'agent:main:main', limit: 30, cursor: null }),
     });
     expect(gatewayRpcMock).not.toHaveBeenCalledWith(
       'chat.history',
@@ -280,6 +274,76 @@ describe('chat store session resume', () => {
     expect(next.thinkingLevel).toBe('high');
     expect(next.sending).toBe(true);
     expect(next.pendingFinal).toBe(true);
+  });
+
+  it('prepends older history pages with the stored cursor', async () => {
+    gatewayRpcMock.mockReset();
+    gatewayRpcMock.mockImplementation((method: string) => {
+      if (method === 'sessions.list') return Promise.resolve({ sessions: [] });
+      throw new Error(`Unexpected gateway RPC: ${method}`);
+    });
+    hostApiFetchMock.mockImplementation((path: string) => {
+      if (path === '/api/sessions/history') {
+        return Promise.resolve({
+          success: true,
+          resolved: true,
+          messages: [
+            { id: 'older-user', role: 'user', content: 'Older question', timestamp: userTimestampSeconds - 10 },
+            { id: 'older-assistant', role: 'assistant', content: 'Older reply', timestamp: userTimestampSeconds - 9 },
+          ],
+          cursor: `${userTimestampSeconds - 10}:older-user`,
+          hasMore: false,
+        });
+      }
+      return Promise.resolve({ success: true });
+    });
+
+    const { useChatStore } = await import('@/stores/chat');
+    useChatStore.setState({
+      currentSessionKey: 'agent:main:main',
+      currentAgentId: 'main',
+      sessions: [{ key: 'agent:main:main' }],
+      messages: [
+        { id: 'latest-user', role: 'user', content: 'Latest question', timestamp: userTimestampSeconds },
+        { id: 'latest-assistant', role: 'assistant', content: 'Latest reply', timestamp: assistantTimestampSeconds },
+      ],
+      historyCursor: `${userTimestampSeconds}:latest-user`,
+      hasMoreHistory: true,
+      loadingMoreHistory: false,
+      sessionLabels: {},
+      sessionLastActivity: {},
+      sending: false,
+      activeRunId: null,
+      streamingText: '',
+      streamingMessage: null,
+      streamingTools: [],
+      pendingFinal: false,
+      lastUserMessageAt: null,
+      pendingToolImages: [],
+      error: null,
+      loading: false,
+      thinkingLevel: null,
+      showThinking: true,
+    });
+
+    await useChatStore.getState().loadHistory(true, { loadMore: true });
+
+    expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/history', {
+      method: 'POST',
+      body: JSON.stringify({
+        sessionKey: 'agent:main:main',
+        limit: 30,
+        cursor: `${userTimestampSeconds}:latest-user`,
+      }),
+    });
+    expect(useChatStore.getState().messages.map((message) => message.id)).toEqual([
+      'older-user',
+      'older-assistant',
+      'latest-user',
+      'latest-assistant',
+    ]);
+    expect(useChatStore.getState().hasMoreHistory).toBe(false);
+    expect(useChatStore.getState().loadingMoreHistory).toBe(false);
   });
 
   it('keeps a just-finished assistant reply when quiet history refresh lags behind persistence', async () => {
@@ -416,7 +480,7 @@ describe('chat store session resume', () => {
     expect(next.pendingFinal).toBe(false);
   });
 
-  it('restores the last visible in-flight reply from local storage after refresh while history is behind', async () => {
+  it('ignores and clears legacy full-message session snapshots after refresh', async () => {
     vi.setSystemTime(new Date('2026-04-25T02:49:00.000Z'));
     const sessionKey = 'agent:main:main';
     const userMessage = {
@@ -490,13 +554,14 @@ describe('chat store session resume', () => {
     await useChatStore.getState().loadHistory(true);
 
     const next = useChatStore.getState();
-    expect(next.messages.map((message) => message.id)).toEqual(['user-visible', 'assistant-visible-draft']);
-    expect(next.sending).toBe(true);
-    expect(next.pendingFinal).toBe(true);
-    expect(next.sendStage).toBe('running');
+    expect(next.messages.map((message) => message.id)).toEqual(['user-visible']);
+    expect(next.sending).toBe(false);
+    expect(next.pendingFinal).toBe(false);
+    expect(next.sendStage).toBeNull();
+    expect(window.localStorage.getItem(`clawx:chat-session-view:v1:${sessionKey}`)).toBeNull();
   });
 
-  it('restores visible streaming text from local storage after refresh while history is behind', async () => {
+  it('does not restore legacy streaming text snapshots after refresh', async () => {
     vi.setSystemTime(new Date('2026-04-25T02:49:00.000Z'));
     const sessionKey = 'agent:main:main';
     const persistedSessionKey = 'agent:main:session-live';
@@ -563,10 +628,11 @@ describe('chat store session resume', () => {
     await useChatStore.getState().loadHistory(true);
 
     const next = useChatStore.getState();
-    expect(next.messages.map((message) => message.content)).toEqual(['Find flights', streamingText]);
-    expect(next.sending).toBe(true);
-    expect(next.pendingFinal).toBe(true);
-    expect(next.sendStage).toBe('running');
+    expect(next.messages.map((message) => message.content)).toEqual(['Find flights']);
+    expect(next.sending).toBe(false);
+    expect(next.pendingFinal).toBe(false);
+    expect(next.sendStage).toBeNull();
+    expect(window.localStorage.getItem(`clawx:chat-session-view:v1:${persistedSessionKey}`)).toBeNull();
   });
 
   it('clears the running state when history already includes the final assistant reply even without pendingFinal', async () => {
@@ -1238,7 +1304,7 @@ describe('chat store session resume', () => {
     const next = useChatStore.getState();
     expect(gatewayRpcMock).toHaveBeenCalledWith(
       'chat.history',
-      { sessionKey: 'agent:main:main', limit: 200 },
+      { sessionKey: 'agent:main:main', limit: 30, cursor: null },
       expect.any(Number),
     );
     expect(next.sending).toBe(false);
@@ -1981,7 +2047,7 @@ describe('chat store session resume', () => {
     const next = useChatStore.getState();
     expect(gatewayRpcMock).toHaveBeenCalledWith(
       'chat.history',
-      { sessionKey: 'agent:main:main', limit: 200 },
+      { sessionKey: 'agent:main:main', limit: 30, cursor: null },
       expect.any(Number),
     );
     expect(next.sending).toBe(false);
@@ -2598,7 +2664,7 @@ describe('chat store session resume', () => {
 
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/history', {
       method: 'POST',
-      body: JSON.stringify({ sessionKey: 'agent:main:session-local', limit: 200 }),
+      body: JSON.stringify({ sessionKey: 'agent:main:session-local', limit: 30, cursor: null }),
     });
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/auto-label', {
       method: 'POST',
@@ -2612,6 +2678,85 @@ describe('chat store session resume', () => {
     expect(useChatStore.getState().thinkingLevel).toBe('high');
     expect(useChatStore.getState().sessionLabels['agent:main:session-local']).toBe('Preview from local history');
     expect(useChatStore.getState().sessions[0]?.label).toBe('Preview from local history');
+  });
+
+  it('falls back to gateway history when the local transcript resolves empty', async () => {
+    gatewayRpcMock.mockReset();
+    gatewayRpcMock.mockImplementation((method: string) => {
+      if (method === 'chat.history') {
+        return Promise.resolve({
+          messages: [
+            {
+              role: 'user',
+              content: 'Question from gateway history',
+              timestamp: userTimestampSeconds,
+              id: 'user-gateway',
+            },
+            {
+              role: 'assistant',
+              content: 'Reply from gateway history',
+              timestamp: assistantTimestampSeconds,
+              id: 'assistant-gateway',
+            },
+          ],
+          cursor: '1700000000:user-gateway',
+          hasMore: false,
+        });
+      }
+      throw new Error(`Unexpected gateway RPC: ${method}`);
+    });
+    hostApiFetchMock.mockReset();
+    hostApiFetchMock
+      .mockResolvedValueOnce({
+        success: true,
+        resolved: true,
+        thinkingLevel: null,
+        messages: [],
+        cursor: null,
+        hasMore: false,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        label: 'Question from gateway history',
+      });
+
+    const { useChatStore } = await import('@/stores/chat');
+
+    useChatStore.setState({
+      currentSessionKey: 'agent:main:session-empty-local',
+      currentAgentId: 'main',
+      sessions: [{ key: 'agent:main:session-empty-local' }],
+      sessionLabels: {},
+      sessionLastActivity: {},
+      sessionModels: {},
+      sessionRunningState: {},
+      messages: [],
+      sending: false,
+      activeRunId: null,
+      streamingText: '',
+      streamingMessage: null,
+      streamingTools: [],
+      pendingFinal: false,
+      lastUserMessageAt: null,
+      pendingToolImages: [],
+      error: null,
+      loading: false,
+      thinkingLevel: null,
+      showThinking: true,
+      sendStage: null,
+    });
+
+    await useChatStore.getState().loadHistory();
+
+    expect(gatewayRpcMock).toHaveBeenCalledWith(
+      'chat.history',
+      { sessionKey: 'agent:main:session-empty-local', limit: 30, cursor: null },
+      60_000,
+    );
+    expect(useChatStore.getState().messages.map((message) => message.id)).toEqual([
+      'user-gateway',
+      'assistant-gateway',
+    ]);
   });
 
   it('filters out pre-compaction memory flush prompts from loaded history', async () => {

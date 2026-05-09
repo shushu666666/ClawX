@@ -241,7 +241,7 @@ describe('gateway store event wiring', () => {
     });
     await Promise.resolve();
     await Promise.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => setTimeout(resolve, 180));
 
     expect(useChatStore.getState().sending).toBe(true);
     expect(useChatStore.getState().activeRunId).toBe('run-tool-complete');
@@ -296,7 +296,7 @@ describe('gateway store event wiring', () => {
 
     await Promise.resolve();
     await Promise.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => setTimeout(resolve, 180));
 
     const streamingMessage = useChatStore.getState().streamingMessage as Record<string, unknown> | null;
     expect(useChatStore.getState().sending).toBe(true);
@@ -363,7 +363,7 @@ describe('gateway store event wiring', () => {
 
     await Promise.resolve();
     await Promise.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => setTimeout(resolve, 180));
 
     expect(useChatStore.getState().sending).toBe(true);
     expect(useChatStore.getState().streamingTools).toEqual([
@@ -437,7 +437,7 @@ describe('gateway store event wiring', () => {
 
     await Promise.resolve();
     await Promise.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => setTimeout(resolve, 180));
 
     expect(useChatStore.getState().sending).toBe(true);
     expect(useChatStore.getState().streamingTools).toEqual([

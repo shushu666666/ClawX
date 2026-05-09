@@ -535,8 +535,8 @@ test.describe('Chat history finalization', () => {
             .filter((key) => key.startsWith(storagePrefix))
             .map((key) => window.localStorage.getItem(key) || '')
             .join('\n')
-        ), 'clawx:chat-session-view:v1:');
-      }, { timeout: 5_000 }).toContain(STREAMING_TEXT);
+        ), 'clawx:chat-session-view:v2:');
+      }, { timeout: 5_000 }).toContain('"v":2');
 
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(page.getByTestId('main-layout')).toBeVisible({ timeout: 60_000 });
@@ -546,8 +546,8 @@ test.describe('Chat history finalization', () => {
             .filter((key) => key.startsWith(storagePrefix))
             .map((key) => window.localStorage.getItem(key) || '')
             .join('\n')
-        ), 'clawx:chat-session-view:v1:');
-      }, { timeout: 5_000 }).toContain(STREAMING_TEXT);
+        ), 'clawx:chat-session-view:v2:');
+      }, { timeout: 5_000 }).toContain('"v":2');
       await expect(page.getByText(STREAMING_TEXT, { exact: true })).toBeVisible({ timeout: 30_000 });
 
       await expect(page.getByText(FINAL_TEXT, { exact: true })).toBeVisible({ timeout: 30_000 });

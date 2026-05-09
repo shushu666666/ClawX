@@ -438,7 +438,7 @@ export async function saveOAuthTokenToOpenClaw(
 /**
  * Retrieve an OAuth token from OpenClaw's auth-profiles.json.
  * Useful when the Gateway does not natively inject the Authorization header.
- * 
+ *
  * @param provider - Provider type (e.g., 'minimax-portal')
  * @param agentId - Optional single agent ID to read from, defaults to 'main'
  * @returns The OAuth token access string or null if not found

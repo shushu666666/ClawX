@@ -27,7 +27,7 @@ const statusConfig: Record<Status, { label: string; variant: 'success' | 'second
 export function StatusBadge({ status, label, showDot = true }: StatusBadgeProps) {
   const config = statusConfig[status];
   const displayLabel = label || config.label;
-  
+
   return (
     <Badge variant={config.variant} className="gap-1.5">
       {showDot && (

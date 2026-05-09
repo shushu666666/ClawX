@@ -18,9 +18,15 @@ const GATEWAY_EVENT_DEDUPE_TTL_MS = 30_000;
 const LOAD_SESSIONS_MIN_INTERVAL_MS = 1_200;
 const LOAD_HISTORY_MIN_INTERVAL_MS = 800;
 const GATEWAY_RPC_RECOVERY_COOLDOWN_MS = 30_000;
+const MAX_EVENT_BUFFER_SIZE = 200;
+const EVENT_BATCH_WINDOW_MS = 100;
+const EVENT_BATCH_MAX_WINDOW_MS = 500;
 let lastLoadSessionsAt = 0;
 let lastLoadHistoryAt = 0;
 let lastGatewayRpcRecoveryAt = 0;
+let gatewayEventBuffer: Record<string, unknown>[] = [];
+let gatewayEventBufferTimer: ReturnType<typeof setTimeout> | null = null;
+let gatewayEventBatchWindowMs = EVENT_BATCH_WINDOW_MS;
 
 function updateSessionRunningState(
   sessionRunningState: Record<string, boolean> | undefined,
@@ -208,14 +214,100 @@ function shouldProcessGatewayEvent(event: Record<string, unknown>): boolean {
   return true;
 }
 
+function isBufferedGatewayEvent(event: Record<string, unknown>): boolean {
+  const state = readNonEmptyString(event.state)?.toLowerCase();
+  return state === 'delta';
+}
+
+function dispatchGatewayChatEvent(event: Record<string, unknown>): void {
+  dispatchGatewayChatEvents([event]);
+}
+
+function dispatchGatewayChatEvents(events: Record<string, unknown>[]): void {
+  if (events.length === 0) return;
+  import('./chat')
+    .then(({ useChatStore }) => {
+      const chatState = useChatStore.getState();
+      const eventsForStore = events.map((event) => {
+        const normalizedState = event.state != null ? String(event.state) : '';
+        const normalizedSessionKey = event.sessionKey != null
+          ? resolveSessionKeyAlias(String(event.sessionKey), chatState)
+          : null;
+        if (normalizedSessionKey && (normalizedState === 'error' || normalizedState === 'aborted')) {
+          useChatStore.setState((state) => ({
+            sessionRunningState: updateSessionRunningState(
+              state.sessionRunningState,
+              normalizedSessionKey,
+              false,
+            ),
+          }));
+        }
+        return normalizedSessionKey
+          ? { ...event, sessionKey: normalizedSessionKey }
+          : event;
+      });
+      const state = useChatStore.getState();
+      if (typeof state.handleChatEvents === 'function') {
+        state.handleChatEvents(eventsForStore);
+      } else {
+        for (const event of eventsForStore) {
+          state.handleChatEvent(event);
+        }
+      }
+    })
+    .catch(() => {});
+}
+
+function flushEventBuffer(): void {
+  if (gatewayEventBufferTimer) {
+    clearTimeout(gatewayEventBufferTimer);
+    gatewayEventBufferTimer = null;
+  }
+  const events = gatewayEventBuffer;
+  gatewayEventBuffer = [];
+  if (events.length === 0) return;
+
+  if (events.length > 20) {
+    gatewayEventBatchWindowMs = Math.min(400, EVENT_BATCH_MAX_WINDOW_MS);
+  } else if (events.length > 10) {
+    gatewayEventBatchWindowMs = Math.min(200, EVENT_BATCH_MAX_WINDOW_MS);
+  } else if (events.length <= 3 && gatewayEventBatchWindowMs > EVENT_BATCH_WINDOW_MS) {
+    gatewayEventBatchWindowMs = Math.max(Math.floor(gatewayEventBatchWindowMs / 2), EVENT_BATCH_WINDOW_MS);
+  }
+
+  dispatchGatewayChatEvents(events);
+}
+
+function bufferGatewayEvent(event: Record<string, unknown>): void {
+  if (!isBufferedGatewayEvent(event)) {
+    flushEventBuffer();
+    dispatchGatewayChatEvent(event);
+    return;
+  }
+
+  gatewayEventBuffer.push(event);
+  if (gatewayEventBuffer.length > MAX_EVENT_BUFFER_SIZE) {
+    const overflowCount = gatewayEventBuffer.length - MAX_EVENT_BUFFER_SIZE;
+    gatewayEventBuffer.splice(0, overflowCount);
+    console.warn(`[gateway-store] event buffer overflow: dropped ${overflowCount} event(s)`);
+  }
+  if (gatewayEventBuffer.length >= MAX_EVENT_BUFFER_SIZE) {
+    flushEventBuffer();
+    return;
+  }
+  if (!gatewayEventBufferTimer) {
+    gatewayEventBufferTimer = setTimeout(flushEventBuffer, gatewayEventBatchWindowMs);
+  }
+}
+
 function maybeLoadSessions(
-  state: { loadSessions: () => Promise<void> },
+  state: { loadSessions: (options?: { lite?: boolean }) => Promise<void> },
   force = false,
 ): void {
   const now = Date.now();
   if (!force && now - lastLoadSessionsAt < LOAD_SESSIONS_MIN_INTERVAL_MS) return;
   lastLoadSessionsAt = now;
-  void state.loadSessions();
+  void state.loadSessions({ lite: true });
 }
 
 function maybeLoadHistory(
@@ -539,25 +631,7 @@ function handleGatewayNotification(notification: { method?: string; params?: Rec
 
   if (normalizedEvent) {
     if (shouldProcessGatewayEvent(normalizedEvent)) {
-      import('./chat')
-        .then(({ useChatStore }) => {
-          const normalizedState = normalizedEvent.state != null ? String(normalizedEvent.state) : '';
-          const chatState = useChatStore.getState();
-          const normalizedSessionKey = normalizedEvent.sessionKey != null
-            ? resolveSessionKeyAlias(String(normalizedEvent.sessionKey), chatState)
-            : null;
-          if (normalizedSessionKey && (normalizedState === 'error' || normalizedState === 'aborted')) {
-            useChatStore.setState((state) => ({
-              sessionRunningState: updateSessionRunningState(
-                state.sessionRunningState,
-                normalizedSessionKey,
-                false,
-              ),
-            }));
-          }
-          useChatStore.getState().handleChatEvent(normalizedEvent);
-        })
-        .catch(() => {});
+      bufferGatewayEvent(normalizedEvent);
     }
   }
 
@@ -642,26 +716,24 @@ function handleGatewayNotification(notification: { method?: string; params?: Rec
 }
 
 function handleGatewayChatMessage(data: unknown): void {
-  import('./chat').then(({ useChatStore }) => {
-    const chatData = data as Record<string, unknown>;
-    const payload = ('message' in chatData && typeof chatData.message === 'object')
-      ? chatData.message as Record<string, unknown>
-      : chatData;
+  const chatData = data as Record<string, unknown>;
+  const payload = ('message' in chatData && typeof chatData.message === 'object')
+    ? chatData.message as Record<string, unknown>
+    : chatData;
 
-    if (payload.state) {
-      if (!shouldProcessGatewayEvent(payload)) return;
-      useChatStore.getState().handleChatEvent(payload);
-      return;
-    }
+  if (payload.state) {
+    if (!shouldProcessGatewayEvent(payload)) return;
+    bufferGatewayEvent(payload);
+    return;
+  }
 
-    const normalized = {
-      state: 'final',
-      message: payload,
-      runId: chatData.runId ?? payload.runId,
-    };
-    if (!shouldProcessGatewayEvent(normalized)) return;
-    useChatStore.getState().handleChatEvent(normalized);
-  }).catch(() => {});
+  const normalized = {
+    state: 'final',
+    message: payload,
+    runId: chatData.runId ?? payload.runId,
+  };
+  if (!shouldProcessGatewayEvent(normalized)) return;
+  bufferGatewayEvent(normalized);
 }
 
 function mapChannelStatus(status: string): 'connected' | 'connecting' | 'disconnected' | 'error' {
@@ -742,7 +814,7 @@ export const useGatewayStore = create<GatewayState>((set, get) => ({
                   if (channel) {
                     const newStatus = mapChannelStatus(update.status);
                     state.updateChannel(channel.id, { status: newStatus });
-                    
+
                     if (newStatus === 'disconnected' || newStatus === 'error') {
                       state.scheduleAutoReconnect(channel.id);
                     } else if (newStatus === 'connected' || newStatus === 'connecting') {

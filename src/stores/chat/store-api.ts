@@ -14,5 +14,5 @@ export type SessionHistoryActions = Pick<
 
 export type RuntimeActions = Pick<
   ChatState,
-  'sendMessage' | 'abortRun' | 'handleChatEvent' | 'toggleThinking' | 'refresh' | 'clearError' | 'queueOfflineMessage' | 'flushQueuedMessage' | 'clearQueuedMessage'
+  'sendMessage' | 'abortRun' | 'handleChatEvent' | 'handleChatEvents' | 'toggleThinking' | 'refresh' | 'clearError' | 'queueOfflineMessage' | 'flushQueuedMessage' | 'clearQueuedMessage'
 >;

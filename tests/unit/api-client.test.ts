@@ -139,8 +139,8 @@ describe('api-client', () => {
       rules: [{ matcher: 'gateway:rpc', order: ['ws', 'ipc'] }],
     });
 
-    await invokeIpc('gateway:rpc', 'chat.history', {});
-    await invokeIpc('gateway:rpc', 'chat.history', {});
+    await invokeIpc('gateway:rpc', 'sessions.list', {});
+    await invokeIpc('gateway:rpc', 'sessions.list', {});
 
     expect(wsInvoker).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledTimes(2);
@@ -159,9 +159,9 @@ describe('api-client', () => {
       rules: [{ matcher: 'gateway:rpc', order: ['ws', 'ipc'] }],
     });
 
-    await invokeIpc('gateway:rpc', 'chat.history', {});
+    await invokeIpc('gateway:rpc', 'sessions.list', {});
     clearTransportBackoff('ws');
-    await invokeIpc('gateway:rpc', 'chat.history', {});
+    await invokeIpc('gateway:rpc', 'sessions.list', {});
 
     expect(wsInvoker).toHaveBeenCalledTimes(2);
     expect(invoke).toHaveBeenCalledTimes(2);
