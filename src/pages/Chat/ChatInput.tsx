@@ -1152,6 +1152,8 @@ export function ChatInput({
                 }}
                 disabled={isModelSwitchDisabled}
                 aria-busy={modelSwitchPending}
+                aria-haspopup="menu"
+                aria-expanded={modelMenuOpen && !isModelSwitchDisabled}
               >
                 <Cpu aria-hidden="true" className="pointer-events-none h-4 w-4 shrink-0 text-current" />
                 <span
@@ -1161,7 +1163,10 @@ export function ChatInput({
                   {selectedModelLabel}
                 </span>
                 <span
-                  className="pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center"
+                  className={cn(
+                    'pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center transition-transform duration-200 ease-out',
+                    !modelSwitchPending && modelMenuOpen && !isModelSwitchDisabled && 'rotate-180',
+                  )}
                   data-testid="chat-model-switch-trailing"
                 >
                   {modelSwitchPending ? (
