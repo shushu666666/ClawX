@@ -59,9 +59,11 @@ describe('chat event batching', () => {
     }
     expect(state.adaptiveWindowMs).toBeGreaterThanOrEqual(200);
     expect(state.adaptiveWindowMs).toBeLessThanOrEqual(500);
+    const expandedWindowMs = state.adaptiveWindowMs;
 
     state.pendingEventCount = 0;
     scheduler.recordIncomingEvent();
+    expect(state.adaptiveWindowMs).toBeLessThan(expandedWindowMs);
     expect(state.adaptiveWindowMs).toBeGreaterThanOrEqual(100);
   });
 });

@@ -289,6 +289,7 @@ function bufferGatewayEvent(event: Record<string, unknown>): void {
   if (gatewayEventBuffer.length > MAX_EVENT_BUFFER_SIZE) {
     const overflowCount = gatewayEventBuffer.length - MAX_EVENT_BUFFER_SIZE;
     gatewayEventBuffer.splice(0, overflowCount);
+    console.warn(`[gateway-store] event buffer overflow: dropped ${overflowCount} event(s)`);
   }
   if (gatewayEventBuffer.length >= MAX_EVENT_BUFFER_SIZE) {
     flushEventBuffer();

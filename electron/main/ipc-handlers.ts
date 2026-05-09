@@ -57,7 +57,6 @@ import { proxyAwareFetch } from '../utils/proxy-fetch';
 import { getRecentTokenUsageHistory } from '../utils/token-usage';
 import {
   normalizeGatewayHistoryResult,
-  CHAT_HISTORY_MAX_LIMIT,
   normalizeChatHistoryLimit,
   trimHistoryPageToPayload,
   type ChatHistoryRequest,
@@ -166,11 +165,11 @@ async function handleGatewayChatHistoryRpc(
     sessionKey: typeof requestParams.sessionKey === 'string' ? requestParams.sessionKey : undefined,
     limit: normalizeChatHistoryLimit(requestParams.limit),
     cursor: typeof requestParams.cursor === 'string' ? requestParams.cursor : null,
-    direction: requestParams.direction === 'before' ? 'before' : 'tail',
+    direction: requestParams.direction === 'before' ? 'before' : (requestParams.cursor ? 'before' : 'tail'),
   };
   const legacyGatewayParams: Record<string, unknown> = {
     ...(request.sessionKey ? { sessionKey: request.sessionKey } : {}),
-    limit: CHAT_HISTORY_MAX_LIMIT,
+    limit: request.limit,
   };
   const result = await gatewayManager.rpc('chat.history', legacyGatewayParams, timeoutMs);
   const page = normalizeGatewayHistoryResult(result, request);

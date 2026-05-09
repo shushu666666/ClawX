@@ -89,4 +89,28 @@ describe('session route history pagination payload guard', () => {
       },
     ]);
   });
+
+  it('returns a cursor for the oldest retained message after payload trimming', () => {
+    const page = trimHistoryPageToPayload(
+      {
+        messages: Array.from({ length: 6 }, (_, index) => ({
+          id: `large-${index + 1}`,
+          role: 'assistant',
+          timestamp: index + 1,
+          content: 'large message '.repeat(200),
+        })),
+        thinkingLevel: null,
+        cursor: '1:large-1',
+        hasMore: false,
+      },
+      { success: true },
+      9_000,
+    );
+
+    expect(page.payloadTruncated).toBe(true);
+    expect(page.hasMore).toBe(true);
+    expect(page.messages.map((message) => message.id)).toEqual(['large-6']);
+    expect(page.messages[0]?._payloadOmitted).toBe(true);
+    expect(page.cursor).toBe('6:large-6');
+  });
 });

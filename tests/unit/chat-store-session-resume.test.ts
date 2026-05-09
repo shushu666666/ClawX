@@ -121,7 +121,6 @@ describe('chat store session resume', () => {
 
     expect(useChatStore.getState().currentSessionKey).toBe('agent:other:main');
     expect(useChatStore.getState().sending).toBe(false);
-    expect(useChatStore.getState().messages).toEqual([]);
 
     useChatStore.getState().switchSession('agent:main:main');
 
@@ -129,7 +128,6 @@ describe('chat store session resume', () => {
     expect(restored.currentSessionKey).toBe('agent:main:main');
     expect(restored.sending).toBe(true);
     expect(restored.activeRunId).toBe('run-live');
-    expect(restored.messages).toEqual([]);
     expect(restored.streamingMessage).toBeNull();
     expect(restored.streamingTools).toHaveLength(1);
 

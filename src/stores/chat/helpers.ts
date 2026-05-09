@@ -46,6 +46,13 @@ function createDeltaFlushScheduler(state: DeltaFlushScheduleState): {
     state.usesAnimationFrame = false;
   };
 
+  const shrinkWindowOnFlush = () => {
+    if (state.pendingEventCount <= 3 && state.adaptiveWindowMs > ADAPTIVE_FLUSH_WINDOW_MS) {
+      state.adaptiveWindowMs = Math.max(state.adaptiveWindowMs / 2, ADAPTIVE_FLUSH_WINDOW_MS);
+    }
+    state.pendingEventCount = 0;
+  };
+
   const scheduleDeltaFlush = (flushFn: () => void) => {
     if (state.handle != null) return;
     const now = Date.now();
@@ -58,7 +65,7 @@ function createDeltaFlushScheduler(state: DeltaFlushScheduleState): {
           state.handle = null;
           state.usesAnimationFrame = false;
           state.lastFlushAt = Date.now();
-          state.pendingEventCount = 0;
+          shrinkWindowOnFlush();
           flushFn();
         }, state.adaptiveWindowMs - elapsed);
         return;
@@ -71,7 +78,7 @@ function createDeltaFlushScheduler(state: DeltaFlushScheduleState): {
         state.handle = null;
         state.usesAnimationFrame = false;
         state.lastFlushAt = Date.now();
-        state.pendingEventCount = 0;
+        shrinkWindowOnFlush();
         flushFn();
       });
       return;
@@ -81,17 +88,18 @@ function createDeltaFlushScheduler(state: DeltaFlushScheduleState): {
     state.handle = setTimeout(() => {
       state.handle = null;
       state.lastFlushAt = Date.now();
-      state.pendingEventCount = 0;
+      shrinkWindowOnFlush();
       flushFn();
     }, STREAM_DELTA_FLUSH_FALLBACK_MS);
   };
 
   const recordIncomingEvent = () => {
+    if (state.pendingEventCount <= 3 && state.adaptiveWindowMs > ADAPTIVE_FLUSH_WINDOW_MS) {
+      state.adaptiveWindowMs = Math.max(state.adaptiveWindowMs / 2, ADAPTIVE_FLUSH_WINDOW_MS);
+    }
     state.pendingEventCount += 1;
     if (state.pendingEventCount > 10 && state.adaptiveWindowMs < ADAPTIVE_FLUSH_MAX_WINDOW_MS) {
       state.adaptiveWindowMs = Math.min(state.adaptiveWindowMs * 2, ADAPTIVE_FLUSH_MAX_WINDOW_MS);
-    } else if (state.pendingEventCount <= 3 && state.adaptiveWindowMs > ADAPTIVE_FLUSH_WINDOW_MS) {
-      state.adaptiveWindowMs = Math.max(state.adaptiveWindowMs / 2, ADAPTIVE_FLUSH_WINDOW_MS);
     }
   };
 

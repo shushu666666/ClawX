@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeGatewayHistoryResult } from '@electron/utils/chat-history-payload';
+import { dedupeMessagePipeline } from '@/utils/messagePipeline';
 
 const makeMessages = (count: number) => Array.from({ length: count }, (_, index) => ({
   id: `m-${index + 1}`,
@@ -49,17 +50,16 @@ describe('chat history pagination', () => {
   });
 
   it('supports deduping prepended messages by id', () => {
-    const current = makeMessages(5).slice(2);
-    const previous = makeMessages(3);
-    const existingIds = new Set(current.map((message) => message.id));
-    const prepended = previous.filter((message) => !existingIds.has(message.id));
+    const older = [
+      { id: 'm-1', role: 'user' as const, content: 'hello', timestamp: 1 },
+      { id: 'm-2', role: 'assistant' as const, content: 'hi there', timestamp: 2 },
+    ];
+    const newer = [
+      { id: 'm-2', role: 'assistant' as const, content: 'hi there', timestamp: 2 },
+      { id: 'm-3', role: 'user' as const, content: 'next', timestamp: 3 },
+    ];
+    const merged = dedupeMessagePipeline([...older, ...newer]);
 
-    expect([...prepended, ...current].map((message) => message.id)).toEqual([
-      'm-1',
-      'm-2',
-      'm-3',
-      'm-4',
-      'm-5',
-    ]);
+    expect(merged.map((message) => message.id)).toEqual(['m-1', 'm-2', 'm-3']);
   });
 });

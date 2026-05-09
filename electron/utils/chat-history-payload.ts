@@ -152,36 +152,41 @@ export function trimHistoryPageToPayload(
   const messages: Array<Record<string, unknown>> = [];
   let payloadTruncated = false;
 
-  const buildPayload = (candidateMessages: Array<Record<string, unknown>>) => ({
+  const buildPayload = (candidateMessages: Array<Record<string, unknown>>, cursor = page.cursor) => ({
     ...(envelope ?? {}),
     messages: candidateMessages,
     thinkingLevel: page.thinkingLevel,
-    cursor: page.cursor,
+    cursor,
     hasMore: page.hasMore || payloadTruncated,
   });
 
-  for (const message of page.messages) {
+  // Iterate from newest to oldest so that when the budget is exceeded,
+  // older messages are dropped rather than newer ones.  Dropped older
+  // messages remain reachable via load-more pagination.
+  for (let index = page.messages.length - 1; index >= 0; index -= 1) {
+    const message = page.messages[index];
     const sanitized = sanitizeHistoryMessage(message);
-    let candidate = [...messages, sanitized];
+    let candidate = [sanitized, ...messages];
     if (estimateJsonBytes(buildPayload(candidate)) <= budget) {
-      messages.push(sanitized);
+      messages.unshift(sanitized);
       continue;
     }
 
     const tiny = makeTinyMessage(message);
-    candidate = [...messages, tiny];
+    candidate = [tiny, ...messages];
     if (estimateJsonBytes(buildPayload(candidate)) <= budget) {
-      messages.push(tiny);
+      messages.unshift(tiny);
     }
     payloadTruncated = true;
     break;
   }
 
-  const payload = buildPayload(messages);
+  const nextCursor = messages.length > 0 ? buildHistoryCursor(messages[0]) : null;
+  const payload = buildPayload(messages, nextCursor);
   return {
     messages,
     thinkingLevel: page.thinkingLevel,
-    cursor: page.cursor,
+    cursor: nextCursor,
     hasMore: page.hasMore || payloadTruncated,
     payloadBytes: estimateJsonBytes(payload),
     payloadTruncated,

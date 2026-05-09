@@ -681,6 +681,11 @@ async function collectLocalSessionsCatalog(options?: {
       let transcriptCreatedAt: number | undefined;
 
       if (!transcriptPath) {
+        const row = buildLocalSessionRow(sessionKey, entry);
+        if (!includeArchived && row.archived === true) {
+          continue;
+        }
+        sessions.set(sessionKey, row);
         continue;
       }
 
@@ -1024,6 +1029,14 @@ async function readSessionHistoryTailUncached(
     }
 
     const sortedMessages = messages.reverse();
+
+    // If a cursor was provided but never found (e.g. the message was
+    // compacted away), fall back to returning the default tail page so
+    // the caller gets useful data instead of an empty result.
+    if (cursorTarget && !reachedCursor && sortedMessages.length === 0) {
+      return readSessionHistoryTailUncached(filePath, limit, initialThinkingLevel, null);
+    }
+
     const nextCursor = sortedMessages.length > 0
       ? buildHistoryCursor(sortedMessages[0])
       : null;
@@ -1468,7 +1481,14 @@ export async function handleSessionRoutes(
       const cursor = url.searchParams.get('cursor');
       const includeArchived = url.searchParams.get('includeArchived') === 'true';
       const catalog = await collectLocalSessionsCatalog({ includeArchived });
-      const start = cursor ? catalog.sessions.findIndex((session) => String(session.key || '') === cursor) + 1 : 0;
+      const cursorIndex = cursor
+        ? catalog.sessions.findIndex((session) => String(session.key || '') === cursor)
+        : -1;
+      if (cursor && cursorIndex < 0) {
+        sendJson(res, 200, { success: true, sessions: [], cursor: null, hasMore: false });
+        return true;
+      }
+      const start = cursor ? cursorIndex + 1 : 0;
       const safeStart = Math.max(0, start);
       const pageSessions = limit == null
         ? catalog.sessions

@@ -194,7 +194,7 @@ type PersistedSessionViewSnapshotV2 = {
   sendStage: ChatState['sendStage'];
 };
 
-let pendingDeltaMessage: RawMessage | null = null;
+let pendingDeltaMessages: RawMessage[] = [];
 let pendingDeltaUpdates: ToolStatus[] = [];
 let pendingDeltaClearError = false;
 const _deltaFlushScheduleState: DeltaFlushScheduleState = {
@@ -403,7 +403,7 @@ function canUseSessionViewStorage(): boolean {
 }
 
 function hasRecoverableSessionView(snapshot: SessionViewSnapshot): boolean {
-  return snapshot.sending || snapshot.pendingFinal || snapshot.lastUserMessageAt != null;
+  return (snapshot.sending || snapshot.pendingFinal) && snapshot.lastUserMessageAt != null;
 }
 
 function persistSessionView(sessionKey: string, snapshot: SessionViewSnapshot): void {
@@ -559,7 +559,7 @@ function restoreSessionView(sessionKey: string): SessionViewSnapshot {
 }
 
 function resetPendingDeltaState(): void {
-  pendingDeltaMessage = null;
+  pendingDeltaMessages = [];
   pendingDeltaUpdates = [];
   pendingDeltaClearError = false;
 }
@@ -587,11 +587,11 @@ function mergePendingDeltaUpdates(updates: ToolStatus[]): void {
 }
 
 function flushPendingDelta(set: ChatStoreSet): void {
-  if (!pendingDeltaMessage && pendingDeltaUpdates.length === 0 && !pendingDeltaClearError) {
+  if (pendingDeltaMessages.length === 0 && pendingDeltaUpdates.length === 0 && !pendingDeltaClearError) {
     return;
   }
 
-  const nextMessage = pendingDeltaMessage;
+  const nextMessages = pendingDeltaMessages;
   const nextUpdates = pendingDeltaUpdates;
   const shouldClearError = pendingDeltaClearError;
 
@@ -602,7 +602,9 @@ function flushPendingDelta(set: ChatStoreSet): void {
     let nextStreamingMessage = state.streamingMessage;
     let nextPersistedMessages = state.messages;
 
-    if (nextMessage && typeof nextMessage === 'object') {
+    for (const nextMessage of nextMessages) {
+      if (!nextMessage || typeof nextMessage !== 'object') continue;
+
       const currentStreamingAssistant = nextStreamingMessage
         && typeof nextStreamingMessage === 'object'
         && !isToolResultRole((nextStreamingMessage as RawMessage).role)
@@ -643,28 +645,10 @@ function flushPendingDelta(set: ChatStoreSet): void {
       }
 
       if (isToolResultRole(nextMessage.role)) {
-        return {
-          error: shouldClearError ? null : state.error,
-          sessionNotice: shouldClearError ? null : state.sessionNotice,
-          sendStage: nextUpdates.length > 0 ? 'running' : state.sendStage,
-          messages: nextPersistedMessages,
-          streamingMessage: nextStreamingMessage,
-          streamingTools: nextUpdates.length > 0
-            ? upsertToolStatuses(state.streamingTools, nextUpdates)
-            : state.streamingTools,
-        };
+        continue;
       }
       if (nextStreamingMessage && nextMessage.content === undefined) {
-        return {
-          error: shouldClearError ? null : state.error,
-          sessionNotice: shouldClearError ? null : state.sessionNotice,
-          sendStage: nextUpdates.length > 0 ? 'running' : state.sendStage,
-          messages: nextPersistedMessages,
-          streamingMessage: nextStreamingMessage,
-          streamingTools: nextUpdates.length > 0
-            ? upsertToolStatuses(state.streamingTools, nextUpdates)
-            : state.streamingTools,
-        };
+        continue;
       }
       nextStreamingMessage = nextMessage;
     }
@@ -672,7 +656,6 @@ function flushPendingDelta(set: ChatStoreSet): void {
     return {
       error: shouldClearError ? null : state.error,
       sessionNotice: shouldClearError ? null : state.sessionNotice,
-      sendStage: nextMessage || nextUpdates.length > 0 ? 'running' : state.sendStage,
       messages: nextPersistedMessages,
       streamingMessage: nextStreamingMessage,
       streamingTools: nextUpdates.length > 0
@@ -970,20 +953,6 @@ function mergeMessageIntoSettledTurn(
       ...messages.slice(insertIndex),
     ],
   };
-}
-
-function mergeRecoverableSessionView(
-  loadedMessages: RawMessage[],
-  snapshot: SessionViewSnapshot,
-): { messages: RawMessage[]; recovered: boolean } {
-  if (!hasRecoverableSessionView(snapshot)) {
-    return { messages: loadedMessages, recovered: false };
-  }
-  const snapshotUserMs = typeof snapshot.lastUserMessageAt === 'number' ? toMs(snapshot.lastUserMessageAt) : 0;
-  if (snapshotUserMs && Date.now() - snapshotUserMs > SESSION_VIEW_STORAGE_TTL_MS) {
-    return { messages: loadedMessages, recovered: false };
-  }
-  return { messages: loadedMessages, recovered: false };
 }
 
 function schedulePendingFinalRecovery(
@@ -2043,13 +2012,12 @@ function buildSessionSwitchPatch(
     sessionLastActivity: leavingEmpty
       ? clearSessionEntryFromMap(state.sessionLastActivity, state.currentSessionKey)
       : state.sessionLastActivity,
-	    sessionRunningState: leavingEmpty
-	      ? clearSessionEntryFromMap(syncedNextSessionRunningState, state.currentSessionKey)
-	      : syncedNextSessionRunningState,
+      sessionRunningState: leavingEmpty
+        ? clearSessionEntryFromMap(syncedNextSessionRunningState, state.currentSessionKey)
+        : syncedNextSessionRunningState,
     historyCursor: null,
     hasMoreHistory: false,
     loadingMoreHistory: false,
-    messages: [],
     streamingText: '',
     streamingMessage: null,
     ...restoredView,
@@ -2529,15 +2497,15 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     | 'flushQueuedMessage'
     | 'clearQueuedMessage'
   > = {
-	    messages: [],
-	    loading: false,
-	    error: null,
-	    sessionNotice: null,
-	    historyCursor: null,
-	    hasMoreHistory: false,
-	    loadingMoreHistory: false,
+      messages: [],
+      loading: false,
+      error: null,
+      sessionNotice: null,
+      historyCursor: null,
+      hasMoreHistory: false,
+      loadingMoreHistory: false,
 
-	    sending: false,
+      sending: false,
     activeRunId: null,
     streamingText: '',
     streamingMessage: null,
@@ -3000,6 +2968,12 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     } finally {
       _loadSessionsInFlight = null;
     }
+
+    // After a lite load, schedule a non-blocking full load to hydrate
+    // session labels/previews that the lite path skips.
+    if (options?.lite) {
+      setTimeout(() => { void get().loadSessions(); }, SESSION_LOAD_MIN_INTERVAL_MS + 100);
+    }
   },
 
   // ── Switch session ──
@@ -3072,15 +3046,15 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         activeRunId: null,
         error: null,
         sessionNotice: null,
-	        pendingFinal: false,
-	        lastUserMessageAt: null,
-	        pendingToolImages: [],
-	        historyCursor: null,
-	        hasMoreHistory: false,
-	        loadingMoreHistory: false,
-	        currentSessionKey: next?.key ?? DEFAULT_SESSION_KEY,
-	        currentAgentId: getAgentIdFromSessionKey(next?.key ?? DEFAULT_SESSION_KEY),
-	      }));
+          pendingFinal: false,
+          lastUserMessageAt: null,
+          pendingToolImages: [],
+          historyCursor: null,
+          hasMoreHistory: false,
+          loadingMoreHistory: false,
+          currentSessionKey: next?.key ?? DEFAULT_SESSION_KEY,
+          currentAgentId: getAgentIdFromSessionKey(next?.key ?? DEFAULT_SESSION_KEY),
+        }));
       if (next) {
         get().loadHistory();
       }
@@ -3150,12 +3124,12 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       sessionLastActivity: leavingEmpty
         ? Object.fromEntries(Object.entries(s.sessionLastActivity).filter(([k]) => k !== currentSessionKey))
         : s.sessionLastActivity,
-	      messages: [],
-	      loading: false,
-	      historyCursor: null,
-	      hasMoreHistory: false,
-	      loadingMoreHistory: false,
-	      streamingText: '',
+        messages: [],
+        loading: false,
+        historyCursor: null,
+        hasMoreHistory: false,
+        loadingMoreHistory: false,
+        streamingText: '',
       streamingMessage: null,
       streamingTools: [],
       activeRunId: null,
@@ -3745,6 +3719,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         restoredViewStillWaiting: boolean,
         recoveredSessionView: SessionViewSnapshot,
         deferredMergeResult: { messages: RawMessage[]; appendedProcessCount: number },
+        pageState?: { cursor?: string | null; hasMore?: boolean } | null,
       ): Partial<ChatState> => {
         const shouldFinalizeFromHistory = sm.historyRecentAssistant && !sm.shouldDeferHistoryCurrentTurn;
         const shouldFinalizeEmptyAssistant = sm.historyEmptyAssistant && !sm.shouldDeferHistoryCurrentTurn;
@@ -3756,6 +3731,9 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           messages,
           thinkingLevel,
           loading: false,
+          historyCursor: pageState?.cursor ?? null,
+          hasMoreHistory: pageState?.hasMore === true,
+          loadingMoreHistory: false,
         };
 
         let sessionRunningState: ChatState['sessionRunningState'] | undefined;
@@ -3910,7 +3888,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         });
       };
 
-      const applyLoadedMessages = (rawMessages: RawMessage[], thinkingLevel: string | null, isLoadMore = false) => {
+      const applyLoadedMessages = (rawMessages: RawMessage[], thinkingLevel: string | null, isLoadMore = false, pageState?: { cursor?: string | null; hasMore?: boolean } | null) => {
       if (!isCurrentSession()) return;
 
       // 1. Validate
@@ -3939,6 +3917,8 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           messages: dedupeMessagePipeline([...olderMessages, ...state.messages]),
           loadingMoreHistory: false,
           loading: false,
+          historyCursor: pageState?.cursor ?? null,
+          hasMoreHistory: pageState?.hasMore === true,
         }));
         void loadMissingPreviews(olderMessages, currentSessionKey).then((updated) => {
           if (!isCurrentSession() || !updated) return;
@@ -3969,21 +3949,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       if (!hasRecoverableSessionView(recoveredSessionView)) {
         recoveredSessionView = readMatchingPersistedSessionView(finalMessages) ?? recoveredSessionView;
       }
-      const recoveredMerge = mergeRecoverableSessionView(finalMessages, recoveredSessionView);
-      const restoredViewStillWaiting = (
-        recoveredMerge.recovered
-        || hasRecoverableSessionView(recoveredSessionView)
-      )
-        && !get().sending
-        && (
-          recoveredSessionView.sending
-          || recoveredSessionView.pendingFinal
-        )
-        && !observations.loadedHistoryHasSettledAssistant
-        && !observations.loadedHistoryHasOrderedAssistantAfterUser;
-      if (recoveredMerge.recovered) {
-        finalMessages = recoveredMerge.messages;
-      }
+      const restoredViewStillWaiting = false;
 
       // 6. Compute state machine
       const sm = computeHistoryStateMachine(filteredMessages, finalMessages, observations, restoredViewStillWaiting, recoveredSessionView);
@@ -3995,7 +3961,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       const mergedMessages = dedupeMessagePipeline(deferredMergeResult.messages);
 
       // 8. Set state
-      const stateUpdate = buildHistorySetState(sm, mergedMessages, thinkingLevel, restoredViewStillWaiting, recoveredSessionView, deferredMergeResult);
+      const stateUpdate = buildHistorySetState(sm, mergedMessages, thinkingLevel, restoredViewStillWaiting, recoveredSessionView, deferredMergeResult, pageState);
       set(stateUpdate);
 
       // 9. Side effects
@@ -4004,21 +3970,11 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
 
       let localHistoryFallback: Awaited<ReturnType<typeof loadLocalSessionHistory>> | null = null;
 
-	      const applyPageState = (page: { cursor?: string | null; hasMore?: boolean } | null) => {
-	        if (!isCurrentSession()) return;
-	        set({
-	          historyCursor: page?.cursor ?? null,
-	          hasMoreHistory: page?.hasMore === true,
-	          loadingMoreHistory: false,
-	          loading: false,
-	        });
-	      };
-
-	      try {
-	        const stateBeforeHistoryLoad = get();
-	        const shouldTryLocalSessionHistory = !isCronSessionKey(currentSessionKey)
-	          && (!stateBeforeHistoryLoad.sending || quiet);
-	        if (shouldTryLocalSessionHistory) {
+        try {
+          const stateBeforeHistoryLoad = get();
+          const shouldTryLocalSessionHistory = !isCronSessionKey(currentSessionKey)
+            && (!stateBeforeHistoryLoad.sending || quiet);
+          if (shouldTryLocalSessionHistory) {
           const localHistory = await loadLocalSessionHistory(currentSessionKey, historyLimit, cursor);
           if (localHistory.resolved) {
             const localHistoryHasUsablePage = localHistory.messages.length > 0 || localHistory.hasMore || loadMore;
@@ -4027,8 +3983,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
                 !stateBeforeHistoryLoad.sending
                 || shouldUseLocalHistoryDuringActiveSend(localHistory.messages, stateBeforeHistoryLoad)
               ) {
-                applyLoadedMessages(localHistory.messages, localHistory.thinkingLevel, loadMore);
-                applyPageState(localHistory);
+                applyLoadedMessages(localHistory.messages, localHistory.thinkingLevel, loadMore, localHistory);
                 return;
               }
               localHistoryFallback = localHistory;
@@ -4036,46 +3991,41 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           }
         }
 
-	        const data = await useGatewayStore.getState().rpc<Record<string, unknown>>(
-	          'chat.history',
-	          { sessionKey: currentSessionKey, limit: historyLimit, cursor },
-	          CHAT_HISTORY_RPC_TIMEOUT_MS,
-	        );
-	        if (data) {
-	          let rawMessages = Array.isArray(data.messages) ? data.messages as RawMessage[] : [];
-	          const thinkingLevel = data.thinkingLevel ? String(data.thinkingLevel) : null;
-	          const nextCursor = typeof data.cursor === 'string' ? data.cursor : null;
-	          const hasMore = data.hasMore === true;
-	          if (rawMessages.length === 0 && isCronSessionKey(currentSessionKey)) {
-	            rawMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
-	          }
+          const data = await useGatewayStore.getState().rpc<Record<string, unknown>>(
+            'chat.history',
+            { sessionKey: currentSessionKey, limit: historyLimit, cursor, ...(cursor ? { direction: 'before' as const } : {}) },
+            CHAT_HISTORY_RPC_TIMEOUT_MS,
+          );
+          if (data) {
+            let rawMessages = Array.isArray(data.messages) ? data.messages as RawMessage[] : [];
+            const thinkingLevel = data.thinkingLevel ? String(data.thinkingLevel) : null;
+            const nextCursor = typeof data.cursor === 'string' ? data.cursor : null;
+            const hasMore = data.hasMore === true;
+            if (rawMessages.length === 0 && isCronSessionKey(currentSessionKey)) {
+              rawMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
+            }
 
-	          applyLoadedMessages(rawMessages, thinkingLevel, loadMore);
-	          applyPageState({ cursor: nextCursor, hasMore });
-	        } else {
-	          const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
-	          if (fallbackMessages.length > 0) {
-	            applyLoadedMessages(fallbackMessages, null, loadMore);
-	            applyPageState(null);
-	          } else if (localHistoryFallback) {
-	            applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore);
-	            applyPageState(localHistoryFallback);
-	          } else {
-	            applyLoadFailure('Failed to load chat history');
-	          }
-	        }
-	      } catch (err) {
-	        console.warn('Failed to load chat history:', err);
-	        const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
-	        if (fallbackMessages.length > 0) {
-	          applyLoadedMessages(fallbackMessages, null, loadMore);
-	          applyPageState(null);
-	        } else if (localHistoryFallback) {
-	          applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore);
-	          applyPageState(localHistoryFallback);
-	        } else {
-	          applyLoadFailure(String(err));
-	        }
+            applyLoadedMessages(rawMessages, thinkingLevel, loadMore, { cursor: nextCursor, hasMore });
+          } else {
+            const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
+            if (fallbackMessages.length > 0) {
+              applyLoadedMessages(fallbackMessages, null, loadMore, null);
+            } else if (localHistoryFallback) {
+              applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore, localHistoryFallback);
+            } else {
+              applyLoadFailure('Failed to load chat history');
+            }
+          }
+        } catch (err) {
+          console.warn('Failed to load chat history:', err);
+          const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
+          if (fallbackMessages.length > 0) {
+            applyLoadedMessages(fallbackMessages, null, loadMore, null);
+          } else if (localHistoryFallback) {
+            applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore, localHistoryFallback);
+          } else {
+            applyLoadFailure(String(err));
+          }
       }
     })();
 
@@ -4568,9 +4518,10 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         recordIncomingEvent();
         const updates = collectToolUpdates(event.message, resolvedState);
         if (event.message && typeof event.message === 'object') {
-          pendingDeltaMessage = event.message as RawMessage;
+          pendingDeltaMessages.push(event.message as RawMessage);
         }
         mergePendingDeltaUpdates(updates);
+        set({ sendStage: 'running', sessionNotice: null });
         scheduleDeltaFlush(() => flushPendingDelta(set));
         break;
       }
