@@ -1098,7 +1098,7 @@ export function ChatInput({
                   data-target-agent-id={targetAgentId ?? ''}
                 className={cn(
                   'inline-flex h-9 items-center gap-2 rounded-[10px] px-3 text-[13px] font-medium text-foreground/68 transition-colors hover:bg-black/5 hover:text-foreground/82 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/8',
-                  (pickerOpen || selectedTarget || currentAgent) && 'bg-primary/10 text-primary hover:bg-primary/20'
+                  pickerOpen && 'bg-black/5 text-foreground/82 dark:bg-white/8'
                 )}
                 onClick={() => setPickerOpen((open) => !open)}
                 disabled={!canEditDraft}
