@@ -2,7 +2,6 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   closeElectronApp,
-  completeSetup,
   expect,
   getStableWindow,
   installIpcMocks,
@@ -120,8 +119,10 @@ test.describe('Chat composer actions', () => {
     }
   });
 
-  test('keeps model switching available while the gateway is disconnected', async ({ electronApp, page }) => {
-    await completeSetup(page);
+  test('keeps model switching available while the gateway is disconnected', async ({ launchElectronApp }) => {
+    const electronApp = await launchElectronApp({ skipSetup: true });
+    try {
+    const page = await getStableWindow(electronApp);
     await installIpcMocks(electronApp, {
       gatewayStatus: { state: 'running', port: 18789, pid: 12345 },
       hostApi: {
@@ -203,9 +204,19 @@ test.describe('Chat composer actions', () => {
     await expect(modelSwitch).toContainText('OpenAI / gpt-5.4', { timeout: 20_000 });
     await expect(modelSwitch).toBeEnabled();
 
+    const modelChevron = modelSwitch.getByTestId('chat-model-switch-trailing');
+    await expect(modelSwitch).toHaveAttribute('aria-expanded', 'false');
+    await expect(modelChevron).toHaveClass(/transition-transform/);
+    await expect(modelChevron).not.toHaveClass(/rotate-180/);
+
     await modelSwitch.click({ force: true });
+    await expect(page.getByTestId('chat-model-switch-menu')).toBeVisible();
+    await expect(modelSwitch).toHaveAttribute('aria-expanded', 'true');
+    await expect(modelChevron).toHaveClass(/rotate-180/);
     await page.getByRole('button', { name: 'OpenAI / gpt-5.4-mini' }).click({ force: true });
     await expect(modelSwitch).toContainText('OpenAI / gpt-5.4-mini');
+    await expect(modelSwitch).toHaveAttribute('aria-expanded', 'false');
+    await expect(modelChevron).not.toHaveClass(/rotate-180/);
 
     await messageInput.fill('offline model switch queue test');
     await composer.getByTestId('chat-send-button').click({ force: true });
@@ -213,6 +224,9 @@ test.describe('Chat composer actions', () => {
     await expect(page.getByTestId('chat-queued-message-card')).toBeVisible();
     await expect(page.getByTestId('chat-queued-message-preview')).toContainText('offline model switch queue test');
     await expect(modelSwitch).toContainText('OpenAI / gpt-5.4-mini');
+    } finally {
+      await closeElectronApp(electronApp);
+    }
   });
 
   test('repairs a stale session model before sending', async ({ launchElectronApp }) => {

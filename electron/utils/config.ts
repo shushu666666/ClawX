@@ -9,13 +9,13 @@
 export const PORTS = {
   /** ClawX GUI development server port */
   CLAWX_DEV: 5173,
-  
+
   /** ClawX GUI production port (for reference) */
   CLAWX_GUI: 23333,
 
   /** Local host API server port */
   CLAWX_HOST_API: 13210,
-  
+
   /** OpenClaw Gateway port */
   OPENCLAW_GATEWAY: 18789,
 } as const;
@@ -35,10 +35,10 @@ export function getPort(key: keyof typeof PORTS): number {
 export const APP_PATHS = {
   /** OpenClaw configuration directory */
   OPENCLAW_CONFIG: '~/.openclaw',
-  
+
   /** ClawX configuration directory */
   CLAWX_CONFIG: '~/.clawx',
-  
+
   /** Log files directory */
   LOGS: '~/.clawx/logs',
 } as const;
@@ -55,13 +55,13 @@ export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
 export const UPDATE_CONFIG = {
   /** Check interval in milliseconds (6 hours) */
   CHECK_INTERVAL: 6 * 60 * 60 * 1000,
-  
+
   /** Default update channel */
   DEFAULT_CHANNEL: 'stable' as UpdateChannel,
-  
+
   /** Auto download updates */
   AUTO_DOWNLOAD: false,
-  
+
   /** Show update notifications */
   SHOW_NOTIFICATION: true,
 };
@@ -72,16 +72,16 @@ export const UPDATE_CONFIG = {
 export const GATEWAY_CONFIG = {
   /** WebSocket reconnection delay (ms) */
   RECONNECT_DELAY: 5000,
-  
+
   /** RPC call timeout (ms) */
   RPC_TIMEOUT: 30000,
-  
+
   /** Health check interval (ms) */
   HEALTH_CHECK_INTERVAL: 30000,
-  
+
   /** Maximum startup retries */
   MAX_STARTUP_RETRIES: 30,
-  
+
   /** Startup retry interval (ms) */
   STARTUP_RETRY_INTERVAL: 1000,
 };

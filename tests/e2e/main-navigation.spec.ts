@@ -14,6 +14,18 @@ async function navigateToHash(page: Page, hashPath: string, testId: string) {
   await expect(page.getByTestId(testId)).toBeVisible();
 }
 
+async function measureChatTopInsetPx(page: Page): Promise<number | null> {
+  return await page.evaluate(() => {
+    const topInset = document.querySelector('[data-testid="chat-scroll-top-inset"]') as HTMLElement | null;
+    if (topInset) return topInset.getBoundingClientRect().height;
+
+    const scrollContainer = document.querySelector('[data-testid="chat-scroll-container"]') as HTMLElement | null;
+    if (!scrollContainer) return null;
+    const paddingTop = Number.parseFloat(window.getComputedStyle(scrollContainer).paddingTop);
+    return Number.isFinite(paddingTop) ? paddingTop : null;
+  });
+}
+
 test.describe('Deep AI Worker main navigation baseline', () => {
   test('keeps the chat toolbar core controls visible with setup bypassed', async ({ launchElectronApp }) => {
     const app = await launchElectronApp({ skipSetup: true });
@@ -24,7 +36,15 @@ test.describe('Deep AI Worker main navigation baseline', () => {
 
       await expect(page.getByTestId('main-layout')).toBeVisible();
       await expect(page.getByTestId('sidebar-top-header')).toBeVisible();
-      await expect(page.getByTestId('chat-toolbar-header')).toBeVisible();
+      const chatToolbarHeader = page.getByTestId('chat-toolbar-header');
+      await expect(chatToolbarHeader).toBeVisible();
+      await expect(chatToolbarHeader).toHaveAttribute('data-chat-toolbar-chrome', /^(on|off)$/);
+      await page.setViewportSize({ width: 2200, height: 900 });
+      await expect(chatToolbarHeader).toHaveAttribute('data-chat-toolbar-chrome', 'off');
+      await expect.poll(async () => await measureChatTopInsetPx(page), { timeout: 10_000 }).toBe(76);
+      await page.setViewportSize({ width: 1180, height: 900 });
+      await expect(chatToolbarHeader).toHaveAttribute('data-chat-toolbar-chrome', 'on');
+      await expect.poll(async () => await measureChatTopInsetPx(page), { timeout: 10_000 }).toBe(76);
       await expect(page.getByTestId('chat-toolbar-controls')).toBeVisible();
       await expect(page.getByTestId('chat-refresh-button')).toBeVisible();
       await expect(page.getByTestId('chat-thinking-toggle')).toBeVisible();

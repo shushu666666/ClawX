@@ -16,6 +16,7 @@ import { handleFileRoutes } from './routes/files';
 import { handleSessionRoutes } from './routes/sessions';
 import { handleCronRoutes } from './routes/cron';
 import { sendJson, setCorsHeaders, requireJsonContentType } from './route-utils';
+import { HOST_API_BIND_HOST, getHostApiToken, setHostApiToken } from './host-api-auth';
 
 type RouteHandler = (
   req: IncomingMessage,
@@ -46,20 +47,13 @@ const routeHandlers: RouteHandler[] = [
  * if they can reach 127.0.0.1:13210 (the CORS wildcard alone is not
  * sufficient because browsers attach the Origin header but not a secret).
  */
-let hostApiToken: string = '';
-
-/** Retrieve the current Host API auth token (for use by IPC proxy). */
-export function getHostApiToken(): string {
-  return hostApiToken;
-}
-
 export function startHostApiServer(ctx: HostApiContext, port = getPort('CLAWX_HOST_API')): Server {
   // Generate a cryptographically random token for this session.
-  hostApiToken = randomBytes(32).toString('hex');
+  setHostApiToken(randomBytes(32).toString('hex'));
 
   const server = createServer(async (req, res) => {
     try {
-      const requestUrl = new URL(req.url || '/', `http://127.0.0.1:${port}`);
+      const requestUrl = new URL(req.url || '/', `http://${HOST_API_BIND_HOST}:${port}`);
       // ── CORS headers ─────────────────────────────────────────
       // Set origin-aware CORS headers early so every response
       // (including error responses) carries them consistently.
@@ -86,7 +80,7 @@ export function startHostApiServer(ctx: HostApiContext, port = getPort('CLAWX_HO
       const bearerToken = authHeader.startsWith('Bearer ')
         ? authHeader.slice(7)
         : (requestUrl.searchParams.get('token') || '');
-      if (bearerToken !== hostApiToken) {
+      if (bearerToken !== getHostApiToken()) {
         sendJson(res, 401, { success: false, error: 'Unauthorized' });
         return;
       }
@@ -123,8 +117,8 @@ export function startHostApiServer(ctx: HostApiContext, port = getPort('CLAWX_HO
     }
   });
 
-  server.listen(port, '127.0.0.1', () => {
-    logger.info(`Host API server listening on http://127.0.0.1:${port}`);
+  server.listen(port, HOST_API_BIND_HOST, () => {
+    logger.info(`Host API server listening on http://${HOST_API_BIND_HOST}:${port}`);
   });
 
   return server;

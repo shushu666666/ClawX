@@ -81,6 +81,18 @@ function parseSessionArchivedAt(value: unknown): number | undefined {
   return parseSessionUpdatedAtMs(value);
 }
 
+function getSessionUpdatedAtSortValue(session: Pick<ChatSession, 'updatedAt'>): number {
+  return typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
+    ? session.updatedAt
+    : 0;
+}
+
+function compareSessionsByUpdatedAtDesc(left: ChatSession, right: ChatSession): number {
+  const updatedAtDiff = getSessionUpdatedAtSortValue(right) - getSessionUpdatedAtSortValue(left);
+  if (updatedAtDiff !== 0) return updatedAtDiff;
+  return left.key.localeCompare(right.key);
+}
+
 function normalizeSessionModelRef(model: unknown, modelProvider: unknown): string | undefined {
   const normalizedModel = typeof model === 'string' ? model.trim() : '';
   if (!normalizedModel) {
@@ -183,7 +195,7 @@ export function createSessionActions(
             if (seen.has(s.key)) return false;
             seen.add(s.key);
             return true;
-          });
+          }).sort(compareSessionsByUpdatedAtDesc);
 
           const { currentSessionKey, sessions: localSessions } = get();
           let nextSessionKey = currentSessionKey || DEFAULT_SESSION_KEY;

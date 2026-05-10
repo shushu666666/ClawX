@@ -55,6 +55,12 @@ import { applyProxySettings } from './proxy';
 import { syncLaunchAtStartupSettingFromStore } from './launch-at-startup';
 import { proxyAwareFetch } from '../utils/proxy-fetch';
 import { getRecentTokenUsageHistory } from '../utils/token-usage';
+import {
+  normalizeGatewayHistoryResult,
+  normalizeChatHistoryLimit,
+  trimHistoryPageToPayload,
+  type ChatHistoryRequest,
+} from '../utils/chat-history-payload';
 import { getProviderService } from '../services/providers/provider-service';
 import {
   getOpenClawProviderKey,
@@ -145,6 +151,36 @@ export function registerIpcHandlers(
 
   // File staging handlers (upload/send separation)
   registerFileHandlers();
+}
+
+async function handleGatewayChatHistoryRpc(
+  gatewayManager: GatewayManager,
+  params?: unknown,
+  timeoutMs?: number,
+): Promise<Record<string, unknown>> {
+  const requestParams = params && typeof params === 'object' && !Array.isArray(params)
+    ? params as Record<string, unknown>
+    : {};
+  const request: ChatHistoryRequest = {
+    sessionKey: typeof requestParams.sessionKey === 'string' ? requestParams.sessionKey : undefined,
+    limit: normalizeChatHistoryLimit(requestParams.limit),
+    cursor: typeof requestParams.cursor === 'string' ? requestParams.cursor : null,
+    direction: requestParams.direction === 'before' ? 'before' : (requestParams.cursor ? 'before' : 'tail'),
+  };
+  const legacyGatewayParams: Record<string, unknown> = {
+    ...(request.sessionKey ? { sessionKey: request.sessionKey } : {}),
+    limit: request.limit,
+  };
+  const result = await gatewayManager.rpc('chat.history', legacyGatewayParams, timeoutMs);
+  const page = normalizeGatewayHistoryResult(result, request);
+  const trimmed = trimHistoryPageToPayload(page);
+  return {
+    messages: trimmed.messages,
+    thinkingLevel: trimmed.thinkingLevel,
+    cursor: trimmed.cursor,
+    hasMore: trimmed.hasMore,
+    payloadBytes: trimmed.payloadBytes,
+  };
 }
 
 function registerUnifiedRequestHandlers(gatewayManager: GatewayManager): void {
@@ -1236,7 +1272,9 @@ function registerGatewayHandlers(
   // Gateway RPC call
   ipcMain.handle('gateway:rpc', async (_, method: string, params?: unknown, timeoutMs?: number) => {
     try {
-      const result = await gatewayManager.rpc(method, params, timeoutMs);
+      const result = method === 'chat.history'
+        ? await handleGatewayChatHistoryRpc(gatewayManager, params, timeoutMs)
+        : await gatewayManager.rpc(method, params, timeoutMs);
       return { success: true, result };
     } catch (error) {
       logger.warn(`[gateway:rpc] ${method} failed (timeoutMs=${timeoutMs ?? 30000}): ${String(error)}`);
@@ -2380,6 +2418,20 @@ function registerWindowHandlers(
 
   ipcMain.handle('window:isMaximized', (event) => {
     return resolveTargetWindow(event.sender).isMaximized();
+  });
+
+  ipcMain.handle('window:resizeToContent', (event, payload: { width?: unknown; height?: unknown }) => {
+    const targetWindow = resolveTargetWindow(event.sender);
+    const currentBounds = targetWindow.getBounds();
+    const width = Math.min(640, Math.max(220, Math.ceil(Number(payload?.width) || currentBounds.width)));
+    const height = Math.min(640, Math.max(160, Math.ceil(Number(payload?.height) || currentBounds.height)));
+
+    targetWindow.setBounds({
+      x: currentBounds.x + currentBounds.width - width,
+      y: currentBounds.y + currentBounds.height - height,
+      width,
+      height,
+    });
   });
 
   ipcMain.handle('window:openFilePreview', async (_event, payload: FilePreviewWindowRequest) => {

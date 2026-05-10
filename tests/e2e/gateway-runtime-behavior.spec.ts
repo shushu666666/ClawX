@@ -128,7 +128,7 @@ async function waitForGatewayStable(page: Page, minConnectedAgeMs = GATEWAY_STAB
   );
 }
 
-async function waitForGatewayPidChange(
+async function _waitForGatewayPidChange(
   page: Page,
   previousPid: number,
   timeoutMs = 60_000,

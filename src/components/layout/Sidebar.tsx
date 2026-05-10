@@ -23,6 +23,7 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useSettingsStore } from '@/stores/settings';
 import { useChatStore } from '@/stores/chat';
+import type { ChatSession } from '@/stores/chat';
 import { useGatewayStore } from '@/stores/gateway';
 import { useAgentsStore } from '@/stores/agents';
 import { useUpdateStore } from '@/stores/update';
@@ -40,6 +41,30 @@ const SIDEBAR_EXPANDED_MAX_WIDTH = 420;
 const SIDEBAR_COLLAPSED_WIDTH = 64;
 const SESSION_AGENT_BADGE_WIDTH = 'w-[63px]';
 let lastSkillsSearchSnapshot = '';
+
+function getSessionActivitySortValue(
+  session: Pick<ChatSession, 'key' | 'updatedAt'>,
+  sessionLastActivity: Record<string, number>,
+): number {
+  const localActivity = sessionLastActivity[session.key];
+  if (typeof localActivity === 'number' && Number.isFinite(localActivity)) {
+    return localActivity;
+  }
+  return typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
+    ? session.updatedAt
+    : 0;
+}
+
+function compareSessionsByActivityDesc(
+  left: ChatSession,
+  right: ChatSession,
+  sessionLastActivity: Record<string, number>,
+): number {
+  const activityDiff = getSessionActivitySortValue(right, sessionLastActivity)
+    - getSessionActivitySortValue(left, sessionLastActivity);
+  if (activityDiff !== 0) return activityDiff;
+  return left.key.localeCompare(right.key);
+}
 
 function sanitizeSkillsSearch(search: string): string {
   const params = new URLSearchParams(search);
@@ -257,7 +282,7 @@ export function Sidebar() {
       }
 
       const hasExistingMessages = useChatStore.getState().messages.length > 0;
-      await loadSessions();
+      await loadSessions({ lite: true });
       if (cancelled) return;
       await loadHistory(hasExistingMessages || !isGatewayRunning);
     })();
@@ -695,12 +720,12 @@ export function Sidebar() {
     .sort((a, b) => {
       const pinOrderDiff = (a.pinOrder ?? Number.MAX_SAFE_INTEGER) - (b.pinOrder ?? Number.MAX_SAFE_INTEGER);
       if (pinOrderDiff !== 0) return pinOrderDiff;
-      return (sessionLastActivity[b.key] ?? 0) - (sessionLastActivity[a.key] ?? 0);
+      return compareSessionsByActivityDesc(a, b, sessionLastActivity);
     }), [sessionLastActivity, sessions]);
 
   const unpinnedSessions = useMemo(() => [...sessions]
     .filter((session) => !session.pinned)
-    .sort((a, b) => (sessionLastActivity[b.key] ?? 0) - (sessionLastActivity[a.key] ?? 0)), [sessionLastActivity, sessions]);
+    .sort((a, b) => compareSessionsByActivityDesc(a, b, sessionLastActivity)), [sessionLastActivity, sessions]);
 
   const renderedSidebarWidth = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth;
   const activeSessionMenuSession = openSessionMenuKey

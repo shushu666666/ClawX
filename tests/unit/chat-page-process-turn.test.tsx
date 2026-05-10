@@ -416,7 +416,7 @@ describe('Chat process turn rendering', () => {
     expect(scrollContainer).toHaveClass('px-4');
     expect(contentColumn).toHaveAttribute('data-virtuoso-list', 'true');
     expect(contentColumn).not.toHaveClass('px-4');
-    expect(topInset).toHaveStyle({ height: '20px' });
+    expect(topInset).toHaveStyle({ height: '76px' });
   });
 
   it('keeps the chat scroller gutter stable on both sides for layout alignment', () => {
@@ -457,7 +457,7 @@ describe('Chat process turn rendering', () => {
     render(<Chat />);
 
     expect(virtuosoState.lastProps).toMatchObject({
-      increaseViewportBy: { top: 720, bottom: 360 },
+      increaseViewportBy: { top: 0, bottom: 360 },
       initialTopMostItemIndex: { index: 'LAST', align: 'end' },
     });
     expect(virtuosoState.lastProps).not.toHaveProperty('alignToBottom');
