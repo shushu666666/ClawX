@@ -128,18 +128,6 @@ async function waitForGatewayStable(page: Page, minConnectedAgeMs = GATEWAY_STAB
   );
 }
 
-async function _waitForGatewayPidChange(
-  page: Page,
-  previousPid: number,
-  timeoutMs = 60_000,
-): Promise<GatewayStatus> {
-  return await waitForGatewayStatus(
-    page,
-    (status) => Boolean(status.pid) && status.pid !== previousPid,
-    timeoutMs,
-  );
-}
-
 async function seedDefaultProvider(page: Page, baseUrl: string): Promise<void> {
   const now = new Date().toISOString();
   await hostApiJson(page, '/api/provider-accounts', {
