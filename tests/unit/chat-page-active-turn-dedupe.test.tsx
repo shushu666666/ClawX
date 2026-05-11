@@ -96,6 +96,17 @@ vi.mock('@/stores/settings', () => ({
 
 vi.mock('react-virtuoso', async () => {
   const React = await import('react');
+  type VirtuosoContainerProps = React.ComponentProps<'div'> & {
+    context?: unknown;
+  };
+  type MockVirtuosoHandle = {
+    autoscrollToBottom: () => void;
+    getState: (callback: (state: unknown) => void) => void;
+    scrollBy: () => void;
+    scrollIntoView: () => void;
+    scrollTo: () => void;
+    scrollToIndex: () => void;
+  };
 
   const DefaultScroller = React.forwardRef<HTMLDivElement, React.ComponentProps<'div'>>(
     function DefaultScroller({ children, ...props }, ref) {
@@ -108,7 +119,7 @@ vi.mock('react-virtuoso', async () => {
     },
   );
 
-  const Virtuoso = React.forwardRef<any, Record<string, unknown>>(function MockVirtuoso(props, ref) {
+  const Virtuoso = React.forwardRef<MockVirtuosoHandle, Record<string, unknown>>(function MockVirtuoso(props, ref) {
     const {
       data = [],
       itemContent,
@@ -119,8 +130,8 @@ vi.mock('react-virtuoso', async () => {
     } = props as {
       components?: {
         Footer?: React.ComponentType<{ context: unknown }>;
-        List?: React.ComponentType<any>;
-        Scroller?: React.ComponentType<any>;
+        List?: React.ComponentType<VirtuosoContainerProps>;
+        Scroller?: React.ComponentType<VirtuosoContainerProps>;
       };
       computeItemKey?: (index: number, item: unknown) => React.Key;
       context?: unknown;

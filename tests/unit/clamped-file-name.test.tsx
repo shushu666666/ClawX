@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitFileNameLines } from '@/pages/Chat/ClampedFileName';
+import { splitFileNameLines } from '@/pages/Chat/file-name-layout';
 
 const monoMeasure = (value: string) => Array.from(value).length * 10;
 
