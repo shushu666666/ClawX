@@ -2,7 +2,7 @@ import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { modalOverlayClasses, modalCardClasses } from '@/components/ui/modal';
-import { MarkdownRenderer } from '@/pages/Chat/MarkdownRenderer';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import changelogRaw from '../../../CHANGELOG.md?raw';
 
 interface ChangelogDialogProps {

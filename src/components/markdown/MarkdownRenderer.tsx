@@ -33,7 +33,7 @@ const defaultMarkdownComponents: MarkdownComponents = {
   },
 };
 
-/** 仅封装 react-markdown；聊天区等场景的样式与 code/pre 行为由传入的 components 或外层 `.chat-markdown` CSS 负责。 */
+/** Wraps react-markdown; call sites own markdown-specific styling and code/pre overrides. */
 export function MarkdownRenderer({
   content,
   components,

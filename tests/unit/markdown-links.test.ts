@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeExternalHttpUrl } from '@/pages/Chat/markdown-links';
+import { normalizeExternalHttpUrl } from '@/components/markdown/markdown-links';
 
 describe('markdown link normalization', () => {
   it('allows explicit http and https URLs', () => {

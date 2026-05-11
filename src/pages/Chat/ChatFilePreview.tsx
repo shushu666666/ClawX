@@ -37,7 +37,7 @@ import { hostApiFetch } from '@/lib/host-api';
 import { cn } from '@/lib/utils';
 import type { AttachedFileMeta } from '@/stores/chat';
 import { LibreOfficeDownloadDialog } from './LibreOfficeDownloadDialog';
-import { MarkdownRenderer } from './MarkdownRenderer';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type {
   FilePreviewOutlineItem,
   FilePreviewPayload,

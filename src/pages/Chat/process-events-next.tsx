@@ -6,7 +6,7 @@ import type { ContentBlock, RawMessage, ToolStatus } from '@/stores/chat';
 import type { ChatProcessDisplayMode } from '@/stores/settings';
 import { cn } from '@/lib/utils';
 import { sanitizeToolOutputText } from '@/lib/tool-output-text';
-import { MarkdownRenderer } from './MarkdownRenderer';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { StreamingMarkdownPreview } from './StreamingMarkdownPreview';
 
 type ProcessSurface = 'thinking' | 'terminal' | 'code' | 'read' | 'tool' | 'note';

@@ -20,8 +20,8 @@ import type { ProviderAccount } from '@/lib/providers';
 import { buildProviderListItems } from '@/lib/provider-accounts';
 import { extractText, extractThinking, extractImages, extractToolUse, formatTimestamp, extractAssistantRuntimeErrorText } from './message-utils';
 import { StreamingMarkdownPreview } from './StreamingMarkdownPreview';
-import type { MarkdownComponents } from './MarkdownRenderer';
-import { normalizeExternalHttpUrl } from './markdown-links';
+import type { MarkdownComponents } from '@/components/markdown/MarkdownRenderer';
+import { normalizeExternalHttpUrl } from '@/components/markdown/markdown-links';
 import { ClampedFileName } from './ClampedFileName';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -50,7 +50,7 @@ interface ExtractedImage { url?: string; data?: string; mimeType: string; }
 
 const OPENAI_OAUTH_RUNTIME_PROVIDER = 'openai-codex';
 const GOOGLE_OAUTH_RUNTIME_PROVIDER = 'google-gemini-cli';
-const MarkdownRenderer = lazy(() => import('./MarkdownRenderer').then((module) => ({ default: module.MarkdownRenderer })));
+const MarkdownRenderer = lazy(() => import('@/components/markdown/MarkdownRenderer').then((module) => ({ default: module.MarkdownRenderer })));
 
 function getRuntimeProviderKey(account: ProviderAccount): string {
   if (account.authMode === 'oauth_browser') {

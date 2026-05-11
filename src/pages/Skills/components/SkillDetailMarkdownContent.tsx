@@ -1,4 +1,4 @@
-import { MarkdownRenderer } from '@/pages/Chat/MarkdownRenderer';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { useTranslation } from 'react-i18next';
 
 type SkillDetailMarkdownContentProps = {
