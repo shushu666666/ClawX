@@ -99,4 +99,6 @@ export type BuildChatTranscriptModelInput = {
   chatProcessDisplayMode: ChatProcessDisplayMode;
   assistantMessageStyle: AssistantMessageStyle;
   hideInternalRoutineProcesses: boolean;
+  /** Pre-computed history display items from useChatTranscriptModel, bypassing groupMessagesForDisplay. */
+  _precomputedHistoryItems?: HistoryDisplayItem[];
 };

@@ -328,6 +328,16 @@ export function Chat() {
     },
   } = transcriptModel;
 
+  // Keep mutable refs for values that change during streaming, so the
+  // renderChatListItem callback stays stable and Virtuoso avoids re-invoking
+  // itemContent for all visible items on every delta.
+  const activeTurnRef = useRef(activeTurn);
+  activeTurnRef.current = activeTurn;
+  const sendingRef = useRef(sending);
+  sendingRef.current = sending;
+  const shouldHideStandaloneStreamingAvatarRef = useRef(shouldHideStandaloneStreamingAvatar);
+  shouldHideStandaloneStreamingAvatarRef.current = shouldHideStandaloneStreamingAvatar;
+
   const isEmpty = safeMessages.length === 0 && !sending;
   const showSessionLoadingState = loading && safeMessages.length === 0 && !sending;
   const isZh = (i18n.resolvedLanguage || i18n.language || '').startsWith('zh');
@@ -616,6 +626,10 @@ export function Chat() {
     window.addEventListener('pointercancel', stopResizing, { once: true });
   }, [previewPaneWidthPercent, selectedPreviewFile]);
   const renderChatListItem = useCallback((_: number, item: ChatListItem) => {
+    const activeTurnSnapshot = activeTurnRef.current;
+    const sendingSnapshot = sendingRef.current;
+    const hideAvatarSnapshot = shouldHideStandaloneStreamingAvatarRef.current;
+
     switch (item.type) {
       case 'history':
         if (item.item.type === 'turn') {
@@ -644,11 +658,11 @@ export function Chat() {
           />
         );
       case 'active-turn':
-        return activeTurn ? (
+        return activeTurnSnapshot ? (
           <div data-testid="chat-active-turn-anchor" className="min-w-0">
             <ActiveTurn
-              key={activeTurn.userMessage.id || `active-turn-${currentSessionKey}`}
-              turn={activeTurn}
+              key={activeTurnSnapshot.userMessage.id || `active-turn-${currentSessionKey}`}
+              turn={activeTurnSnapshot}
               showThinking={showThinking}
               chatProcessDisplayMode={chatProcessDisplayMode}
               assistantMessageStyle={assistantMessageStyle}
@@ -664,8 +678,8 @@ export function Chat() {
           <ChatMessage
             message={item.message}
             showThinking={showThinking}
-            isStreaming={sending}
-            hideAvatar={shouldHideStandaloneStreamingAvatar}
+            isStreaming={sendingSnapshot}
+            hideAvatar={hideAvatarSnapshot}
             onOpenAttachmentPreview={handleOpenAttachmentPreview}
             scrollAnchorPrefix={item.key}
           />
@@ -678,15 +692,12 @@ export function Chat() {
         return null;
     }
   }, [
-    activeTurn,
     assistantMessageStyle,
     chatProcessDisplayMode,
     currentSessionKey,
     handleActiveTurnUserInterrupt,
     handleOpenAttachmentPreview,
     hideInternalRoutineProcesses,
-    sending,
-    shouldHideStandaloneStreamingAvatar,
     showThinking,
   ]);
 

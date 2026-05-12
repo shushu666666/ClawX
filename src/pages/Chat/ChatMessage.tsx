@@ -161,22 +161,29 @@ function createBlockAnchorFactory(anchorPrefix: string) {
 }
 
 function areStreamingToolsEqual(
-  prevTools: ChatMessageProps['streamingTools'] = [],
-  nextTools: ChatMessageProps['streamingTools'] = [],
+  prevTools?: ChatMessageProps['streamingTools'],
+  nextTools?: ChatMessageProps['streamingTools'],
 ): boolean {
   if (prevTools === nextTools) return true;
-  if (prevTools.length !== nextTools.length) return false;
-  for (let index = 0; index < prevTools.length; index += 1) {
-    const prev = prevTools[index];
-    const next = nextTools[index];
+  const prevLen = prevTools?.length ?? 0;
+  const nextLen = nextTools?.length ?? 0;
+  if (prevLen !== nextLen) return false;
+  if (prevLen === 0) return true;
+
+  const prevList = prevTools!;
+  const nextList = nextTools!;
+  for (let index = 0; index < prevLen; index += 1) {
+    const prevEntry = prevList[index];
+    const nextEntry = nextList[index];
+    if (prevEntry === nextEntry) continue;
     if (
-      prev?.id !== next?.id
-      || prev?.toolCallId !== next?.toolCallId
-      || prev?.name !== next?.name
-      || prev?.status !== next?.status
-      || prev?.durationMs !== next?.durationMs
-      || prev?.summary !== next?.summary
-      || prev?.failureMessage !== next?.failureMessage
+      prevEntry?.id !== nextEntry?.id
+      || prevEntry?.toolCallId !== nextEntry?.toolCallId
+      || prevEntry?.name !== nextEntry?.name
+      || prevEntry?.status !== nextEntry?.status
+      || prevEntry?.durationMs !== nextEntry?.durationMs
+      || prevEntry?.summary !== nextEntry?.summary
+      || prevEntry?.failureMessage !== nextEntry?.failureMessage
     ) {
       return false;
     }
@@ -185,15 +192,22 @@ function areStreamingToolsEqual(
 }
 
 function areChatMessagePropsEqual(prev: ChatMessageProps, next: ChatMessageProps): boolean {
-  return prev.showThinking === next.showThinking
-    && prev.isStreaming === next.isStreaming
-    && prev.hideAvatar === next.hideAvatar
-    && prev.reserveAvatarSpace === next.reserveAvatarSpace
-    && prev.constrainWidth === next.constrainWidth
-    && prev.scrollAnchorPrefix === next.scrollAnchorPrefix
-    && prev.onOpenAttachmentPreview === next.onOpenAttachmentPreview
-    && buildMessageSignature(prev.message) === buildMessageSignature(next.message)
-    && areStreamingToolsEqual(prev.streamingTools, next.streamingTools);
+  if (prev.showThinking !== next.showThinking) return false;
+  if (prev.isStreaming !== next.isStreaming) return false;
+  if (prev.hideAvatar !== next.hideAvatar) return false;
+  if (prev.reserveAvatarSpace !== next.reserveAvatarSpace) return false;
+  if (prev.constrainWidth !== next.constrainWidth) return false;
+  if (prev.scrollAnchorPrefix !== next.scrollAnchorPrefix) return false;
+  if (!areStreamingToolsEqual(prev.streamingTools, next.streamingTools)) return false;
+  if (
+    prev.message !== next.message
+    && buildMessageSignature(prev.message) !== buildMessageSignature(next.message)
+  ) {
+    return false;
+  }
+  // Skip onOpenAttachmentPreview — callback identity may change on parent re-render
+  // without affecting rendered output.
+  return true;
 }
 
 /** Resolve an ExtractedImage to a displayable src string, or null if not possible. */
@@ -240,7 +254,7 @@ function getMessageModelRef(message: RawMessage): string {
   return '';
 }
 
-export const ChatMessage = memo(function ChatMessage({
+function ChatMessageInner({
   message,
   showThinking,
   isStreaming = false,
@@ -659,7 +673,9 @@ export const ChatMessage = memo(function ChatMessage({
       )}
     </div>
   );
-}, areChatMessagePropsEqual);
+}
+
+export const ChatMessage: React.MemoExoticComponent<typeof ChatMessageInner> = memo(ChatMessageInner, areChatMessagePropsEqual);
 
 function formatDuration(durationMs?: number): string | null {
   if (!durationMs || !Number.isFinite(durationMs)) return null;

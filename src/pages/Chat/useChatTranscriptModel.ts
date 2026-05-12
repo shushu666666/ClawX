@@ -138,6 +138,17 @@ function findLastUserMessageIndex(messages: RawMessage[]): number {
   return -1;
 }
 
+/** Last user message that is not an internal maintenance turn (for deferred-history trim). */
+function findLastVisibleUserMessage(messages: RawMessage[]): RawMessage | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const msg = messages[index];
+    if (msg?.role === 'user' && !isInternalMaintenanceTurnUserMessage(msg)) {
+      return msg;
+    }
+  }
+  return null;
+}
+
 function isSameActiveTurnUserMessage(
   historyMessage: RawMessage | null | undefined,
   activeTurnUserMessage: RawMessage | null | undefined,
@@ -422,7 +433,7 @@ export function buildChatTranscriptModel(input: BuildChatTranscriptModelInput): 
   const showProcessActivity = shouldUseProcessLayout
     && !hasVisibleFinalReply
     && ((input.sending && !hasStreamingFinalMessage) || shouldShowRecentCompletedTurnLayout);
-  const displayHistoryItems = groupMessagesForDisplay(displayHistoryMessages);
+  const displayHistoryItems = input._precomputedHistoryItems ?? groupMessagesForDisplay(displayHistoryMessages);
   const shouldHideStandaloneStreamingAvatar = (() => {
     if (shouldUseProcessLayout || showProcessActivity) return true;
     const lastHistoryItem = displayHistoryItems[displayHistoryItems.length - 1];
@@ -515,12 +526,18 @@ export function buildChatTranscriptModel(input: BuildChatTranscriptModelInput): 
 }
 
 export function useChatTranscriptModel(input: Omit<BuildChatTranscriptModelInput, 'deferredHistoryMessages'>): ChatTranscriptModel {
-  const fallbackHistoryMessages = useMemo(() => buildFallbackActiveTurn({
-    messages: input.messages,
-    streamingMessage: input.streamingMessage,
-    lastUserMessageAt: input.lastUserMessageAt,
-    sending: input.sending,
-  }).historyMessages, [
+  const fallbackHistoryMessages = useMemo(() => {
+    if (input.activeTurnBuffer != null) {
+      return EMPTY_MESSAGES;
+    }
+    return buildFallbackActiveTurn({
+      messages: input.messages,
+      streamingMessage: input.streamingMessage,
+      lastUserMessageAt: input.lastUserMessageAt,
+      sending: input.sending,
+    }).historyMessages;
+  }, [
+    input.activeTurnBuffer,
     input.lastUserMessageAt,
     input.messages,
     input.sending,
@@ -529,10 +546,28 @@ export function useChatTranscriptModel(input: Omit<BuildChatTranscriptModelInput
   const historyMessages = input.activeTurnBuffer?.historyMessages ?? fallbackHistoryMessages;
   const deferredHistoryMessages = useDeferredValue(historyMessages);
 
+  const activeTurnUserMessage = useMemo(
+    () => findLastVisibleUserMessage(Array.isArray(input.messages) ? input.messages : EMPTY_MESSAGES),
+    [input.messages],
+  );
+
+  // Trim deferred history to remove the active turn's user message (avoids duplicate).
+  const displayHistoryMessages = useMemo(
+    () => trimDeferredHistoryForActiveTurn(deferredHistoryMessages, activeTurnUserMessage),
+    [deferredHistoryMessages, activeTurnUserMessage],
+  );
+
+  // Expensive: group history messages for display. Only recomputes when history changes,
+  // not on every streaming delta.
+  const displayHistoryItems = useMemo(
+    () => groupMessagesForDisplay(displayHistoryMessages),
+    [displayHistoryMessages],
+  );
+
   return useMemo(() => buildChatTranscriptModel({
     currentSessionKey: input.currentSessionKey,
     messages: input.messages,
-    deferredHistoryMessages,
+    deferredHistoryMessages: displayHistoryMessages,
     activeTurnBuffer: input.activeTurnBuffer,
     streamingMessage: input.streamingMessage,
     streamingTools: input.streamingTools,
@@ -543,8 +578,10 @@ export function useChatTranscriptModel(input: Omit<BuildChatTranscriptModelInput
     chatProcessDisplayMode: input.chatProcessDisplayMode,
     assistantMessageStyle: input.assistantMessageStyle,
     hideInternalRoutineProcesses: input.hideInternalRoutineProcesses,
+    _precomputedHistoryItems: displayHistoryItems,
   }), [
-    deferredHistoryMessages,
+    displayHistoryMessages,
+    displayHistoryItems,
     input.activeTurnBuffer,
     input.assistantMessageStyle,
     input.chatProcessDisplayMode,

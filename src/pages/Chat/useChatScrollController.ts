@@ -2,308 +2,36 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { VirtuosoHandle } from 'react-virtuoso';
 
-const CHAT_BOTTOM_OFFSET_PX = 0;
-const ACTIVE_TURN_AUTO_SCROLL_DURATION_MS = 500;
-const ACTIVE_TURN_AUTO_SCROLL_TARGET_DEBOUNCE_MS = 150;
-const ACTIVE_TURN_PROGRAMMATIC_SCROLL_GUARD_MS = 80;
-const ACTIVE_TURN_NEAR_BOTTOM_THRESHOLD_PX = 48;
-const DETACHED_USER_SCROLL_CAPTURE_MS = 450;
-const SESSION_ENTRY_BOTTOM_STABILIZE_MS = 400;
-const SESSION_ENTRY_BOTTOM_MAX_STABILIZE_MS = 1_500;
-const SCROLL_TOP_LOCKED_ANCHOR_TYPES = new Set(['active-turn', 'streaming-final', 'activity', 'typing']);
-
-type ActiveTurnAutoScrollMode = 'idle' | 'follow-bottom';
-type ChatScrollMode = 'following' | 'detached' | 'session-entering';
-type ChatScrollEventType = 'follow' | 'detach' | 'session-entry' | 'session-entry-complete' | 'session-reset';
-type ChatScrollEventReason =
-  | 'initial-mount'
-  | 'session-switch'
-  | 'session-reset'
-  | 'session-entry-complete'
-  | 'session-entry-interrupted'
-  | 'local-send'
-  | 'jump-to-latest'
-  | 'user-intent';
-
-type ChatScrollEvent = {
-  type: ChatScrollEventType;
-  reason: ChatScrollEventReason;
-  at: number;
-};
-
-type ChatScrollState = {
-  mode: ChatScrollMode;
-  lastEvent: ChatScrollEventType;
-  lastReason: ChatScrollEventReason;
-  changedAt: number;
-  version: number;
-};
-
-type DetachedViewportAnchor = {
-  anchorType: 'item' | 'block';
-  key: string;
-  itemType: string | null;
-  blockType: string | null;
-  offsetTop: number;
-  scrollTop: number;
-};
-
-type ChatScrollDebugEvent = {
-  at: number;
-  type: string;
-  mode: ChatScrollMode;
-  detail?: Record<string, string | number | boolean | null>;
-};
-
-type ChatScrollDebugSnapshot = {
-  activeTurnAutoScrollMode: ActiveTurnAutoScrollMode;
-  activeTurnScrollKey: string | null;
-  anchor: DetachedViewportAnchor | null;
-  detachedScrollTop: number | null;
-  distanceFromBottom: number | null;
-  hasDetachedNewContent: boolean;
-  isAtBottom: boolean;
-  mode: ChatScrollMode;
-  pendingSessionEntry: boolean;
-  programmaticGuardRemainingMs: number;
-  sending: boolean;
-  sessionKey: string;
-  stateVersion: number;
-};
-
-type ChatScrollDebugApi = {
-  clearEvents: () => void;
-  getEvents: () => ChatScrollDebugEvent[];
-  getSnapshot: () => ChatScrollDebugSnapshot;
-};
-
-type ChatScrollTopTarget = number | (() => number | null);
-
-type ApplyScrollTopToOptions = {
-  debounceMs?: number;
-  easingDurationMs?: number;
-  guardMs?: number | null;
-  minDeltaPx?: number;
-  onWrite?: () => void;
-};
-
-type ScrollTopAnimationState = {
-  durationMs: number;
-  guardMs: number | null | undefined;
-  minDeltaPx: number;
-  onWrite?: () => void;
-  startedAt: number;
-  startTop: number;
-  target: ChatScrollTopTarget;
-  targetTop: number;
-};
-
-declare global {
-  interface Window {
-    __CLAWX_CHAT_SCROLL_DEBUG__?: ChatScrollDebugApi;
-  }
-}
-
-const INITIAL_CHAT_SCROLL_STATE: ChatScrollState = {
-  mode: 'following',
-  lastEvent: 'follow',
-  lastReason: 'initial-mount',
-  changedAt: 0,
-  version: 0,
-};
-
-const CHAT_SCROLL_TRANSITION_TABLE: Record<ChatScrollMode, Record<ChatScrollEventType, ChatScrollMode>> = {
-  following: {
-    detach: 'detached',
-    follow: 'following',
-    'session-entry': 'session-entering',
-    'session-entry-complete': 'following',
-    'session-reset': 'following',
-  },
-  detached: {
-    detach: 'detached',
-    follow: 'following',
-    'session-entry': 'session-entering',
-    'session-entry-complete': 'detached',
-    'session-reset': 'following',
-  },
-  'session-entering': {
-    detach: 'detached',
-    follow: 'following',
-    'session-entry': 'session-entering',
-    'session-entry-complete': 'following',
-    'session-reset': 'following',
-  },
-};
-
-function reduceChatScrollState(state: ChatScrollState, event: ChatScrollEvent): ChatScrollState {
-  const nextMode = CHAT_SCROLL_TRANSITION_TABLE[state.mode][event.type];
-  if (state.mode === nextMode && state.lastEvent === event.type && state.lastReason === event.reason) {
-    return state;
-  }
-
-  return {
-    mode: nextMode,
-    lastEvent: event.type,
-    lastReason: event.reason,
-    changedAt: event.at,
-    version: state.version + 1,
-  };
-}
-
-function hashDebugValue(value: string): string {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `h:${(hash >>> 0).toString(36)}`;
-}
-
-function sanitizeDebugAnchor(anchor: DetachedViewportAnchor | null): DetachedViewportAnchor | null {
-  if (!anchor) return null;
-  return {
-    ...anchor,
-    key: hashDebugValue(anchor.key),
-  };
-}
-
-type UseChatScrollControllerParams = {
-  activeTurnScrollKey: string | null;
-  chatListItemCount: number;
-  currentSessionKey: string;
-  isEmpty: boolean;
-  latestTranscriptActivitySignature: string;
-  loading: boolean;
-  sending: boolean;
-  showSessionLoadingState: boolean;
-};
-
-type ComposerShellPadding = {
-  left: number;
-  right: number;
-};
-
-function getPinnedBottomScrollTop(scrollElement: HTMLElement): number {
-  return Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight - CHAT_BOTTOM_OFFSET_PX);
-}
-
-function useChatContentColumnLayout({
-  chatListItemCount,
-  currentSessionKey,
-  loading,
-  scrollContainerNode,
-  sending,
-}: {
-  chatListItemCount: number;
-  currentSessionKey: string;
-  loading: boolean;
-  scrollContainerNode: HTMLDivElement | null;
-  sending: boolean;
-}) {
-  const [composerShellPadding, setComposerShellPadding] = useState<ComposerShellPadding>({ left: 16, right: 16 });
-  const [contentColumnHorizontalOffsetPx, setContentColumnHorizontalOffsetPx] = useState(0);
-
-  useLayoutEffect(() => {
-    const scrollElement = scrollContainerNode;
-    if (!scrollElement) {
-      setContentColumnHorizontalOffsetPx(0);
-      return;
-    }
-
-    const updateHorizontalOffset = () => {
-      const contentColumn = scrollElement.querySelector<HTMLElement>('[data-testid="chat-content-column"]');
-      if (!contentColumn) {
-        setContentColumnHorizontalOffsetPx(0);
-        return;
-      }
-
-      const scrollRect = scrollElement.getBoundingClientRect();
-      const contentRect = contentColumn.getBoundingClientRect();
-      const actualLeft = contentRect.left - scrollRect.left;
-      const expectedLeft = (scrollRect.width - contentRect.width) / 2;
-      const drift = expectedLeft - actualLeft;
-      setContentColumnHorizontalOffsetPx((current) => {
-        const nextOffset = Math.round(current + drift);
-        return current === nextOffset ? current : nextOffset;
-      });
-    };
-
-    updateHorizontalOffset();
-
-    if (typeof ResizeObserver !== 'function') {
-      window.addEventListener('resize', updateHorizontalOffset);
-      return () => {
-        window.removeEventListener('resize', updateHorizontalOffset);
-      };
-    }
-
-    const observer = new ResizeObserver(() => {
-      updateHorizontalOffset();
-    });
-    observer.observe(scrollElement);
-    const contentColumn = scrollElement.querySelector<HTMLElement>('[data-testid="chat-content-column"]');
-    if (contentColumn) {
-      observer.observe(contentColumn);
-    }
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [chatListItemCount, currentSessionKey, loading, scrollContainerNode, sending]);
-
-  useLayoutEffect(() => {
-    const scrollElement = scrollContainerNode;
-    if (!scrollElement) {
-      setComposerShellPadding({ left: 16, right: 16 });
-      return;
-    }
-
-    const updatePadding = () => {
-      const contentColumn = scrollElement.querySelector<HTMLElement>('[data-testid="chat-content-column"]');
-      if (!contentColumn) {
-        setComposerShellPadding({ left: 16, right: 16 });
-        return;
-      }
-
-      const scrollRect = scrollElement.getBoundingClientRect();
-      const contentRect = contentColumn.getBoundingClientRect();
-      const nextLeft = Math.max(16, Math.round(contentRect.left - scrollRect.left));
-      const nextRight = Math.max(16, Math.round(scrollRect.right - contentRect.right));
-      setComposerShellPadding((current) => (
-        current.left === nextLeft && current.right === nextRight
-          ? current
-          : { left: nextLeft, right: nextRight }
-      ));
-    };
-
-    updatePadding();
-
-    if (typeof ResizeObserver !== 'function') {
-      window.addEventListener('resize', updatePadding);
-      return () => {
-        window.removeEventListener('resize', updatePadding);
-      };
-    }
-
-    const observer = new ResizeObserver(() => {
-      updatePadding();
-    });
-    observer.observe(scrollElement);
-    const contentColumn = scrollElement.querySelector<HTMLElement>('[data-testid="chat-content-column"]');
-    if (contentColumn) {
-      observer.observe(contentColumn);
-    }
-    return () => {
-      observer.disconnect();
-    };
-  }, [contentColumnHorizontalOffsetPx, currentSessionKey, chatListItemCount, loading, scrollContainerNode, sending]);
-
-  return {
-    composerShellPadding,
-    contentColumnHorizontalOffsetPx,
-  };
-}
+import {
+  ACTIVE_TURN_AUTO_SCROLL_DURATION_MS,
+  ACTIVE_TURN_NEAR_BOTTOM_THRESHOLD_PX,
+  ACTIVE_TURN_PROGRAMMATIC_SCROLL_GUARD_MS,
+  SESSION_ENTRY_BOTTOM_MAX_STABILIZE_MS,
+  SESSION_ENTRY_BOTTOM_STABILIZE_MS,
+  getPinnedBottomScrollTop,
+  hashDebugValue,
+  INITIAL_CHAT_SCROLL_STATE,
+  reduceChatScrollState,
+  sanitizeDebugAnchor,
+} from './chat-scroll-types';
+import type {
+  ChatScrollDebugApi,
+  ChatScrollDebugEvent,
+  ChatScrollDebugSnapshot,
+  ChatScrollEvent,
+  ChatScrollEventReason,
+  ChatScrollEventType,
+  UseChatScrollControllerParams,
+} from './chat-scroll-types';
+import {
+  useActiveTurnAutoScrollMegaEffect,
+  useActiveTurnAutoScrollModeEffect,
+  useActiveTurnAutoScrollModel,
+  useActiveTurnUserScrollIntentEffect,
+} from './useActiveTurnAutoScroll';
+import { useChatContentColumnLayout } from './useChatContentColumnLayout';
+import { useDetachedViewportAnchor } from './useDetachedViewportAnchor';
+import { useScrollTopAnimation } from './useScrollTopAnimation';
 
 export function useChatScrollController({
   activeTurnScrollKey,
@@ -316,36 +44,21 @@ export function useChatScrollController({
   showSessionLoadingState,
 }: UseChatScrollControllerParams) {
   const [scrollState, dispatchScrollState] = useReducer(reduceChatScrollState, INITIAL_CHAT_SCROLL_STATE);
-  const scrollStateRef = useRef<ChatScrollState>(scrollState);
+  const scrollStateRef = useRef(scrollState);
   const debugEventsRef = useRef<ChatScrollDebugEvent[]>([]);
   const chatListRef = useRef<VirtuosoHandle | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const activeTurnAutoScrollModeRef = useRef<ActiveTurnAutoScrollMode>('idle');
-  const activeTurnTrackedTurnKeyRef = useRef<string | null>(null);
-  const suppressedAutoFollowTurnKeyRef = useRef<string | null>(null);
-  const pendingLocalSendFollowBottomRef = useRef(false);
   const pendingSessionEntryBottomRef = useRef(false);
   const pendingSessionEntryUserInterruptedRef = useRef(false);
   const pendingSessionEntryStartedAtRef = useRef<number | null>(null);
   const previousSessionKeyRef = useRef(currentSessionKey);
   const hasMountedSessionRef = useRef(false);
-  const activeTurnAutoScrollTargetRef = useRef(0);
-  const scheduledScrollTopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scrollTopAnimationFrameRef = useRef<number | null>(null);
-  const scrollTopAnimationStepRef = useRef<FrameRequestCallback>(() => {});
-  const scrollTopAnimationRef = useRef<ScrollTopAnimationState | null>(null);
-  const bottomStateProgrammaticGuardUntilRef = useRef(0);
-  const detachedViewportAnchorRef = useRef<DetachedViewportAnchor | null>(null);
-  const detachedViewportScrollTopRef = useRef<number | null>(null);
-  const detachedViewportSignatureRef = useRef<string | null>(null);
   const latestTranscriptActivitySignatureRef = useRef<string | null>(null);
   const pendingSessionEntryPositionedAtRef = useRef<number | null>(null);
   const isAtBottomRef = useRef(true);
-  const userScrollIntentUntilRef = useRef(0);
-  const detachedViewportRefreshUntilRef = useRef(0);
-  const [activeTurnUserInterruptVersion, setActiveTurnUserInterruptVersion] = useState(0);
+  const jumpToLatestFrameRef = useRef<number | null>(null);
+  const jumpToLatestInnerFrameRef = useRef<number | null>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
-  const [hasDetachedNewContent, setHasDetachedNewContent] = useState(false);
   const [scrollContainerNode, setScrollContainerNodeState] = useState<HTMLDivElement | null>(null);
   const {
     composerShellPadding,
@@ -392,13 +105,33 @@ export function useChatScrollController({
     });
     dispatchScrollState(event);
   }, [appendDebugEvent]);
-  const clearDetachedViewport = useCallback(() => {
-    detachedViewportAnchorRef.current = null;
-    detachedViewportScrollTopRef.current = null;
-    detachedViewportRefreshUntilRef.current = 0;
-    userScrollIntentUntilRef.current = 0;
-    setHasDetachedNewContent(false);
-  }, []);
+
+  const {
+    applyScrollTopTo,
+    cancelScrollTopTransition,
+    markProgrammaticScroll,
+    bottomStateProgrammaticGuardUntilRef,
+  } = useScrollTopAnimation(scrollContainerRef);
+
+  const {
+    detachedViewportAnchorRef,
+    detachedViewportScrollTopRef,
+    captureSemanticAnchor,
+    captureDetachedViewport,
+    restoreDetachedViewport,
+    clearDetachedViewport,
+    hasDetachedNewContent,
+    setHasDetachedNewContent,
+    userScrollIntentUntilRef,
+    detachedViewportRefreshUntilRef,
+    detachedViewportSignatureRef,
+  } = useDetachedViewportAnchor({
+    scrollContainerRef,
+    applyScrollTopTo,
+    appendDebugEvent,
+    sending,
+  });
+
   const setScrollContainerNode = useCallback((node: HTMLDivElement | null) => {
     scrollContainerRef.current = node;
     setScrollContainerNodeState((current) => (current === node ? current : node));
@@ -424,52 +157,6 @@ export function useChatScrollController({
       dispatchScrollModeEvent('session-entry-complete', 'session-entry-complete');
     }
   }, [dispatchScrollModeEvent]);
-  const captureSemanticAnchor = useCallback(() => {
-    const scrollElement = scrollContainerRef.current;
-    if (!scrollElement) return null;
-
-    const scrollRect = scrollElement.getBoundingClientRect();
-    const anchorElements = Array.from(
-      scrollElement.querySelectorAll<HTMLElement>('[data-chat-scroll-block-anchor-key],[data-chat-scroll-anchor-key]'),
-    );
-    const topBoundary = scrollRect.top + 24;
-    const bottomBoundary = scrollRect.bottom;
-    const anchorElement = anchorElements.find((element) => {
-      const rect = element.getBoundingClientRect();
-      return rect.bottom >= topBoundary && rect.top <= bottomBoundary;
-    }) ?? anchorElements.find((element) => {
-      const rect = element.getBoundingClientRect();
-      return rect.bottom >= scrollRect.top && rect.top <= bottomBoundary;
-    });
-    const key = anchorElement?.dataset.chatScrollBlockAnchorKey ?? anchorElement?.dataset.chatScrollAnchorKey;
-    if (!anchorElement || !key) return null;
-    const itemAnchorElement = anchorElement.closest<HTMLElement>('[data-chat-scroll-anchor-key]');
-
-    const anchor: DetachedViewportAnchor = {
-      anchorType: anchorElement.dataset.chatScrollBlockAnchorKey ? 'block' : 'item',
-      key,
-      itemType: anchorElement.dataset.chatScrollAnchorType ?? itemAnchorElement?.dataset.chatScrollAnchorType ?? null,
-      blockType: anchorElement.dataset.chatScrollBlockAnchorType ?? null,
-      offsetTop: anchorElement.getBoundingClientRect().top - scrollRect.top,
-      scrollTop: scrollElement.scrollTop,
-    };
-    detachedViewportAnchorRef.current = anchor;
-    appendDebugEvent({
-      type: 'anchor-captured',
-      detail: {
-        anchorType: anchor.anchorType,
-        blockType: anchor.blockType,
-        itemType: anchor.itemType,
-      },
-    });
-    return anchor;
-  }, [appendDebugEvent]);
-  const captureDetachedViewport = useCallback(() => {
-    const scrollElement = scrollContainerRef.current;
-    if (!scrollElement) return;
-    captureSemanticAnchor();
-    detachedViewportScrollTopRef.current = scrollElement.scrollTop;
-  }, [captureSemanticAnchor]);
   const resumeFollowingLatest = useCallback((reason: ChatScrollEventReason = 'local-send') => {
     dispatchScrollModeEvent('follow', reason);
     clearDetachedViewport();
@@ -478,152 +165,22 @@ export function useChatScrollController({
     dispatchScrollModeEvent('detach', 'user-intent');
     captureDetachedViewport();
   }, [captureDetachedViewport, dispatchScrollModeEvent]);
-  const markProgrammaticScroll = useCallback((guardMs = ACTIVE_TURN_PROGRAMMATIC_SCROLL_GUARD_MS) => {
-    const nextGuardUntil = performance.now() + guardMs;
-    bottomStateProgrammaticGuardUntilRef.current = Math.max(
-      bottomStateProgrammaticGuardUntilRef.current,
-      nextGuardUntil,
-    );
-  }, []);
-  const clearScheduledScrollTop = useCallback(() => {
-    if (scheduledScrollTopTimerRef.current == null) return;
-    clearTimeout(scheduledScrollTopTimerRef.current);
-    scheduledScrollTopTimerRef.current = null;
-  }, []);
-  const cancelScrollTopAnimation = useCallback(() => {
-    scrollTopAnimationRef.current = null;
-    if (scrollTopAnimationFrameRef.current == null) return;
-    cancelAnimationFrame(scrollTopAnimationFrameRef.current);
-    scrollTopAnimationFrameRef.current = null;
-  }, []);
-  const cancelScrollTopTransition = useCallback(() => {
-    clearScheduledScrollTop();
-    cancelScrollTopAnimation();
-  }, [cancelScrollTopAnimation, clearScheduledScrollTop]);
-  const resolveScrollTopTarget = useCallback((target: ChatScrollTopTarget) => {
-    const scrollElement = scrollContainerRef.current;
-    if (!scrollElement) return null;
 
-    const nextScrollTop = typeof target === 'function' ? target() : target;
-    if (nextScrollTop == null || !Number.isFinite(nextScrollTop)) return null;
+  const {
+    activeTurnAutoScrollModeRef,
+    suppressedAutoFollowTurnKeyRef,
+    pendingLocalSendFollowBottomRef,
+    activeTurnTrackedTurnKeyRef,
+    activeTurnAutoScrollTargetRef,
+    handleActiveTurnUserInterrupt,
+    activeTurnUserInterruptVersion,
+    setActiveTurnUserInterruptVersion,
+  } = useActiveTurnAutoScrollModel({
+    activeTurnScrollKey,
+    cancelScrollTopTransition,
+    pauseFollowingLatest,
+  });
 
-    return Math.min(
-      Math.max(0, nextScrollTop),
-      Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight),
-    );
-  }, []);
-  const writeScrollTop = useCallback((nextScrollTop: number, options: ApplyScrollTopToOptions = {}) => {
-    const scrollElement = scrollContainerRef.current;
-    if (!scrollElement) return null;
-
-    const clampedScrollTop = Math.min(
-      Math.max(0, nextScrollTop),
-      Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight),
-    );
-    const minDeltaPx = options.minDeltaPx ?? 0;
-    if (Math.abs(scrollElement.scrollTop - clampedScrollTop) <= minDeltaPx) {
-      return clampedScrollTop;
-    }
-
-    if (options.guardMs !== null) {
-      markProgrammaticScroll(options.guardMs ?? ACTIVE_TURN_PROGRAMMATIC_SCROLL_GUARD_MS);
-    }
-    scrollElement.scrollTop = clampedScrollTop;
-    options.onWrite?.();
-    return clampedScrollTop;
-  }, [markProgrammaticScroll]);
-  const easeOutCubic = useCallback((progress: number) => (1 - ((1 - progress) ** 3)), []);
-  const scheduleScrollTopAnimationFrame = useCallback(() => {
-    if (scrollTopAnimationFrameRef.current != null) return;
-    scrollTopAnimationFrameRef.current = requestAnimationFrame((timestamp) => {
-      scrollTopAnimationStepRef.current(timestamp);
-    });
-  }, []);
-  useLayoutEffect(() => {
-    scrollTopAnimationStepRef.current = (timestamp: number) => {
-      scrollTopAnimationFrameRef.current = null;
-
-      const animation = scrollTopAnimationRef.current;
-      if (!animation) return;
-
-      const nextTargetTop = resolveScrollTopTarget(animation.target);
-      if (nextTargetTop == null) {
-        scrollTopAnimationRef.current = null;
-        return;
-      }
-
-      animation.targetTop = nextTargetTop;
-      const progress = Math.min(1, (timestamp - animation.startedAt) / animation.durationMs);
-      const easedProgress = easeOutCubic(progress);
-      const nextScrollTop = animation.startTop + ((nextTargetTop - animation.startTop) * easedProgress);
-
-      writeScrollTop(nextScrollTop, {
-        guardMs: animation.guardMs,
-        minDeltaPx: animation.minDeltaPx,
-        onWrite: animation.onWrite,
-      });
-
-      if (progress >= 1 || Math.abs(nextTargetTop - nextScrollTop) < 1) {
-        writeScrollTop(nextTargetTop, {
-          guardMs: animation.guardMs,
-          minDeltaPx: animation.minDeltaPx,
-          onWrite: animation.onWrite,
-        });
-        scrollTopAnimationRef.current = null;
-        return;
-      }
-
-      scheduleScrollTopAnimationFrame();
-    };
-  }, [easeOutCubic, resolveScrollTopTarget, scheduleScrollTopAnimationFrame, writeScrollTop]);
-  const runScrollTopApply = useCallback((target: ChatScrollTopTarget, options: ApplyScrollTopToOptions = {}) => {
-    const scrollElement = scrollContainerRef.current;
-    if (!scrollElement) return null;
-
-    const nextTargetTop = resolveScrollTopTarget(target);
-    if (nextTargetTop == null) return null;
-
-    const minDeltaPx = options.minDeltaPx ?? 0;
-    if (Math.abs(scrollElement.scrollTop - nextTargetTop) <= minDeltaPx) {
-      return nextTargetTop;
-    }
-
-    if ((options.easingDurationMs ?? 0) <= 0) {
-      cancelScrollTopAnimation();
-      return writeScrollTop(nextTargetTop, options);
-    }
-
-    cancelScrollTopAnimation();
-    scrollTopAnimationRef.current = {
-      durationMs: options.easingDurationMs ?? 0,
-      guardMs: options.guardMs,
-      minDeltaPx,
-      onWrite: options.onWrite,
-      startedAt: performance.now(),
-      startTop: scrollElement.scrollTop,
-      target,
-      targetTop: nextTargetTop,
-    };
-    scheduleScrollTopAnimationFrame();
-    return nextTargetTop;
-  }, [cancelScrollTopAnimation, resolveScrollTopTarget, scheduleScrollTopAnimationFrame, writeScrollTop]);
-  const applyScrollTopTo = useCallback((target: ChatScrollTopTarget, options: ApplyScrollTopToOptions = {}) => {
-    const debounceMs = options.debounceMs ?? 0;
-    if (debounceMs > 0) {
-      clearScheduledScrollTop();
-      scheduledScrollTopTimerRef.current = setTimeout(() => {
-        scheduledScrollTopTimerRef.current = null;
-        runScrollTopApply(target, {
-          ...options,
-          debounceMs: 0,
-        });
-      }, debounceMs);
-      return null;
-    }
-
-    clearScheduledScrollTop();
-    return runScrollTopApply(target, options);
-  }, [clearScheduledScrollTop, runScrollTopApply]);
   const scrollListToLatest = useCallback((behavior: 'auto' | 'smooth' = 'auto') => {
     chatListRef.current?.scrollToIndex?.({
       index: Math.max(chatListItemCount - 1, 0),
@@ -631,82 +188,6 @@ export function useChatScrollController({
       behavior,
     });
   }, [chatListItemCount]);
-  const restoreDetachedViewport = useCallback(() => {
-    const scrollElement = scrollContainerRef.current;
-    if (!scrollElement) return;
-
-    const applyScrollTopLock = (scrollTop: number) => {
-      const nextScrollTop = applyScrollTopTo(scrollTop, { minDeltaPx: 1 }) ?? scrollTop;
-      detachedViewportScrollTopRef.current = nextScrollTop;
-      if (detachedViewportAnchorRef.current) {
-        detachedViewportAnchorRef.current = {
-          ...detachedViewportAnchorRef.current,
-          scrollTop: nextScrollTop,
-        };
-      }
-      return nextScrollTop;
-    };
-    const semanticAnchor = detachedViewportAnchorRef.current;
-    const restoreLockedScrollTop = (strategy: string) => {
-      const lockedScrollTop = detachedViewportScrollTopRef.current;
-      if (lockedScrollTop == null) return false;
-      applyScrollTopLock(lockedScrollTop);
-      appendDebugEvent({
-        type: 'detached-restored',
-        detail: {
-          anchorType: semanticAnchor?.anchorType ?? null,
-          blockType: semanticAnchor?.blockType ?? null,
-          strategy,
-        },
-      });
-      return true;
-    };
-    if (sending && restoreLockedScrollTop('sending-lock')) return;
-    if (semanticAnchor && SCROLL_TOP_LOCKED_ANCHOR_TYPES.has(semanticAnchor.itemType ?? '')) {
-      if (restoreLockedScrollTop('item-lock')) return;
-    }
-    if (semanticAnchor) {
-      const scrollRect = scrollElement.getBoundingClientRect();
-      const anchorElement = Array.from(
-        scrollElement.querySelectorAll<HTMLElement>(
-          semanticAnchor.anchorType === 'block'
-            ? '[data-chat-scroll-block-anchor-key]'
-            : '[data-chat-scroll-anchor-key]',
-        ),
-      ).find((element) => (
-        semanticAnchor.anchorType === 'block'
-          ? element.dataset.chatScrollBlockAnchorKey === semanticAnchor.key
-          : element.dataset.chatScrollAnchorKey === semanticAnchor.key
-      ));
-      if (anchorElement) {
-        const currentOffsetTop = anchorElement.getBoundingClientRect().top - scrollRect.top;
-        const nextScrollTop = applyScrollTopLock(scrollElement.scrollTop + currentOffsetTop - semanticAnchor.offsetTop);
-        detachedViewportAnchorRef.current = {
-          ...semanticAnchor,
-          scrollTop: nextScrollTop,
-        };
-        appendDebugEvent({
-          type: 'detached-restored',
-          detail: {
-            anchorType: semanticAnchor.anchorType,
-            blockType: semanticAnchor.blockType,
-            strategy: 'semantic',
-          },
-        });
-        return;
-      }
-    }
-
-    if (restoreLockedScrollTop('scroll-top')) return;
-    appendDebugEvent({
-      type: 'detached-restored',
-      detail: {
-        anchorType: semanticAnchor?.anchorType ?? null,
-        blockType: semanticAnchor?.blockType ?? null,
-        strategy: 'missing-scroll-top',
-      },
-    });
-  }, [appendDebugEvent, applyScrollTopTo, sending]);
   const getDistanceFromBottom = useCallback(() => {
     const scrollElement = scrollContainerRef.current;
     if (!scrollElement) return null;
@@ -722,7 +203,7 @@ export function useChatScrollController({
       setHasDetachedNewContent(false);
     }
     return nextAtBottom;
-  }, [getDistanceFromBottom]);
+  }, [getDistanceFromBottom, setHasDetachedNewContent]);
   const isScrollNearBottom = useCallback(() => {
     const distanceFromBottom = getDistanceFromBottom();
     return distanceFromBottom != null && distanceFromBottom <= ACTIVE_TURN_NEAR_BOTTOM_THRESHOLD_PX;
@@ -735,6 +216,7 @@ export function useChatScrollController({
     syncBottomState(0);
     return appliedScrollTop;
   }, [applyScrollTopTo, syncBottomState]);
+
   const resumeFollowingFromUserBottom = useCallback(() => {
     suppressedAutoFollowTurnKeyRef.current = null;
     resumeFollowingLatest('user-intent');
@@ -745,9 +227,7 @@ export function useChatScrollController({
       activeTurnAutoScrollModeRef.current = 'follow-bottom';
       setActiveTurnUserInterruptVersion((value) => value + 1);
     }
-  }, [activeTurnScrollKey, pinScrollToBottom, resumeFollowingLatest, sending]);
-  // isAtBottomRef and pendingSessionEntryBottomRef are read intentionally:
-  // ref reads do not trigger renders, and this callback refreshes with the remaining deps.
+  }, [activeTurnScrollKey, activeTurnAutoScrollModeRef, activeTurnTrackedTurnKeyRef, pinScrollToBottom, resumeFollowingLatest, sending, setActiveTurnUserInterruptVersion, suppressedAutoFollowTurnKeyRef]);
   const shouldPinFollowingBottom = useCallback((allowActiveTurn = false) => (
     isFollowingLatest()
     && isAtBottomRef.current
@@ -771,7 +251,18 @@ export function useChatScrollController({
       sessionKey: currentSessionKey,
       stateVersion: scrollStateRef.current.version,
     };
-  }, [activeTurnScrollKey, currentSessionKey, getDistanceFromBottom, hasDetachedNewContent, isAtBottom, sending]);
+  }, [
+    activeTurnScrollKey,
+    activeTurnAutoScrollModeRef,
+    bottomStateProgrammaticGuardUntilRef,
+    currentSessionKey,
+    detachedViewportAnchorRef,
+    detachedViewportScrollTopRef,
+    getDistanceFromBottom,
+    hasDetachedNewContent,
+    isAtBottom,
+    sending,
+  ]);
 
   useEffect(() => {
     const debugApi: ChatScrollDebugApi = {
@@ -823,7 +314,7 @@ export function useChatScrollController({
     clearDetachedViewport();
     isAtBottomRef.current = true;
     setIsAtBottom(true);
-  }, [cancelPendingSessionEntryBottom, clearDetachedViewport, currentSessionKey, dispatchScrollModeEvent]);
+  }, [cancelPendingSessionEntryBottom, clearDetachedViewport, currentSessionKey, dispatchScrollModeEvent, detachedViewportSignatureRef]);
 
   useLayoutEffect(() => {
     syncBottomState();
@@ -844,7 +335,11 @@ export function useChatScrollController({
           preserveFollowingBottom
           && shouldPinFollowingBottom()
         ) {
-          pinScrollToBottom();
+          if (now < bottomStateProgrammaticGuardUntilRef.current) {
+            syncBottomState(0);
+          } else {
+            pinScrollToBottom();
+          }
           return;
         }
         if (
@@ -902,8 +397,11 @@ export function useChatScrollController({
     };
   }, [
     activeTurnScrollKey,
+    bottomStateProgrammaticGuardUntilRef,
     captureSemanticAnchor,
     currentSessionKey,
+    detachedViewportRefreshUntilRef,
+    detachedViewportScrollTopRef,
     isFollowingLatest,
     pinScrollToBottom,
     resumeFollowingFromUserBottom,
@@ -931,6 +429,7 @@ export function useChatScrollController({
     let frame2 = 0;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let resizeObserver: ResizeObserver | null = null;
+    let lastResizePinAt = 0;
 
     const cancelFrames = () => {
       cancelAnimationFrame(frame1);
@@ -993,6 +492,9 @@ export function useChatScrollController({
           || (entry.target instanceof HTMLElement && entry.target.dataset.testid === 'chat-content-column')
         ));
         if (!observedTranscriptResize) return;
+        const now = performance.now();
+        if (now - lastResizePinAt < ACTIVE_TURN_PROGRAMMATIC_SCROLL_GUARD_MS) return;
+        lastResizePinAt = now;
         applySessionEntryBottom();
       });
       resizeObserver.observe(scrollElement);
@@ -1016,10 +518,9 @@ export function useChatScrollController({
     isScrollNearBottom,
     loading,
     markProgrammaticScroll,
+    pendingLocalSendFollowBottomRef,
     pinScrollToBottom,
     sending,
-    // version only increments on mode transitions. A mid-stabilization mode change
-    // from syncBottomState could still clean up/re-run this settle timer.
     scrollState.version,
     syncBottomState,
   ]);
@@ -1033,6 +534,10 @@ export function useChatScrollController({
 
     let frameId = 0;
     frameId = requestAnimationFrame(() => {
+      if (performance.now() < bottomStateProgrammaticGuardUntilRef.current) {
+        syncBottomState();
+        return;
+      }
       pinScrollToBottom();
     });
 
@@ -1084,19 +589,7 @@ export function useChatScrollController({
     }
 
     setHasDetachedNewContent(true);
-  }, [isFollowingLatest, isScrollNearBottom, latestTranscriptActivitySignature]);
-
-  const handleActiveTurnUserInterrupt = useCallback(() => {
-    pendingLocalSendFollowBottomRef.current = false;
-    if (activeTurnScrollKey) {
-      suppressedAutoFollowTurnKeyRef.current = activeTurnScrollKey;
-    }
-    pauseFollowingLatest();
-    activeTurnAutoScrollModeRef.current = 'idle';
-    activeTurnAutoScrollTargetRef.current = 0;
-    cancelScrollTopTransition();
-    setActiveTurnUserInterruptVersion((value) => value + 1);
-  }, [activeTurnScrollKey, cancelScrollTopTransition, pauseFollowingLatest]);
+  }, [isFollowingLatest, isScrollNearBottom, latestTranscriptActivitySignature, setHasDetachedNewContent]);
 
   useLayoutEffect(() => {
     if (!pendingLocalSendFollowBottomRef.current) return;
@@ -1124,59 +617,22 @@ export function useChatScrollController({
     isEmpty,
     latestTranscriptActivitySignature,
     markProgrammaticScroll,
+    pendingLocalSendFollowBottomRef,
     pinScrollToBottom,
     scrollListToLatest,
     showSessionLoadingState,
   ]);
 
-  useLayoutEffect(() => {
-    const scrollElement = scrollContainerNode;
-    if (!scrollElement || !sending || !activeTurnScrollKey) return;
-
-    const releaseFollowForUserIntent = (refreshDetachedViewport: boolean) => {
-      if (refreshDetachedViewport) {
-        const refreshUntil = performance.now() + DETACHED_USER_SCROLL_CAPTURE_MS;
-        userScrollIntentUntilRef.current = refreshUntil;
-        detachedViewportRefreshUntilRef.current = refreshUntil;
-      } else {
-        userScrollIntentUntilRef.current = 0;
-        detachedViewportRefreshUntilRef.current = 0;
-      }
-      if (!isFollowingLatest()) return;
-      captureDetachedViewport();
-      handleActiveTurnUserInterrupt();
-    };
-    const handlePointerDown = (event: PointerEvent) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-
-      const contentColumn = scrollElement.querySelector<HTMLElement>('[data-testid="chat-content-column"]');
-      if (contentColumn?.contains(target)) {
-        releaseFollowForUserIntent(false);
-      }
-    };
-    const handleKeyboardInterrupt = (event: KeyboardEvent) => {
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'PageUp' || event.key === 'PageDown' || event.key === 'Home' || event.key === 'End' || event.key === ' ') {
-        releaseFollowForUserIntent(true);
-      }
-    };
-
-    scrollElement.addEventListener('pointerdown', handlePointerDown, { capture: true, passive: true });
-    const handleWheel = () => releaseFollowForUserIntent(true);
-    const handleTouchMove = () => releaseFollowForUserIntent(true);
-    scrollElement.addEventListener('wheel', handleWheel, { capture: true, passive: true });
-    scrollElement.addEventListener('touchmove', handleTouchMove, { capture: true, passive: true });
-    scrollElement.addEventListener('keydown', handleKeyboardInterrupt, { capture: true });
-
-    return () => {
-      scrollElement.removeEventListener('pointerdown', handlePointerDown, { capture: true });
-      scrollElement.removeEventListener('wheel', handleWheel, { capture: true });
-      scrollElement.removeEventListener('touchmove', handleTouchMove, { capture: true });
-      scrollElement.removeEventListener('keydown', handleKeyboardInterrupt, { capture: true });
-    };
-  }, [activeTurnScrollKey, captureDetachedViewport, handleActiveTurnUserInterrupt, isFollowingLatest, scrollContainerNode, sending]);
+  useActiveTurnUserScrollIntentEffect({
+    scrollContainerNode,
+    sending,
+    activeTurnScrollKey,
+    isFollowingLatest,
+    captureDetachedViewport,
+    handleActiveTurnUserInterrupt,
+    userScrollIntentUntilRef,
+    detachedViewportRefreshUntilRef,
+  });
 
   useEffect(() => {
     if (!hasMountedSessionRef.current) {
@@ -1218,214 +674,41 @@ export function useChatScrollController({
     sending,
   ]);
 
-  useEffect(() => {
-    if (!sending || !activeTurnScrollKey) {
-      if (!sending) {
-        pendingLocalSendFollowBottomRef.current = false;
-        suppressedAutoFollowTurnKeyRef.current = null;
-        activeTurnAutoScrollModeRef.current = 'idle';
-        activeTurnTrackedTurnKeyRef.current = activeTurnScrollKey;
-      }
-      return;
-    }
-
-    cancelPendingSessionEntryBottom();
-
-    if (suppressedAutoFollowTurnKeyRef.current === activeTurnScrollKey) {
-      pendingLocalSendFollowBottomRef.current = false;
-      return;
-    }
-
-    const turnChanged = activeTurnTrackedTurnKeyRef.current !== activeTurnScrollKey;
-    const shouldFollowBottom = pendingLocalSendFollowBottomRef.current || (isFollowingLatest() && isScrollNearBottom());
-    const nextMode: ActiveTurnAutoScrollMode = shouldFollowBottom ? 'follow-bottom' : 'idle';
-    const modeChanged = activeTurnAutoScrollModeRef.current !== nextMode;
-    if (!turnChanged && !modeChanged) {
-      pendingLocalSendFollowBottomRef.current = false;
-      return;
-    }
-
-    activeTurnTrackedTurnKeyRef.current = activeTurnScrollKey;
-    activeTurnAutoScrollModeRef.current = nextMode;
-    pendingLocalSendFollowBottomRef.current = false;
-    if (nextMode === 'idle') {
-      activeTurnAutoScrollTargetRef.current = 0;
-      cancelScrollTopTransition();
-    }
-    setActiveTurnUserInterruptVersion((value) => value + 1);
-  }, [
+  useActiveTurnAutoScrollModeEffect({
     activeTurnScrollKey,
-    cancelPendingSessionEntryBottom,
-    cancelScrollTopTransition,
     currentSessionKey,
+    sending,
+    cancelPendingSessionEntryBottom,
     isFollowingLatest,
     isScrollNearBottom,
-    sending,
-  ]);
+    cancelScrollTopTransition,
+    suppressedAutoFollowTurnKeyRef,
+    pendingLocalSendFollowBottomRef,
+    activeTurnTrackedTurnKeyRef,
+    activeTurnAutoScrollModeRef,
+    activeTurnAutoScrollTargetRef,
+    setActiveTurnUserInterruptVersion,
+  });
 
-  useEffect(() => {
-    const autoScrollMode = activeTurnAutoScrollModeRef.current;
-    if (!sending || !activeTurnScrollKey || autoScrollMode === 'idle') return;
-    if (suppressedAutoFollowTurnKeyRef.current === activeTurnScrollKey) return;
-
-    let readinessFrame = 0;
-    let frame1 = 0;
-    let resizeObserver: ResizeObserver | null = null;
-    let releasedByUser = false;
-    let ignoreScrollEventsUntil = 0;
-    let pointerScrollIntentActive = false;
-    let attachedScrollElement: HTMLDivElement | null = null;
-
-    const markActiveTurnProgrammaticWrite = () => {
-      ignoreScrollEventsUntil = performance.now() + ACTIVE_TURN_PROGRAMMATIC_SCROLL_GUARD_MS;
-    };
-    const getNextAutoScrollTarget = (scrollElement: HTMLDivElement) => {
-      const bottomVisibleScrollTop = getPinnedBottomScrollTop(scrollElement);
-      return bottomVisibleScrollTop > Math.max(activeTurnAutoScrollTargetRef.current, scrollElement.scrollTop) + 0.5
-        ? bottomVisibleScrollTop
-        : null;
-    };
-    const updateAutoScrollTarget = (scrollElement: HTMLDivElement, options: { debounce?: boolean; immediate?: boolean } = {}) => {
-      cancelAnimationFrame(frame1);
-      frame1 = requestAnimationFrame(() => {
-        if (releasedByUser) return;
-
-        const bottomVisibleScrollTop = getNextAutoScrollTarget(scrollElement);
-        if (bottomVisibleScrollTop == null) return;
-        if (options.immediate) {
-          activeTurnAutoScrollTargetRef.current = bottomVisibleScrollTop;
-          applyScrollTopTo(bottomVisibleScrollTop, {
-            guardMs: null,
-            onWrite: markActiveTurnProgrammaticWrite,
-          });
-          return;
-        }
-
-        activeTurnAutoScrollTargetRef.current = bottomVisibleScrollTop;
-        const target = () => {
-          const currentScrollElement = scrollContainerRef.current;
-          if (!currentScrollElement || releasedByUser) return null;
-          return getPinnedBottomScrollTop(currentScrollElement);
-        };
-        if (options.debounce) {
-          applyScrollTopTo(target, {
-            debounceMs: ACTIVE_TURN_AUTO_SCROLL_TARGET_DEBOUNCE_MS,
-            easingDurationMs: ACTIVE_TURN_AUTO_SCROLL_DURATION_MS,
-            guardMs: null,
-            onWrite: markActiveTurnProgrammaticWrite,
-          });
-          return;
-        }
-        applyScrollTopTo(target, {
-          easingDurationMs: ACTIVE_TURN_AUTO_SCROLL_DURATION_MS,
-          guardMs: null,
-          onWrite: markActiveTurnProgrammaticWrite,
-        });
-      });
-    };
-    const releaseTopLock = () => {
-      if (releasedByUser) return;
-      releasedByUser = true;
-      activeTurnAutoScrollTargetRef.current = 0;
-      resizeObserver?.disconnect();
-      cancelScrollTopTransition();
-      cancelAnimationFrame(readinessFrame);
-      cancelAnimationFrame(frame1);
-      handleActiveTurnUserInterrupt();
-    };
-    const handleKeyboardInterrupt = (event: KeyboardEvent) => {
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'PageUp' || event.key === 'PageDown' || event.key === 'Home' || event.key === 'End' || event.key === ' ') {
-        releaseTopLock();
-      }
-    };
-    const handlePointerScrollIntentStart = (event: PointerEvent) => {
-      pointerScrollIntentActive = true;
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-
-      const scrollElement = scrollContainerRef.current;
-      const target = event.target;
-      if (!scrollElement || !(target instanceof Node)) return;
-
-      const contentColumn = scrollElement.querySelector<HTMLElement>('[data-testid="chat-content-column"]');
-      if (contentColumn?.contains(target)) {
-        releaseTopLock();
-      }
-    };
-    const clearPointerScrollIntent = () => {
-      pointerScrollIntentActive = false;
-    };
-    const handleManualScroll = () => {
-      if (performance.now() <= ignoreScrollEventsUntil) return;
-      if (!pointerScrollIntentActive) return;
-      releaseTopLock();
-    };
-    const ensureScrollElementsReady = () => {
-      const scrollElement = scrollContainerRef.current;
-      if (!scrollElement) {
-        readinessFrame = requestAnimationFrame(ensureScrollElementsReady);
-        return;
-      }
-      attachedScrollElement = scrollElement;
-
-      resizeObserver = typeof ResizeObserver === 'function'
-        ? new ResizeObserver((entries) => {
-            if (!releasedByUser) {
-              const viewportResized = entries.some((entry) => entry.target === scrollElement);
-              updateAutoScrollTarget(scrollElement, {
-                debounce: !viewportResized,
-                immediate: viewportResized,
-              });
-            }
-          })
-        : null;
-
-      scrollElement.addEventListener('scroll', handleManualScroll, { passive: true });
-      scrollElement.addEventListener('wheel', releaseTopLock, { passive: true });
-      scrollElement.addEventListener('touchmove', releaseTopLock, { passive: true });
-      scrollElement.addEventListener('pointerdown', handlePointerScrollIntentStart, { passive: true });
-      scrollElement.addEventListener('pointerup', clearPointerScrollIntent, { passive: true });
-      scrollElement.addEventListener('pointercancel', clearPointerScrollIntent, { passive: true });
-      scrollElement.addEventListener('pointerleave', clearPointerScrollIntent, { passive: true });
-      scrollElement.addEventListener('keydown', handleKeyboardInterrupt);
-      resizeObserver?.observe(scrollElement);
-      const contentColumn = scrollElement.querySelector<HTMLElement>('[data-testid="chat-content-column"]');
-      if (contentColumn) {
-        resizeObserver?.observe(contentColumn);
-      }
-      updateAutoScrollTarget(scrollElement);
-    };
-
-    readinessFrame = requestAnimationFrame(ensureScrollElementsReady);
-
-    return () => {
-      resizeObserver?.disconnect();
-      attachedScrollElement?.removeEventListener('scroll', handleManualScroll);
-      attachedScrollElement?.removeEventListener('wheel', releaseTopLock);
-      attachedScrollElement?.removeEventListener('touchmove', releaseTopLock);
-      attachedScrollElement?.removeEventListener('pointerdown', handlePointerScrollIntentStart);
-      attachedScrollElement?.removeEventListener('pointerup', clearPointerScrollIntent);
-      attachedScrollElement?.removeEventListener('pointercancel', clearPointerScrollIntent);
-      attachedScrollElement?.removeEventListener('pointerleave', clearPointerScrollIntent);
-      attachedScrollElement?.removeEventListener('keydown', handleKeyboardInterrupt);
-      cancelScrollTopTransition();
-      cancelAnimationFrame(readinessFrame);
-      cancelAnimationFrame(frame1);
-    };
-  }, [
+  useActiveTurnAutoScrollMegaEffect({
     activeTurnScrollKey,
     activeTurnUserInterruptVersion,
+    sending,
+    currentSessionKey,
+    scrollContainerRef,
     applyScrollTopTo,
     cancelScrollTopTransition,
-    currentSessionKey,
     handleActiveTurnUserInterrupt,
-    sending,
-  ]);
+    activeTurnAutoScrollModeRef,
+    suppressedAutoFollowTurnKeyRef,
+    activeTurnAutoScrollTargetRef,
+  });
 
   const prepareForLocalSend = useCallback(() => {
     cancelPendingSessionEntryBottom();
     pendingLocalSendFollowBottomRef.current = true;
     resumeFollowingLatest('local-send');
-  }, [cancelPendingSessionEntryBottom, resumeFollowingLatest]);
+  }, [cancelPendingSessionEntryBottom, resumeFollowingLatest, pendingLocalSendFollowBottomRef]);
 
   const handleJumpToLatest = useCallback(() => {
     if (chatListItemCount === 0) return;
@@ -1447,21 +730,36 @@ export function useChatScrollController({
 
     scrollListToLatest('smooth');
 
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
+    if (jumpToLatestFrameRef.current != null) cancelAnimationFrame(jumpToLatestFrameRef.current);
+    if (jumpToLatestInnerFrameRef.current != null) cancelAnimationFrame(jumpToLatestInnerFrameRef.current);
+    jumpToLatestFrameRef.current = requestAnimationFrame(() => {
+      jumpToLatestFrameRef.current = null;
+      jumpToLatestInnerFrameRef.current = requestAnimationFrame(() => {
+        jumpToLatestInnerFrameRef.current = null;
         pinScrollToBottom();
       });
     });
   }, [
+    activeTurnAutoScrollModeRef,
     activeTurnScrollKey,
+    activeTurnTrackedTurnKeyRef,
     cancelPendingSessionEntryBottom,
     chatListItemCount,
     markProgrammaticScroll,
+    pendingLocalSendFollowBottomRef,
     pinScrollToBottom,
     resumeFollowingLatest,
     scrollListToLatest,
     sending,
+    setActiveTurnUserInterruptVersion,
+    suppressedAutoFollowTurnKeyRef,
   ]);
+
+  useEffect(() => () => {
+    cancelScrollTopTransition();
+    if (jumpToLatestFrameRef.current != null) cancelAnimationFrame(jumpToLatestFrameRef.current);
+    if (jumpToLatestInnerFrameRef.current != null) cancelAnimationFrame(jumpToLatestInnerFrameRef.current);
+  }, [cancelScrollTopTransition]);
 
   return {
     chatListRef,
