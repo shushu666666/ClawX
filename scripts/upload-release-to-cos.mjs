@@ -11,7 +11,7 @@ import { dirname } from 'node:path';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 const releaseDir = join(ROOT, process.env.COS_RELEASE_DIR || 'release');
-const prefix = (process.env.COS_PREFIX || 'deepclaw').replace(/^\/+|\/+$/g, '');
+const prefix = (process.env.COS_PREFIX || 'latest').replace(/^\/+|\/+$/g, '');
 const targetPlatform = (process.env.COS_PLATFORM || 'all').trim().toLowerCase();
 
 const secretId = process.env.COS_SECRET_ID;
@@ -57,6 +57,18 @@ function matchesPlatform(filename) {
   if (targetPlatform === 'win') return filename.includes('-win-');
   if (targetPlatform === 'linux') return filename.includes('-linux-');
   return true;
+}
+
+function isDistributableFile(filename) {
+  if (filename === 'builder-debug.yml') return false;
+  if (filename === 'release-info.json') return true;
+  if (filename.endsWith('.blockmap')) return matchesPlatform(filename);
+  if (filename.endsWith('.yml')) return targetPlatform === 'all' || matchesPlatform(filename);
+
+  return (
+    matchesPlatform(filename) &&
+    ['.dmg', '.zip', '.exe', '.deb'].some((ext) => filename.endsWith(ext))
+  );
 }
 
 async function collectUploadFiles() {
@@ -112,6 +124,12 @@ async function collectUploadFiles() {
 
   if (targetPlatform !== 'all' && matchedArtifactCount === 0) {
     fail(`no release artifacts matched platform "${targetPlatform}" in ${releaseDir}`);
+  }
+
+  for (const name of names) {
+    if (isDistributableFile(name)) {
+      selected.add(name);
+    }
   }
 
   return [...selected].sort();

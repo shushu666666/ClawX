@@ -34,9 +34,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
-      - name: Download uv binaries for Windows
-        run: pnpm run uv:download:win
-
       - name: Build Windows
         run: pnpm run package:win
 

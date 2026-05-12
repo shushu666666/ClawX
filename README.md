@@ -159,6 +159,32 @@ In **Settings → Gateway**, Deep AI Worker includes a built-in **Logs & Audit**
 
 Download the latest release for your platform from the [Releases](https://github.com/ValueCell-ai/ClawX/releases) page.
 
+#### Maintainer Release Automation
+
+Pushing a `v*` tag runs the release workflow, builds the Windows x64 installer and Linux x64 deb package, publishes GitHub Release assets, and uploads updater files to Tencent Cloud COS under `<channel>/` at the bucket root. macOS packages are currently built and uploaded from a local Mac.
+
+To build the full local release matrix and upload it to COS:
+
+```bash
+COS_BUCKET=deep-ai-worker-1253696187 \
+COS_REGION=ap-guangzhou \
+COS_SECRET_ID=your-secret-id \
+COS_SECRET_KEY=your-secret-key \
+COS_PREFIX=latest \
+pnpm run package:matrix:cos
+```
+
+If all bundled runtime files already exist locally and you do not want the packaging command to download anything, use the offline variant:
+
+```bash
+COS_BUCKET=deep-ai-worker-1253696187 \
+COS_REGION=ap-guangzhou \
+COS_SECRET_ID=your-secret-id \
+COS_SECRET_KEY=your-secret-key \
+COS_PREFIX=latest \
+pnpm run package:matrix:offline:cos
+```
+
 #### Build from Source
 
 ```bash

@@ -159,6 +159,32 @@ Marketplace 来源现在通过内部的 `skill-sources.json` 管理。ClawX 默�
 
 从 [Releases](https://github.com/ValueCell-ai/ClawX/releases) 页面下载适用于你平台的最新版本。
 
+#### 维护者发布自动化
+
+推送 `v*` tag 会触发 release workflow，自动构建 Windows x64 安装包和 Linux x64 deb 包，发布 GitHub Release 资产，并把更新文件上传到腾讯云 COS bucket 根目录下的 `<channel>/` 路径。macOS 安装包目前由本地 Mac 打包并上传。
+
+在本地按完整发布矩阵构建并上传到 COS：
+
+```bash
+COS_BUCKET=deep-ai-worker-1253696187 \
+COS_REGION=ap-guangzhou \
+COS_SECRET_ID=your-secret-id \
+COS_SECRET_KEY=your-secret-key \
+COS_PREFIX=latest \
+pnpm run package:matrix:cos
+```
+
+如果本地已经有完整的内置 runtime 资源，并且不希望打包命令再下载任何东西，使用离线版本：
+
+```bash
+COS_BUCKET=deep-ai-worker-1253696187 \
+COS_REGION=ap-guangzhou \
+COS_SECRET_ID=your-secret-id \
+COS_SECRET_KEY=your-secret-key \
+COS_PREFIX=latest \
+pnpm run package:matrix:offline:cos
+```
+
 #### 从源码构建
 
 ```bash

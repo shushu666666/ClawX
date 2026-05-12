@@ -59,7 +59,7 @@ npmRebuild: false
 # Primary: Tencent COS bucket (used for auto-update)
 publish:
   - provider: generic
-    url: https://deep-ai-worker-1253696187.cos.ap-guangzhou.myqcloud.com/deepclaw
+    url: https://deep-ai-worker-1253696187.cos.ap-guangzhou.myqcloud.com/latest
     useMultipleRangeRequest: false
 
 # macOS Configuration
@@ -112,7 +112,7 @@ dmg:
 
 # Windows Configuration
 win:
-  # Skip update signature verification: we ship via OSS + GitHub without a
+  # Skip update signature verification: we ship via COS + GitHub without a
   # code-signing certificate, so verifying would always fail on the updater.
   verifyUpdateCodeSignature: false
   extraResources:
@@ -150,18 +150,9 @@ linux:
       to: cli/
   icon: resources/icons
   target:
-    - target: AppImage
-      arch:
-        - x64
-        - arm64
     - target: deb
       arch:
         - x64
-        - arm64
-    - target: rpm
-      arch:
-        - x64
-        - arm64
   category: Utility
   maintainer: DeepData <public@valuecell.ai>
   vendor: DeepData
@@ -175,9 +166,6 @@ linux:
       Keywords: ai;assistant;automation;chat;
       StartupWMClass: clawx
 
-appImage:
-  license: LICENSE
-
 deb:
   depends:
     # Use OR syntax to support both Ubuntu 22.04 and Ubuntu 24.04 (t64 transition).
@@ -190,18 +178,5 @@ deb:
     - xdg-utils
     - libatspi2.0-0 | libatspi2.0-0t64
     - libuuid1
-  afterInstall: scripts/linux/after-install.sh
-  afterRemove: scripts/linux/after-remove.sh
-
-rpm:
-  depends:
-    - gtk3
-    - libnotify
-    - nss
-    - libXScrnSaver
-    - libXtst
-    - xdg-utils
-    - at-spi2-core
-    - libuuid
   afterInstall: scripts/linux/after-install.sh
   afterRemove: scripts/linux/after-remove.sh
