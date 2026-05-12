@@ -98,6 +98,26 @@ function normalizeAgentsDefaultsCompactionMode(config: OpenClawConfigRecord): vo
   }
 }
 
+const STARTUP_BACKUP_PATH = join(MANAGED_BACKUP_DIR, 'openclaw.startup-backup.json');
+
+export async function saveOpenClawStartupBackup(): Promise<void> {
+  const config = await readJsonObject<OpenClawConfigRecord>(OPENCLAW_CONFIG_PATH);
+  if (config) {
+    await atomicWriteJson(STARTUP_BACKUP_PATH, config);
+  }
+}
+
+export async function restoreOpenClawStartupBackup(): Promise<boolean> {
+  const backup = await readJsonObject<OpenClawConfigRecord>(STARTUP_BACKUP_PATH);
+  if (!backup) return false;
+  await atomicWriteJson(OPENCLAW_CONFIG_PATH, applyOpenClawRuntimeDefaults(backup));
+  return true;
+}
+
+export async function hasOpenClawStartupBackup(): Promise<boolean> {
+  return await fileExists(STARTUP_BACKUP_PATH);
+}
+
 export function applyOpenClawRuntimeDefaults(config: OpenClawConfigRecord): OpenClawConfigRecord {
   const nextConfig = { ...config };
   normalizeAgentsDefaultsCompactionMode(nextConfig);

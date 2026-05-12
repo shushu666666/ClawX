@@ -109,4 +109,43 @@ describe('getGatewayStartupRecoveryAction', () => {
     });
     expect(action).toBe('fail');
   });
+
+  it('returns restore-backup when retries exhausted and backup exists', () => {
+    const action = getGatewayStartupRecoveryAction({
+      startupError: new Error('Unknown fatal error'),
+      startupStderrLines: [],
+      configRepairAttempted: false,
+      attempt: 3,
+      maxAttempts: 3,
+      backupRestoreAttempted: false,
+      hasBackup: true,
+    });
+    expect(action).toBe('restore-backup');
+  });
+
+  it('returns fail when backup restore already attempted', () => {
+    const action = getGatewayStartupRecoveryAction({
+      startupError: new Error('Unknown fatal error'),
+      startupStderrLines: [],
+      configRepairAttempted: false,
+      attempt: 3,
+      maxAttempts: 3,
+      backupRestoreAttempted: true,
+      hasBackup: true,
+    });
+    expect(action).toBe('fail');
+  });
+
+  it('returns fail when no backup exists', () => {
+    const action = getGatewayStartupRecoveryAction({
+      startupError: new Error('Unknown fatal error'),
+      startupStderrLines: [],
+      configRepairAttempted: false,
+      attempt: 3,
+      maxAttempts: 3,
+      backupRestoreAttempted: false,
+      hasBackup: false,
+    });
+    expect(action).toBe('fail');
+  });
 });

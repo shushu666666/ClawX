@@ -54,6 +54,11 @@ import {
 } from './reload-policy';
 import { classifyGatewayStderrMessage, recordGatewayStartupStderrLine } from './startup-stderr';
 import { runGatewayStartupSequence } from './startup-orchestrator';
+import {
+  saveOpenClawStartupBackup,
+  restoreOpenClawStartupBackup,
+  hasOpenClawStartupBackup,
+} from '../utils/openclaw-config-assembler';
 
 export interface GatewayStatus {
   state: GatewayLifecycleState;
@@ -418,7 +423,12 @@ export class GatewayManager extends EventEmitter {
             try { this.process.kill(); } catch { /* ignore */ }
           }
         },
+        hasStartupBackup: async () => await hasOpenClawStartupBackup(),
+        restoreBackup: async () => await restoreOpenClawStartupBackup(),
       });
+
+      // Gateway started successfully — save current config as startup backup
+      await saveOpenClawStartupBackup();
     } catch (error) {
       if (error instanceof LifecycleSupersededError) {
         logger.debug(error.message);

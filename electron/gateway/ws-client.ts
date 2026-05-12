@@ -79,7 +79,7 @@ export async function waitForGatewayReady(options: {
   getProcessExitCode: () => number | null;
   maxWaitMs?: number;
 }): Promise<void> {
-  const maxWaitMs = options.maxWaitMs ?? 480_000;
+  const maxWaitMs = options.maxWaitMs ?? (process.platform === 'win32' ? 480_000 : 120_000);
   const startTime = Date.now();
   const logPrefix = process.platform === 'win32'
     ? '[Windows Gateway Monitor]'

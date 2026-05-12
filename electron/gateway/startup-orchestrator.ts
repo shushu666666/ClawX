@@ -29,6 +29,10 @@ type StartupHooks = {
   isProcessAlive?: () => boolean;
   /** 终止已拥有的 Gateway 进程（重试启动新进程前避免端口冲突） */
   killOwnedProcess?: () => void;
+  /** 检查是否存在启动备份 */
+  hasStartupBackup: () => Promise<boolean>;
+  /** 从启动备份恢复 openclaw.json 配置 */
+  restoreBackup: () => Promise<boolean>;
 };
 
 function isHandshakeTimeoutError(error: unknown): boolean {
@@ -44,6 +48,7 @@ function logStartupMonitor(message: string): void {
 
 export async function runGatewayStartupSequence(hooks: StartupHooks): Promise<void> {
   let configRepairAttempted = false;
+  let backupRestoreAttempted = false;
   let startAttempts = 0;
   const maxStartAttempts = hooks.maxStartAttempts ?? 3;
   const sequenceStartedAt = Date.now();
@@ -163,6 +168,8 @@ export async function runGatewayStartupSequence(hooks: StartupHooks): Promise<vo
         configRepairAttempted,
         attempt: startAttempts,
         maxAttempts: maxStartAttempts,
+        backupRestoreAttempted,
+        hasBackup: await hooks.hasStartupBackup(),
       });
 
       if (recoveryAction === 'repair') {
@@ -177,6 +184,19 @@ export async function runGatewayStartupSequence(hooks: StartupHooks): Promise<vo
           continue;
         }
         logger.error('OpenClaw doctor repair failed; not retrying Gateway startup');
+        if (!backupRestoreAttempted && await hooks.hasStartupBackup()) {
+          backupRestoreAttempted = true;
+          logger.warn('Restoring openclaw.json from startup backup after doctor repair failed');
+          hooks.killOwnedProcess?.();
+          const restored = await hooks.restoreBackup();
+          if (restored) {
+            logger.info('OpenClaw config restored from startup backup; retrying Gateway startup once');
+            startAttempts = Math.max(0, maxStartAttempts - 1);
+            await hooks.delay(1000);
+            continue;
+          }
+          logger.error('Failed to restore OpenClaw config from startup backup');
+        }
       }
 
       if (recoveryAction === 'retry') {
@@ -190,6 +210,20 @@ export async function runGatewayStartupSequence(hooks: StartupHooks): Promise<vo
         hooks.killOwnedProcess?.();
         await hooks.delay(1000);
         continue;
+      }
+
+      if (recoveryAction === 'restore-backup') {
+        backupRestoreAttempted = true;
+        logger.warn('All retries exhausted; restoring openclaw.json from startup backup before retry');
+        hooks.killOwnedProcess?.();
+        const restored = await hooks.restoreBackup();
+        if (restored) {
+          logger.info('OpenClaw config restored from startup backup; retrying Gateway startup once');
+          startAttempts = Math.max(0, maxStartAttempts - 1);
+          await hooks.delay(1000);
+          continue;
+        }
+        logger.error('Failed to restore OpenClaw config from startup backup');
       }
 
       throw error;

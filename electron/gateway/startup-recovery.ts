@@ -75,7 +75,7 @@ export function isTransientGatewayStartError(error: unknown): boolean {
   return TRANSIENT_START_ERROR_PATTERNS.some((pattern) => pattern.test(errorText));
 }
 
-export type GatewayStartupRecoveryAction = 'repair' | 'retry' | 'fail';
+export type GatewayStartupRecoveryAction = 'repair' | 'retry' | 'restore-backup' | 'fail';
 
 export function getGatewayStartupRecoveryAction(options: {
   startupError: unknown;
@@ -83,6 +83,8 @@ export function getGatewayStartupRecoveryAction(options: {
   configRepairAttempted: boolean;
   attempt: number;
   maxAttempts: number;
+  backupRestoreAttempted?: boolean;
+  hasBackup?: boolean;
 }): GatewayStartupRecoveryAction {
   if (shouldAttemptConfigAutoRepair(
     options.startupError,
@@ -94,6 +96,10 @@ export function getGatewayStartupRecoveryAction(options: {
 
   if (options.attempt < options.maxAttempts && isTransientGatewayStartError(options.startupError)) {
     return 'retry';
+  }
+
+  if (!options.backupRestoreAttempted && options.hasBackup) {
+    return 'restore-backup';
   }
 
   return 'fail';
