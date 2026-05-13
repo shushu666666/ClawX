@@ -25,6 +25,14 @@ function isInternalMessage(msg: { role?: unknown; content?: unknown }): boolean 
   if (msg.role === 'system') return true;
   if (msg.role === 'user') {
     const text = getMessageText(msg.content);
+    const sanitizedText = sanitizeInboundUserText(text);
+    if (
+      text.trim()
+      && !sanitizedText
+      && !((msg as { _attachedFiles?: unknown[] })._attachedFiles?.length)
+    ) {
+      return true;
+    }
     if (isPreCompactionMemoryFlushPrompt(text)) return true;
   }
   if (msg.role === 'assistant') {

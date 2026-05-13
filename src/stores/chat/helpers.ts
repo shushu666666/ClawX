@@ -6,6 +6,7 @@ import {
   hasNonToolAssistantContent,
   isToolOnlyMessage,
 } from '@/utils/messagePipeline';
+import { sanitizeInboundUserText } from '../../../shared/inbound-user-text';
 import type { AttachedFileMeta, ChatComposerDraft, ChatSession, ContentBlock, RawMessage, ToolStatus } from './types';
 
 export const CHAT_HISTORY_RPC_TIMEOUT_MS = 60_000;
@@ -967,6 +968,14 @@ function isInternalMessage(msg: { role?: unknown; content?: unknown }): boolean 
   if (msg.role === 'system') return true;
   if (msg.role === 'user') {
     const text = getMessageText(msg.content);
+    const sanitizedText = sanitizeInboundUserText(text);
+    if (
+      text.trim()
+      && !sanitizedText
+      && !((msg as { _attachedFiles?: unknown[] })._attachedFiles?.length)
+    ) {
+      return true;
+    }
     if (isPreCompactionMemoryFlushPrompt(text)) return true;
   }
   if (msg.role === 'assistant') {

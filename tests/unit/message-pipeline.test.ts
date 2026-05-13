@@ -67,6 +67,24 @@ describe('isInternalMessage', () => {
     expect(isInternalMessage({ role: 'user', content: text })).toBe(true);
   });
 
+  it('marks approved async command completion prompts as internal', () => {
+    const text = [
+      'An async command the user already approved has completed.',
+      'Do not run the command again.',
+      'If the task requires more steps, continue from this result before replying to the user.',
+      'Only ask the user for help if you are actually blocked.',
+      '',
+      'Exact completion details:',
+      'Exec denied (gateway id=f6dfbccf-e220-4042-9cb1-706d03ef421a, approval-timeout (allowlist-miss)): npm install docx',
+      '',
+      'Continue the task if needed, then reply to the user in a helpful way.',
+      'If it succeeded, share the relevant output.',
+      'If it failed, explain what went wrong.',
+    ].join('\n');
+
+    expect(isInternalMessage({ role: 'user', content: text })).toBe(true);
+  });
+
   it('marks HEARTBEAT_OK as internal', () => {
     expect(isInternalMessage({ role: 'assistant', content: 'HEARTBEAT_OK' })).toBe(true);
   });
@@ -107,6 +125,29 @@ describe('filterMessages', () => {
       { id: '1', role: 'user', content: text },
       { id: '2', role: 'user', content: 'Real user message' },
     ];
+    const filtered = filterMessages(messages);
+    expect(filtered.map((m) => m.id)).toEqual(['2']);
+  });
+
+  it('filters out approved async command completion prompts', () => {
+    const text = [
+      'An async command the user already approved has completed.',
+      'Do not run the command again.',
+      'If the task requires more steps, continue from this result before replying to the user.',
+      'Only ask the user for help if you are actually blocked.',
+      '',
+      'Exact completion details:',
+      'Exec denied (gateway id=f6dfbccf-e220-4042-9cb1-706d03ef421a, approval-timeout (allowlist-miss)): npm install docx',
+      '',
+      'Continue the task if needed, then reply to the user in a helpful way.',
+      'If it succeeded, share the relevant output.',
+      'If it failed, explain what went wrong.',
+    ].join('\n');
+    const messages: RawMessage[] = [
+      { id: '1', role: 'user', content: text },
+      { id: '2', role: 'user', content: 'Real user message' },
+    ];
+
     const filtered = filterMessages(messages);
     expect(filtered.map((m) => m.id)).toEqual(['2']);
   });

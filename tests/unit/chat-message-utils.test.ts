@@ -110,6 +110,35 @@ describe('chat message utils', () => {
     expect(isInternalMaintenanceTurnUserMessage(message)).toBe(true);
   });
 
+  it('hides approved async command completion turns from user-visible chat text', () => {
+    const message: RawMessage = {
+      id: 'async-exec-approved-completion-1',
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text: [
+            'An async command the user already approved has completed.',
+            'Do not run the command again.',
+            'If the task requires more steps, continue from this result before replying to the user.',
+            'Only ask the user for help if you are actually blocked.',
+            '',
+            'Exact completion details:',
+            'Exec denied (gateway id=f6dfbccf-e220-4042-9cb1-706d03ef421a, approval-timeout (allowlist-miss)): npm install docx',
+            '',
+            'Continue the task if needed, then reply to the user in a helpful way.',
+            'If it succeeded, share the relevant output.',
+            'If it failed, explain what went wrong.',
+          ].join('\n'),
+        },
+      ],
+      timestamp: 1777084036,
+    };
+
+    expect(extractText(message)).toBe('');
+    expect(isInternalMaintenanceTurnUserMessage(message)).toBe(true);
+  });
+
   it('hides compacted async command completion turns when system notices are on one line', () => {
     const message: RawMessage = {
       id: 'async-exec-heartbeat-compacted-1',
