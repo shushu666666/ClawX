@@ -158,7 +158,7 @@ export async function createMenu(): Promise<void> {
         {
           label: labels.website,
           click: async () => {
-            await shell.openExternal('https://claw-x.com');
+            await shell.openExternal('https://aiworker.szdeepdata.cn/');
           },
         },
         {

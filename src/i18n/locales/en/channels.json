@@ -107,7 +107,7 @@
     "meta": {
         "telegram": {
             "description": "Connect Telegram using a bot token from @BotFather",
-            "docsUrl": "https://icnnp7d0dymg.feishu.cn/wiki/TjiGwxsMWi7hpDkDAQBc0ydMnEf#MEkKdqXP1orZU2x4SrFcdUHgnl1",
+            "docsUrl": "https://docs.qq.com/aio/DTkxjakNzcVBXaWVP?p=EwHTbLwwgR2kO9lfM5Ad6J&client_hint=0",
             "fields": {
                 "botToken": {
                     "label": "Bot Token",
@@ -129,7 +129,7 @@
         },
         "discord": {
             "description": "Connect Discord using a bot token from Developer Portal",
-            "docsUrl": "https://icnnp7d0dymg.feishu.cn/wiki/BkOywJYCAiYRN9k4KTTceKPMnxg#QS6LdxnA2oNtfcxtFc8cgabnnNd",
+            "docsUrl": "https://docs.qq.com/aio/DTkxjakNzcVBXaWVP?p=I1TXk0G8uxdVr7jzHxGVCI&client_hint=0",
             "fields": {
                 "token": {
                     "label": "Bot Token",
@@ -157,7 +157,7 @@
         },
         "whatsapp": {
             "description": "Connect WhatsApp by scanning a QR code (no phone number required)",
-            "docsUrl": "https://icnnp7d0dymg.feishu.cn/wiki/ES7fwUfH8iGl8FkHYfFcyWB3n4d#doxcnUElomBZLi0NnKLUzn6zLbd",
+            "docsUrl": "https://docs.qq.com/aio/DTkxjakNzcVBXaWVP?p=AehtNGueKbgPbh4Z1UD71Q&client_hint=0",
             "instructions": [
                 "Open WhatsApp on your phone",
                 "Go to Settings > Linked Devices > Link a Device",
@@ -167,7 +167,7 @@
         },
         "wechat": {
             "description": "Connect personal WeChat with Tencent's official OpenClaw plugin by scanning a QR code",
-            "docsUrl": "https://icnnp7d0dymg.feishu.cn/wiki/GHYZwuPCriF0gWkXwkFcJ9zon3b",
+            "docsUrl": "https://docs.qq.com/aio/DTkxjakNzcVBXaWVP?p=etxl64RxYnGgLjpf9RjCqa&client_hint=0",
             "instructions": [
                 "Click Generate QR Code to install and enable the official WeChat plugin inside OpenClaw",
                 "Scan the QR code below with WeChat and confirm the connection on your phone",
@@ -177,7 +177,7 @@
         },
         "dingtalk": {
             "description": "Connect DingTalk via OpenClaw channel plugin (Stream mode)",
-            "docsUrl": "https://icnnp7d0dymg.feishu.cn/wiki/Y5eNwiSiZidkLskrwtJc1rUln0b#doxcnDgA78n43DbkiQjI1OqUA7b",
+            "docsUrl": "https://docs.qq.com/aio/DTkxjakNzcVBXaWVP?p=MWnc67yshMyG3ylvtxQnbL&client_hint=0",
             "fields": {
                 "clientId": {
                     "label": "Client ID (AppKey)",
@@ -224,7 +224,7 @@
         },
         "feishu": {
             "description": "Connect Feishu/Lark bot via WebSocket",
-            "docsUrl": "https://icnnp7d0dymg.feishu.cn/wiki/GKn8wOvHnibpPNkNkPzcAvGlnzK#GdHUdp9t9oqyegxwV8ScLvVGn1c",
+            "docsUrl": "https://docs.qq.com/aio/DTkxjakNzcVBXaWVP?p=mYXcN8PbMmtoZS0SbIekmk&client_hint=0",
             "fields": {
                 "appId": {
                     "label": "App ID",
@@ -244,7 +244,7 @@
         },
         "wecom": {
             "description": "Connect WeCom Bot via plugin",
-            "docsUrl": "https://icnnp7d0dymg.feishu.cn/wiki/JTGnwoV0RixKPtkr4w7c7gpAnDc",
+            "docsUrl": "https://docs.qq.com/aio/DTkxjakNzcVBXaWVP?p=16sB7nFwSBSP9u8cfTYDoK&client_hint=0",
             "fields": {
                 "botId": {
                     "label": "Bot ID",
