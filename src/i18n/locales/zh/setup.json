@@ -2,7 +2,7 @@
     "steps": {
         "welcome": {
             "title": "欢迎使用 {{appName}}",
-            "description": "开始配置您的企业角色中枢"
+            "description": "开始配置您的企业岗位中枢"
         },
         "runtime": {
             "title": "环境检查",
@@ -31,7 +31,7 @@
     },
     "welcome": {
         "title": "欢迎使用 {{appName}}",
-        "description": "{{appName}} 是企业角色的运行、协同与治理中枢。{{slogan}}。",
+        "description": "{{appName}} 是企业岗位的运行、协同与治理中枢。{{slogan}}。",
         "features": {
             "noCommand": "无需命令行",
             "modernUI": "现代美观的界面",
@@ -119,7 +119,7 @@
     },
     "complete": {
         "title": "设置完成！",
-        "subtitle": "系统已配置完成。您现在可以开始连接模型、通道与角色。",
+        "subtitle": "系统已配置完成。您现在可以开始连接模型、通道与岗位。",
         "provider": "AI 提供商",
         "components": "组件",
         "gateway": "网关",

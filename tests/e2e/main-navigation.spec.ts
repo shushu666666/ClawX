@@ -65,6 +65,8 @@ test.describe('Deep AI Worker main navigation baseline', () => {
       await expect(page.getByTestId('models-page-title')).toBeVisible();
 
       await navigateToHash(page, '/agents', 'agents-page');
+      await expect(page.getByTestId('sidebar-nav-agents')).toContainText('岗位');
+      await expect(page.getByRole('heading', { name: '岗位' })).toBeVisible();
       await expect(page.getByTestId('agents-card-grid')).toBeVisible();
 
       await navigateToHash(page, '/channels', 'channels-page');
