@@ -140,6 +140,28 @@ describe('chat session actions', () => {
     expect(h.read().loadHistory).toHaveBeenCalledTimes(1);
   });
 
+  it('deleteSession preserves sidebar state when backend deletion fails', async () => {
+    invokeIpcMock.mockResolvedValueOnce({ success: false, error: 'blocked' });
+    const { createSessionActions } = await import('@/stores/chat/session-actions');
+    const h = makeHarness({
+      currentSessionKey: 'agent:foo:session-a',
+      sessions: [{ key: 'agent:foo:session-a' }, { key: 'agent:foo:main' }],
+      sessionLabels: { 'agent:foo:session-a': 'A' },
+      sessionLastActivity: { 'agent:foo:session-a': 1 },
+      messages: [{ role: 'user' }],
+    });
+    const actions = createSessionActions(h.set as never, h.get as never);
+
+    await actions.deleteSession('agent:foo:session-a');
+
+    const next = h.read();
+    expect(next.currentSessionKey).toBe('agent:foo:session-a');
+    expect(next.sessions.map((s) => s.key)).toEqual(['agent:foo:session-a', 'agent:foo:main']);
+    expect(next.sessionLabels['agent:foo:session-a']).toBe('A');
+    expect(next.sessionLastActivity['agent:foo:session-a']).toBe(1);
+    expect(h.read().loadHistory).not.toHaveBeenCalled();
+  });
+
   it('newSession creates a draft session for the configured default role without adding it to history yet', async () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1711111111111);
     defaultAgentStoreState.defaultAgentId = 'ops';
@@ -532,4 +554,3 @@ describe('chat session actions', () => {
     expect(h.read().sessions.map((session) => session.key)).toEqual(['agent:main:session-visible']);
   });
 });
-

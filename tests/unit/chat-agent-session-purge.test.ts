@@ -111,4 +111,37 @@ describe('chat store purgeAgentSessions', () => {
     expect(next.sessionLastActivity).toEqual({ 'agent:main:main': 456 });
     expect(next.queuedMessages).toEqual({});
   });
+
+  it('keeps a session visible when soft-delete fails', async () => {
+    hostApiFetchMock.mockResolvedValueOnce({ success: false, error: 'blocked' });
+    const { useChatStore } = await import('@/stores/chat');
+
+    useChatStore.setState({
+      sessions: [
+        { key: 'agent:role:session-1' },
+        { key: 'agent:main:main' },
+      ],
+      currentSessionKey: 'agent:role:session-1',
+      currentAgentId: 'role',
+      messages: [{ role: 'user', content: 'keep me' }],
+      sessionLabels: {
+        'agent:role:session-1': 'Role chat',
+      },
+      sessionLastActivity: {
+        'agent:role:session-1': 123,
+      },
+    });
+
+    await useChatStore.getState().deleteSession('agent:role:session-1');
+
+    const next = useChatStore.getState();
+    expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/delete', {
+      method: 'POST',
+      body: JSON.stringify({ sessionKey: 'agent:role:session-1' }),
+    });
+    expect(next.currentSessionKey).toBe('agent:role:session-1');
+    expect(next.sessions.map((session) => session.key)).toEqual(['agent:role:session-1', 'agent:main:main']);
+    expect(next.sessionLabels['agent:role:session-1']).toBe('Role chat');
+    expect(next.sessionLastActivity['agent:role:session-1']).toBe(123);
+  });
 });

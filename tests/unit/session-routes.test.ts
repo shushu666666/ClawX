@@ -69,6 +69,10 @@ describe('handleSessionRoutes', () => {
       sessions: Array<{ key: string; label?: string }>;
     };
     expect(stored.sessions[0]?.label).toBe('新名字ABC123');
+    const backup = JSON.parse(await readFile(join(sessionsDir, 'sessions.json.bak'), 'utf8')) as {
+      sessions: Array<{ key: string; label?: string }>;
+    };
+    expect(backup.sessions[0]?.label).toBe('Old name');
   });
 
   it('renames an optimistic in-flight session before the gateway has indexed it', async () => {
@@ -1235,6 +1239,8 @@ describe('handleSessionRoutes', () => {
     expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, { success: true });
     const stored = JSON.parse(await readFile(join(sessionsDir, 'sessions.json'), 'utf8')) as Record<string, unknown>;
     expect(stored['agent:main:session-delete']).toBeUndefined();
+    const backup = JSON.parse(await readFile(join(sessionsDir, 'sessions.json.bak'), 'utf8')) as Record<string, unknown>;
+    expect(backup['agent:main:session-delete']).toBeDefined();
     await expect(readFile(join(sessionsDir, 'session-delete.deleted.jsonl'), 'utf8')).resolves.toBe('older delete');
     await expect(readFile(join(sessionsDir, 'session-delete.jsonl'), 'utf8')).rejects.toThrow();
 
@@ -1242,6 +1248,42 @@ describe('handleSessionRoutes', () => {
       .filter((fileName) => fileName.startsWith('session-delete.jsonl.deleted.'));
     expect(deletedFiles).toHaveLength(1);
     await expect(readFile(join(sessionsDir, deletedFiles[0]!), 'utf8')).resolves.toBe('live transcript');
+  });
+
+  it('refuses to delete transcripts outside the session directory', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    const outsideTranscriptPath = join(tempRoot, 'outside.jsonl');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        'agent:main:session-outside': {
+          sessionId: 'session-outside',
+          sessionFile: outsideTranscriptPath,
+        },
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(outsideTranscriptPath, 'outside transcript', 'utf8');
+    parseJsonBodyMock.mockResolvedValueOnce({
+      sessionKey: 'agent:main:session-outside',
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/delete'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 400, expect.objectContaining({
+      success: false,
+    }));
+    const stored = JSON.parse(await readFile(join(sessionsDir, 'sessions.json'), 'utf8')) as Record<string, unknown>;
+    expect(stored['agent:main:session-outside']).toBeDefined();
+    await expect(readFile(outsideTranscriptPath, 'utf8')).resolves.toBe('outside transcript');
   });
 
   it('removes a session index entry when its transcript is already missing', async () => {

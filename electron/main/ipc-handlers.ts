@@ -29,6 +29,8 @@ import { syncDreamModeToOpenClawConfig } from '../utils/dream-mode';
 import { normalizeDreamMemoryPromotionSpeed } from '../../shared/dream-memory';
 import { buildOpenClawControlUiUrl } from '../utils/openclaw-control-ui';
 import { logger } from '../utils/logger';
+import { isSessionTranscriptPath } from '../utils/session-transcript-path';
+import { atomicWriteJsonWithBackup } from '../utils/atomic-json-file';
 import {
   saveChannelConfig,
   getChannelConfig,
@@ -2712,21 +2714,14 @@ function registerFileHandlers(): void {
  * Renaming to <suffix>.deleted.jsonl hides it from sessions.list.
  */
 function registerSessionHandlers(): void {
-  const writeSessionStoreJson = async (sessionsJsonPath: string, sessionsJson: Record<string, unknown>) => {
-    const fsP = await import('fs/promises');
-    const nextRaw = `${JSON.stringify(sessionsJson, null, 2)}\n`;
-    const tempPath = `${sessionsJsonPath}.tmp-${process.pid}-${Date.now()}`;
-    await fsP.writeFile(tempPath, nextRaw, 'utf8');
-    try {
-      await fsP.rename(tempPath, sessionsJsonPath);
-    } catch {
-      await fsP.writeFile(sessionsJsonPath, nextRaw, 'utf8');
-      try {
-        await fsP.unlink(tempPath);
-      } catch {
-        // ignore temp cleanup failures after fallback write
-      }
-    }
+  const writeSessionStoreJson = async (
+    sessionsJsonPath: string,
+    sessionsJson: Record<string, unknown>,
+    options?: { backupCurrent?: boolean },
+  ) => {
+    await atomicWriteJsonWithBackup(sessionsJsonPath, sessionsJson, {
+      backupCurrent: options?.backupCurrent ?? true,
+    });
   };
 
   const removeSessionEntry = (sessionsJson: Record<string, unknown>, sessionKey: string) => {
@@ -2841,6 +2836,11 @@ function registerSessionHandlers(): void {
         resolvedSrcPath = join(sessionsDir, uuidFileName!);
       }
 
+      if (!isSessionTranscriptPath(sessionsDir, resolvedSrcPath)) {
+        logger.warn(`[session:delete] Refusing to delete transcript outside session directory: ${resolvedSrcPath}`);
+        return { success: false, error: 'Refusing to delete a transcript outside the session directory' };
+      }
+
       let sourceExists = true;
       logger.info(`[session:delete] file: ${resolvedSrcPath}`);
 
@@ -2863,7 +2863,7 @@ function registerSessionHandlers(): void {
           logger.info(`[session:delete] Renamed ${resolvedSrcPath} -> ${dstPath}`);
         } catch (e) {
           logger.warn(`[session:delete] Could not rename file; restoring sessions.json: ${String(e)}`);
-          await writeSessionStoreJson(sessionsJsonPath, originalSessionsJson);
+          await writeSessionStoreJson(sessionsJsonPath, originalSessionsJson, { backupCurrent: false });
           return { success: false, error: `Could not delete transcript: ${String(e)}` };
         }
       }

@@ -1,11 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { randomUUID } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import {
   sanitizeInboundUserText,
 } from '../../../shared/inbound-user-text';
 import { getOpenClawConfigDir } from '../../utils/paths';
 import { logger } from '../../utils/logger';
+import { isSessionTranscriptPath } from '../../utils/session-transcript-path';
+import { atomicWriteJsonWithBackup } from '../../utils/atomic-json-file';
 import {
   CHAT_HISTORY_MAX_LIMIT,
   buildHistoryCursor,
@@ -364,22 +366,11 @@ function buildSessionStoreDocumentFromEntries(
 async function writeSessionStoreDocument(
   sessionsJsonPath: string,
   sessionsJson: Record<string, unknown>,
+  options?: { backupCurrent?: boolean },
 ): Promise<void> {
-  const fsP = await import('node:fs/promises');
-  const nextRaw = `${JSON.stringify(sessionsJson, null, 2)}\n`;
-  const tempPath = `${sessionsJsonPath}.tmp-${process.pid}-${Date.now()}`;
-  await fsP.mkdir(dirname(sessionsJsonPath), { recursive: true });
-  await fsP.writeFile(tempPath, nextRaw, 'utf8');
-  try {
-    await fsP.rename(tempPath, sessionsJsonPath);
-  } catch {
-    await fsP.writeFile(sessionsJsonPath, nextRaw, 'utf8');
-    try {
-      await fsP.unlink(tempPath);
-    } catch {
-      // ignore temp cleanup failures after fallback write
-    }
-  }
+  await atomicWriteJsonWithBackup(sessionsJsonPath, sessionsJson, {
+    backupCurrent: options?.backupCurrent ?? true,
+  });
   invalidateSessionCatalogCache(`session-store-write:${sessionsJsonPath}`);
 }
 
@@ -1783,6 +1774,10 @@ export async function handleSessionRoutes(
         if (!uuidFileName!.endsWith('.jsonl')) uuidFileName = `${uuidFileName}.jsonl`;
         resolvedSrcPath = join(resolved.sessionsDir, uuidFileName!);
       }
+      if (!isSessionTranscriptPath(resolved.sessionsDir, resolvedSrcPath)) {
+        sendJson(res, 400, { success: false, error: 'Refusing to delete a transcript outside the session directory' });
+        return true;
+      }
       let sourceExists = true;
       try {
         await fsP.access(resolvedSrcPath);
@@ -1803,7 +1798,7 @@ export async function handleSessionRoutes(
             `session-delete:${sessionKey}`,
           );
         } catch (renameError) {
-          await writeSessionStoreDocument(resolved.sessionsJsonPath, originalDocument);
+          await writeSessionStoreDocument(resolved.sessionsJsonPath, originalDocument, { backupCurrent: false });
           sendJson(res, 500, { success: false, error: `Could not delete transcript: ${String(renameError)}` });
           return true;
         }

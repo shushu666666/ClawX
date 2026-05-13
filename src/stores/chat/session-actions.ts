@@ -374,10 +374,9 @@ export function createSessionActions(
     //
     // NOTE: The OpenClaw Gateway does NOT expose a sessions.delete (or equivalent)
     // RPC — confirmed by inspecting client.ts, protocol.ts and the full codebase.
-    // Deletion is therefore a local-only UI operation: the session is removed from
-    // the sidebar list and its labels/activity maps are cleared.  The underlying
-    // JSONL history file on disk is intentionally left intact, consistent with the
-    // newSession() design that avoids sessions.reset to preserve history.
+    // Deletion is therefore a local soft-delete: the session is removed from
+    // sessions.json and the transcript is renamed to *.deleted.jsonl so it no
+    // longer appears in the sidebar while remaining recoverable on disk.
 
     deleteSession: async (key: string) => {
       // Soft-delete the session's JSONL transcript on disk.
@@ -390,9 +389,11 @@ export function createSessionActions(
         };
         if (!result.success) {
           console.warn(`[deleteSession] IPC reported failure for ${key}:`, result.error);
+          return;
         }
       } catch (err) {
         console.warn(`[deleteSession] IPC call failed for ${key}:`, err);
+        return;
       }
 
       const { currentSessionKey, sessions } = get();
