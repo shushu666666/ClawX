@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 import { useBranding } from '@/lib/branding';
 import { getLastChatEventAt } from '@/stores/chat/helpers';
 import type { AttachedFileMeta, RawMessage, ToolStatus } from '@/stores/chat';
-import type { AssistantMessageStyle, ChatProcessDisplayMode } from '@/stores/settings';
+import { useSettingsStore, type AssistantMessageStyle, type ChatProcessDisplayMode } from '@/stores/settings';
 import { ChatMessage } from './ChatMessage';
 import { splitFinalMessageForTurnDisplay } from './history-grouping';
 import { assistantMessageShowsInChat } from './message-utils';
@@ -30,6 +30,11 @@ type ProcessDisplaySettings = {
   assistantMessageStyle: AssistantMessageStyle;
   hideInternalRoutineProcesses: boolean;
 };
+
+type EffectiveProcessDisplaySettings = Pick<
+  ProcessDisplaySettings,
+  'chatProcessDisplayMode' | 'assistantMessageStyle' | 'hideInternalRoutineProcesses'
+>;
 
 type ProcessInteractionProps = {
   onProcessSectionExpand?: () => void;
@@ -88,6 +93,18 @@ function formatProcessStatus(
   }
 }
 
+function useEffectiveProcessDisplaySettings(settings: EffectiveProcessDisplaySettings): EffectiveProcessDisplaySettings {
+  const liveChatProcessDisplayMode = useSettingsStore((state) => state.chatProcessDisplayMode);
+  const liveAssistantMessageStyle = useSettingsStore((state) => state.assistantMessageStyle);
+  const liveHideInternalRoutineProcesses = useSettingsStore((state) => state.hideInternalRoutineProcesses);
+
+  return {
+    chatProcessDisplayMode: liveChatProcessDisplayMode ?? settings.chatProcessDisplayMode,
+    assistantMessageStyle: liveAssistantMessageStyle ?? settings.assistantMessageStyle,
+    hideInternalRoutineProcesses: liveHideInternalRoutineProcesses ?? settings.hideInternalRoutineProcesses,
+  };
+}
+
 function ProcessSection({
   processMessages,
   processStreamingMessage,
@@ -123,11 +140,20 @@ function ProcessSection({
 }) {
   const { i18n } = useTranslation('chat');
   const language = i18n?.resolvedLanguage || i18n?.language;
+  const {
+    chatProcessDisplayMode: effectiveChatProcessDisplayMode,
+    assistantMessageStyle: effectiveAssistantMessageStyle,
+    hideInternalRoutineProcesses: effectiveHideInternalRoutineProcesses,
+  } = useEffectiveProcessDisplaySettings({
+    chatProcessDisplayMode,
+    assistantMessageStyle,
+    hideInternalRoutineProcesses,
+  });
   const visibleMessages = processMessages.filter((message) => (
-    hasVisibleProcessContent(message, showThinking, chatProcessDisplayMode, assistantMessageStyle, hideInternalRoutineProcesses)
+    hasVisibleProcessContent(message, showThinking, effectiveChatProcessDisplayMode, effectiveAssistantMessageStyle, effectiveHideInternalRoutineProcesses)
   ));
   const effectiveProcessStreamingMessage = processStreamingMessage ?? (
-    chatProcessDisplayMode === 'all' && (streamingTools?.length ?? 0) > 0
+    effectiveChatProcessDisplayMode === 'all' && (streamingTools?.length ?? 0) > 0
       ? {
           role: 'assistant' as const,
           content: [],
@@ -137,8 +163,8 @@ function ProcessSection({
   );
   const hasStreamingProcessContent = !!effectiveProcessStreamingMessage
     && (
-      hasVisibleProcessContent(effectiveProcessStreamingMessage, showThinking, chatProcessDisplayMode, assistantMessageStyle, hideInternalRoutineProcesses)
-      || (chatProcessDisplayMode === 'all' && (streamingTools?.length ?? 0) > 0)
+      hasVisibleProcessContent(effectiveProcessStreamingMessage, showThinking, effectiveChatProcessDisplayMode, effectiveAssistantMessageStyle, effectiveHideInternalRoutineProcesses)
+      || (effectiveChatProcessDisplayMode === 'all' && (streamingTools?.length ?? 0) > 0)
     );
   const hasSection = visibleMessages.length > 0 || hasStreamingProcessContent || !!showActivity || !!showStatusOnly;
   const isCollapsible = collapsible ?? phase === 'processed';
@@ -167,17 +193,17 @@ function ProcessSection({
     elapsedLabel,
     i18n?.resolvedLanguage || i18n?.language,
   );
-  const usesStreamProcessStyle = assistantMessageStyle === 'stream';
+  const usesStreamProcessStyle = effectiveAssistantMessageStyle === 'stream';
   const expandAllEvents = phase === 'working';
   const effectiveCollapsed = isCollapsible ? collapsed : false;
   const activitySourceMessage = effectiveProcessStreamingMessage ?? visibleMessages[visibleMessages.length - 1] ?? null;
   const activityLabel = getProcessActivityLabel(
     activitySourceMessage,
     showThinking,
-    chatProcessDisplayMode,
+    effectiveChatProcessDisplayMode,
     streamingTools,
     language,
-    hideInternalRoutineProcesses,
+    effectiveHideInternalRoutineProcesses,
   );
   const retryingTool = [...(streamingTools ?? [])].reverse().find((tool) => tool.status === 'retrying');
   const lastChatEventAt = getLastChatEventAt();
@@ -276,8 +302,8 @@ function ProcessSection({
                   key={message.id || `process-${index}`}
                   message={message}
                   showThinking={showThinking}
-                  chatProcessDisplayMode={chatProcessDisplayMode}
-                  hideInternalRoutineProcesses={hideInternalRoutineProcesses}
+                  chatProcessDisplayMode={effectiveChatProcessDisplayMode}
+                  hideInternalRoutineProcesses={effectiveHideInternalRoutineProcesses}
                   expandAll={expandAllEvents}
                   onInteractionStart={onExpandStart}
                 />
@@ -287,8 +313,8 @@ function ProcessSection({
                   key={effectiveProcessStreamingMessage.id || 'process-streaming'}
                   message={effectiveProcessStreamingMessage}
                   showThinking={showThinking}
-                  chatProcessDisplayMode={chatProcessDisplayMode}
-                  hideInternalRoutineProcesses={hideInternalRoutineProcesses}
+                  chatProcessDisplayMode={effectiveChatProcessDisplayMode}
+                  hideInternalRoutineProcesses={effectiveHideInternalRoutineProcesses}
                   streamingTools={streamingTools}
                   expandAll={expandAllEvents}
                   onInteractionStart={onExpandStart}
@@ -314,8 +340,8 @@ function ProcessSection({
                   key={effectiveProcessStreamingMessage.id || 'process-streaming'}
                   message={effectiveProcessStreamingMessage}
                   showThinking={showThinking}
-                  chatProcessDisplayMode={chatProcessDisplayMode}
-                  hideInternalRoutineProcesses={hideInternalRoutineProcesses}
+                  chatProcessDisplayMode={effectiveChatProcessDisplayMode}
+                  hideInternalRoutineProcesses={effectiveHideInternalRoutineProcesses}
                   streamingTools={streamingTools}
                   expandAll={expandAllEvents}
                   onInteractionStart={onExpandStart}
@@ -359,15 +385,24 @@ export function CollapsedProcessTurn({
   finalMessage: RawMessage;
 }) {
   const { t } = useTranslation('chat');
+  const {
+    chatProcessDisplayMode: effectiveChatProcessDisplayMode,
+    assistantMessageStyle: effectiveAssistantMessageStyle,
+    hideInternalRoutineProcesses: effectiveHideInternalRoutineProcesses,
+  } = useEffectiveProcessDisplaySettings({
+    chatProcessDisplayMode,
+    assistantMessageStyle,
+    hideInternalRoutineProcesses,
+  });
   const { collapsedProcessMessage, finalDisplayMessage } = splitFinalMessageForTurnDisplay(finalMessage);
   const processMessages = collapsedProcessMessage
     ? [...intermediateMessages, collapsedProcessMessage]
     : intermediateMessages;
   const hasProcessSection = processMessages.some((message) => (
-    hasVisibleProcessContent(message, showThinking, chatProcessDisplayMode, assistantMessageStyle, hideInternalRoutineProcesses)
+    hasVisibleProcessContent(message, showThinking, effectiveChatProcessDisplayMode, effectiveAssistantMessageStyle, effectiveHideInternalRoutineProcesses)
   ));
   const finalHasVisibleContent = hasVisibleFinalContent(finalDisplayMessage);
-  const showTools = chatProcessDisplayMode === 'all';
+  const showTools = effectiveChatProcessDisplayMode === 'all';
   const pipelineMissesAssistantBody = !finalHasVisibleContent && !hasProcessSection
     && !assistantMessageShowsInChat(finalMessage, { showThinking, showTools });
 
@@ -386,9 +421,9 @@ export function CollapsedProcessTurn({
           processMessages={processMessages}
           phase="processed"
           showThinking={showThinking}
-          chatProcessDisplayMode={chatProcessDisplayMode}
-          assistantMessageStyle={assistantMessageStyle}
-          hideInternalRoutineProcesses={hideInternalRoutineProcesses}
+          chatProcessDisplayMode={effectiveChatProcessDisplayMode}
+          assistantMessageStyle={effectiveAssistantMessageStyle}
+          hideInternalRoutineProcesses={effectiveHideInternalRoutineProcesses}
           startedAtMs={resolveMessageTimestampMs(userMessage)}
           completedAtMs={resolveMessageTimestampMs(finalMessage, resolveMessageTimestampMs(userMessage))}
           showFinalDivider={finalHasVisibleContent}
@@ -443,6 +478,15 @@ export function ActiveTurn({
   turn: ActiveTurnViewModel;
 }) {
   const {
+    chatProcessDisplayMode: effectiveChatProcessDisplayMode,
+    assistantMessageStyle: effectiveAssistantMessageStyle,
+    hideInternalRoutineProcesses: effectiveHideInternalRoutineProcesses,
+  } = useEffectiveProcessDisplaySettings({
+    chatProcessDisplayMode,
+    assistantMessageStyle,
+    hideInternalRoutineProcesses,
+  });
+  const {
     userMessage,
     processMessages,
     processStreamingMessage,
@@ -478,13 +522,13 @@ export function ActiveTurn({
     && !showActivity
     && (finalHasVisibleContent || finalStreamingHasVisibleContent);
   const hasProcessSection = liveProcessMessages.some((message) => (
-    hasVisibleProcessContent(message, showThinking, chatProcessDisplayMode, assistantMessageStyle, hideInternalRoutineProcesses)
+    hasVisibleProcessContent(message, showThinking, effectiveChatProcessDisplayMode, effectiveAssistantMessageStyle, effectiveHideInternalRoutineProcesses)
   ))
     || (
       !!processStreamingMessage
       && (
-        hasVisibleProcessContent(processStreamingMessage, showThinking, chatProcessDisplayMode, assistantMessageStyle, hideInternalRoutineProcesses)
-        || (chatProcessDisplayMode === 'all' && streamingTools.length > 0)
+        hasVisibleProcessContent(processStreamingMessage, showThinking, effectiveChatProcessDisplayMode, effectiveAssistantMessageStyle, effectiveHideInternalRoutineProcesses)
+        || (effectiveChatProcessDisplayMode === 'all' && streamingTools.length > 0)
       )
     )
     || showActivity
@@ -508,9 +552,9 @@ export function ActiveTurn({
           processStreamingMessage={processStreamingMessage}
           phase={processPhase}
           showThinking={showThinking}
-          chatProcessDisplayMode={chatProcessDisplayMode}
-          assistantMessageStyle={assistantMessageStyle}
-          hideInternalRoutineProcesses={hideInternalRoutineProcesses}
+          chatProcessDisplayMode={effectiveChatProcessDisplayMode}
+          assistantMessageStyle={effectiveAssistantMessageStyle}
+          hideInternalRoutineProcesses={effectiveHideInternalRoutineProcesses}
           startedAtMs={startedAtMs}
           completedAtMs={completedAtMs}
           collapsible={false}
