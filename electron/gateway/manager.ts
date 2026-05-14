@@ -169,7 +169,7 @@ export class GatewayManager extends EventEmitter {
             shouldReconnect: this.shouldReconnect,
           },
           () => {
-            void this.restart('执行延后重启').catch((error) => {
+            void this.restart().catch((error) => {
               logger.warn('Deferred Gateway restart failed:', error);
             });
           },
@@ -450,7 +450,7 @@ export class GatewayManager extends EventEmitter {
           shouldReconnect: this.shouldReconnect,
         },
         () => {
-          void this.restart('执行延后重启').catch((error) => {
+          void this.restart().catch((error) => {
             logger.warn('Deferred Gateway restart failed:', error);
           });
         },
@@ -536,12 +536,12 @@ export class GatewayManager extends EventEmitter {
   /**
    * Restart Gateway process
    */
-  async restart(reason = '未说明'): Promise<void> {
+  async restart(): Promise<void> {
     if (this.restartController.isRestartDeferred({
       state: this.status.state,
       startLock: this.startLock,
     })) {
-      this.restartController.markDeferredRestart(reason, {
+      this.restartController.markDeferredRestart('restart', {
         state: this.status.state,
         startLock: this.startLock,
       });
@@ -549,7 +549,7 @@ export class GatewayManager extends EventEmitter {
     }
 
     if (this.restartInFlight) {
-      logger.info(`重启请求已合并：${reason}`);
+      logger.debug('Gateway restart already in progress, joining existing request');
       await this.restartInFlight;
       return;
     }
@@ -574,7 +574,7 @@ export class GatewayManager extends EventEmitter {
     }
 
     const pidBefore = this.status.pid;
-    logger.info(`[gateway-refresh] 重启请求：${reason} pidBefore=${pidBefore ?? 'n/a'}`);
+    logger.info(`[gateway-refresh] mode=restart requested pidBefore=${pidBefore ?? 'n/a'}`);
     this.restartInFlight = (async () => {
       await this.stop();
       await this.start();
@@ -606,7 +606,7 @@ export class GatewayManager extends EventEmitter {
           shouldReconnect: this.shouldReconnect,
         },
         () => {
-          void this.restart('执行延后重启').catch((error) => {
+          void this.restart().catch((error) => {
             logger.warn('Deferred Gateway restart failed:', error);
           });
         },
@@ -621,9 +621,9 @@ export class GatewayManager extends EventEmitter {
    * provider:setDefault and channel:saveConfig all fire within seconds
    * of each other during setup.
    */
-  debouncedRestart(delayMs = 2000, reason = '未说明'): void {
-    this.restartController.debouncedRestart(delayMs, reason, () => {
-      void this.restart(reason).catch((err) => {
+  debouncedRestart(delayMs = 2000): void {
+    this.restartController.debouncedRestart(delayMs, () => {
+      void this.restart().catch((err) => {
         logger.warn('Debounced Gateway restart failed:', err);
       });
     });
@@ -633,14 +633,14 @@ export class GatewayManager extends EventEmitter {
    * Ask the Gateway process to reload config in-place when possible.
    * Falls back to restart on unsupported platforms or signaling failures.
    */
-  async reload(reason = '未说明'): Promise<void> {
+  async reload(): Promise<void> {
     await this.refreshReloadPolicy();
 
     if (this.reloadPolicy.mode === 'off' || this.reloadPolicy.mode === 'restart') {
       logger.info(
         `[gateway-refresh] mode=reload result=policy_forced_restart policy=${this.reloadPolicy.mode}`,
       );
-      await this.restart(`重载策略要求重启：${reason}`);
+      await this.restart();
       return;
     }
 
@@ -648,7 +648,7 @@ export class GatewayManager extends EventEmitter {
       state: this.status.state,
       startLock: this.startLock,
     })) {
-      this.restartController.markDeferredRestart(`重载延后：${reason}`, {
+      this.restartController.markDeferredRestart('reload', {
         state: this.status.state,
         startLock: this.startLock,
       });
@@ -656,12 +656,12 @@ export class GatewayManager extends EventEmitter {
     }
 
     const pidBefore = this.process?.pid;
-    logger.info(`[gateway-refresh] 重载请求：${reason} pid=${pidBefore ?? 'n/a'} state=${this.status.state}`);
+    logger.info(`[gateway-refresh] mode=reload requested pid=${pidBefore ?? 'n/a'} state=${this.status.state}`);
 
     if (!this.process?.pid || this.status.state !== 'running') {
       logger.warn('[gateway-refresh] mode=reload result=fallback_restart cause=not_running');
       logger.warn('Gateway reload requested while not running; falling back to restart');
-      await this.restart(`重载失败，Gateway 未运行：${reason}`);
+      await this.restart();
       return;
     }
 
@@ -683,7 +683,7 @@ export class GatewayManager extends EventEmitter {
       // Fall back to a full restart.  The connectedForMs < 8000 guard above
       // already skips unnecessary restarts for recently-started processes.
       logger.warn('[gateway-refresh] mode=reload result=fallback_restart cause=windows');
-      await this.restart(`Windows 不支持原地重载：${reason}`);
+      await this.restart();
       return;
     }
 
@@ -696,7 +696,7 @@ export class GatewayManager extends EventEmitter {
       if (this.status.state !== 'running' || !this.process?.pid) {
         logger.warn('[gateway-refresh] mode=reload result=fallback_restart cause=post_signal_unhealthy');
         logger.warn('Gateway did not stay running after reload signal, falling back to restart');
-        await this.restart(`重载后状态异常：${reason}`);
+        await this.restart();
       } else {
         const pidAfter = this.process.pid;
         logger.info(
@@ -706,7 +706,7 @@ export class GatewayManager extends EventEmitter {
     } catch (error) {
       logger.warn('[gateway-refresh] mode=reload result=fallback_restart cause=signal_error');
       logger.warn('Gateway reload signal failed, falling back to restart:', error);
-      await this.restart(`重载信号失败：${reason}`);
+      await this.restart();
     }
   }
 
@@ -714,24 +714,24 @@ export class GatewayManager extends EventEmitter {
    * Debounced reload — coalesces multiple rapid config-change events into one
    * in-process reload when possible.
    */
-  debouncedReload(delayMs?: number, reason = '未说明'): void {
+  debouncedReload(delayMs?: number): void {
     void this.refreshReloadPolicy();
     const effectiveDelay = delayMs ?? this.reloadPolicy.debounceMs;
     if (this.reloadPolicy.mode === 'off' || this.reloadPolicy.mode === 'restart') {
       logger.debug(
         `Gateway reload policy=${this.reloadPolicy.mode}; routing debouncedReload to debouncedRestart (${effectiveDelay}ms)`,
       );
-      this.debouncedRestart(effectiveDelay, `重载策略要求重启：${reason}`);
+      this.debouncedRestart(effectiveDelay);
       return;
     }
 
     if (this.reloadDebounceTimer) {
       clearTimeout(this.reloadDebounceTimer);
     }
-    logger.info(`重载请求已排队：${reason}（${effectiveDelay}ms）`);
+    logger.debug(`Gateway reload debounced (will fire in ${effectiveDelay}ms)`);
     this.reloadDebounceTimer = setTimeout(() => {
       this.reloadDebounceTimer = null;
-      void this.reload(reason).catch((err) => {
+      void this.reload().catch((err) => {
         logger.warn('Debounced Gateway reload failed:', err);
       });
     }, effectiveDelay);

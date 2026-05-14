@@ -151,10 +151,7 @@ describe('gateway store rpc recovery', () => {
       { sessionKey: 'agent:main:main', limit: 1 },
       60_000,
     );
-    expect(hostApiFetchMock).toHaveBeenCalledWith('/api/gateway/restart', {
-      method: 'POST',
-      body: JSON.stringify({ reason: 'RPC 超时自动恢复：chat.history' }),
-    });
+    expect(hostApiFetchMock).toHaveBeenCalledWith('/api/gateway/restart', { method: 'POST' });
     expect(useGatewayStore.getState().status.state).toBe('starting');
   });
 
@@ -192,9 +189,6 @@ describe('gateway store rpc recovery', () => {
     await Promise.resolve();
 
     expect(hostApiFetchMock).toHaveBeenCalledTimes(1);
-    expect(hostApiFetchMock).toHaveBeenCalledWith('/api/gateway/restart', {
-      method: 'POST',
-      body: JSON.stringify({ reason: 'RPC 超时自动恢复：chat.history' }),
-    });
+    expect(hostApiFetchMock).toHaveBeenCalledWith('/api/gateway/restart', { method: 'POST' });
   });
 });

@@ -521,11 +521,12 @@ function isWeChatOutboundMissingError(error: unknown): boolean {
 
 function scheduleGatewayRestartForWeChatCronDelivery(ctx: HostApiContext, reason: string): void {
   const manager = ctx.gatewayManager as HostApiContext['gatewayManager'] & {
-    debouncedRestart?: (delayMs?: number, reason?: string) => void;
+    debouncedRestart?: () => void;
     getStatus?: () => { state?: string };
   };
   if (manager.getStatus?.().state === 'stopped') return;
-  manager.debouncedRestart?.(undefined, `微信定时任务投递：${reason}`);
+  manager.debouncedRestart?.();
+  void reason;
 }
 
 async function ensureWeChatCronDeliveryReady(): Promise<{ pluginRegistrationChanged: boolean }> {

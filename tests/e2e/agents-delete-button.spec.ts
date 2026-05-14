@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   closeElectronApp,
   expect,
@@ -18,6 +18,20 @@ function hostJson(json: unknown) {
   };
 }
 
+async function createAgent(page: Page, name: string): Promise<Locator> {
+  await page.getByTestId('sidebar-nav-agents').click();
+  await expect(page.getByTestId('agents-page')).toBeVisible();
+
+  await page.getByTestId('agents-add-button').click();
+  await expect(page.getByTestId('add-agent-dialog')).toBeVisible();
+  await page.locator('#agent-name').fill(name);
+  await page.getByTestId('add-agent-save-button').click();
+
+  const card = page.getByTestId('agent-overview-card').filter({ hasText: name });
+  await expect(card).toHaveCount(1);
+  return card;
+}
+
 async function confirmDeleteDialog(page: Page): Promise<void> {
   const dialog = page.getByRole('dialog').last();
   await expect(dialog).toBeVisible();
@@ -29,120 +43,10 @@ test.describe('Agents delete interaction', () => {
     const app = await launchElectronApp({ skipSetup: true });
 
     try {
-      const roleName = `Delete Target ${Date.now()}`;
-      await app.evaluate(({ ipcMain }, params) => {
-        function asHostJson(json: unknown) {
-          return {
-            ok: true,
-            data: {
-              status: 200,
-              ok: true,
-              json,
-            },
-          };
-        }
-
-        const state = {
-          agents: [
-            {
-              id: 'main',
-              name: 'Main',
-              isDefault: true,
-              modelRef: 'openai/gpt-5',
-              modelSource: 'agent',
-              workspace: '~/.openclaw/workspace',
-              mainSessionKey: 'agent:main:main',
-              channelTypes: [],
-              skills: [],
-              skillsSource: 'none',
-            },
-            {
-              id: 'delete-target',
-              name: params.roleName,
-              isDefault: false,
-              modelRef: 'openai/gpt-5-mini',
-              modelSource: 'agent',
-              workspace: '~/.openclaw/workspace-delete-target',
-              mainSessionKey: 'agent:delete-target:main',
-              channelTypes: [],
-              skills: [],
-              skillsSource: 'none',
-            },
-          ],
-        };
-
-        ipcMain.removeHandler('gateway:status');
-        ipcMain.handle('gateway:status', async () => ({ state: 'running', port: 18789 }));
-
-        ipcMain.removeHandler('hostapi:fetch');
-        ipcMain.handle('hostapi:fetch', async (_event, request: { path?: string; method?: string }) => {
-          const method = request?.method ?? 'GET';
-          const path = request?.path ?? '';
-
-          if (method === 'GET' && path === '/api/agents') {
-            return asHostJson({
-              agents: state.agents,
-              defaultAgentId: 'main',
-              defaultModelRef: 'openai/gpt-5',
-              configuredChannelTypes: [],
-              channelOwners: {},
-              channelAccountOwners: {},
-            });
-          }
-
-          if (method === 'DELETE' && path === '/api/agents/delete-target') {
-            state.agents = state.agents.filter((agent) => agent.id !== 'delete-target');
-            return asHostJson({
-              agents: state.agents,
-              defaultAgentId: 'main',
-              defaultModelRef: 'openai/gpt-5',
-              configuredChannelTypes: [],
-              channelOwners: {},
-              channelAccountOwners: {},
-            });
-          }
-
-          if (method === 'GET' && path === '/api/gateway/status') {
-            return asHostJson({ state: 'running', port: 18789 });
-          }
-          if (method === 'GET' && path === '/api/channels/accounts') {
-            return asHostJson({ success: true, channels: [] });
-          }
-          if (method === 'GET' && path === '/api/provider-accounts') {
-            return asHostJson([]);
-          }
-          if (method === 'GET' && path === '/api/provider-account-statuses') {
-            return asHostJson([]);
-          }
-          if (method === 'GET' && path === '/api/provider-vendors') {
-            return asHostJson([]);
-          }
-          if (method === 'GET' && path === '/api/provider-accounts/default') {
-            return asHostJson({ accountId: null });
-          }
-          if (method === 'GET' && path === '/api/sessions/catalog') {
-            return asHostJson({ success: true, sessions: [], previews: {} });
-          }
-          if (method === 'POST' && path === '/api/sessions/previews') {
-            return asHostJson({ success: true, previews: {} });
-          }
-
-          return {
-            ok: false,
-            error: {
-              message: `Unexpected hostapi:fetch request: ${method} ${path}`,
-            },
-          };
-        });
-      }, { roleName });
-
       const page = await getStableWindow(app);
-      await page.reload();
-      await page.getByTestId('sidebar-nav-agents').click();
-      await expect(page.getByTestId('agents-page')).toBeVisible();
+      const roleName = `Delete Target ${Date.now()}`;
 
-      const card = page.getByTestId('agent-overview-card').filter({ hasText: roleName });
-      await expect(card).toHaveCount(1);
+      const card = await createAgent(page, roleName);
       await card.hover();
 
       const deleteButton = card.getByTestId('agent-delete-button');
@@ -157,7 +61,7 @@ test.describe('Agents delete interaction', () => {
     }
   });
 
-  test('shows assigned disabled skills for removal and hides unassigned disabled skills', async ({ launchElectronApp }) => {
+  test('hides globally disabled skills from the agent skill assignment list', async ({ launchElectronApp }) => {
     const app = await launchElectronApp({ skipSetup: true });
 
     try {
@@ -170,13 +74,15 @@ test.describe('Agents delete interaction', () => {
                 id: 'main',
                 name: 'Main',
                 isDefault: true,
+                modelDisplay: 'gpt-5',
                 modelRef: 'openai/gpt-5',
-                modelSource: 'agent',
+                overrideModelRef: null,
+                inheritedModel: true,
                 workspace: '~/.openclaw/workspace',
+                agentDir: '~/.openclaw/agents/main/agent',
                 mainSessionKey: 'agent:main:main',
                 channelTypes: [],
-                skills: ['disabled-assigned'],
-                skillsSource: 'agent',
+                skillIds: ['disabled-assigned'],
               },
             ],
             defaultAgentId: 'main',
@@ -191,28 +97,6 @@ test.describe('Agents delete interaction', () => {
           '["/api/provider-account-statuses","GET"]': hostJson([]),
           '["/api/provider-vendors","GET"]': hostJson([]),
           '["/api/provider-accounts/default","GET"]': hostJson({ accountId: null }),
-          '["/api/agents/main/details","PUT"]': hostJson({
-            success: true,
-            agents: [
-              {
-                id: 'main',
-                name: 'Main',
-                isDefault: true,
-                modelRef: 'openai/gpt-5',
-                modelSource: 'agent',
-                workspace: '~/.openclaw/workspace',
-                mainSessionKey: 'agent:main:main',
-                channelTypes: [],
-                skills: [],
-                skillsSource: 'agent',
-              },
-            ],
-            defaultAgentId: 'main',
-            defaultModelRef: 'openai/gpt-5',
-            configuredChannelTypes: [],
-            channelOwners: {},
-            channelAccountOwners: {},
-          }),
           '["/api/skills","GET"]': hostJson([
             {
               id: 'disabled-unassigned',
@@ -249,23 +133,23 @@ test.describe('Agents delete interaction', () => {
 
       const card = page.getByTestId('agent-overview-card').filter({ hasText: 'Main' });
       await expect(card).toBeVisible();
-      await card.hover();
-      const settingsButton = card.getByTestId('agent-open-settings-button');
-      await expect(settingsButton).toBeVisible();
-      await settingsButton.click();
+      await card.getByTitle(/设置|Settings/).click();
 
-      const dialog = page.getByTestId('agent-detail-dialog');
+      const dialog = page.getByTestId('agent-settings-dialog');
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByText('Disabled Assigned')).toBeVisible();
-      await expect(dialog.getByText('Disabled Unassigned')).toHaveCount(0);
+      await dialog.getByRole('tab', { name: /技能|Skills/ }).click();
 
-      await dialog.getByRole('button', { name: /移除 Disabled Assigned|Remove Disabled Assigned/ }).click();
-      await expect(dialog.getByText('Disabled Assigned')).toHaveCount(0);
-      await dialog.getByTestId('agent-detail-save-button').click();
-      const impactDialog = page.getByRole('dialog').last();
-      await expect(impactDialog).toBeVisible();
-      await impactDialog.getByRole('button', { name: /应用更改|Apply Changes/i }).click();
-      await expect(dialog.getByTestId('agent-detail-save-button')).toBeDisabled();
+      await expect(page.getByTestId('agent-skill-search-input')).toBeVisible();
+      await expect(page.getByTestId('agent-skill-list-item-enabled-skill')).toBeVisible();
+      await expect(page.getByTestId('agent-skill-list-item-disabled-assigned')).toHaveCount(0);
+      await expect(page.getByTestId('agent-skill-list-item-disabled-unassigned')).toHaveCount(0);
+
+      const order = await page.locator('[data-testid^="agent-skill-list-item-"]').evaluateAll((items) =>
+        items.map((item) => item.getAttribute('data-testid')),
+      );
+      expect(order).toEqual([
+        'agent-skill-list-item-enabled-skill',
+      ]);
     } finally {
       await closeElectronApp(app);
     }
@@ -293,25 +177,25 @@ test.describe('Agents delete interaction', () => {
               id: 'main',
               name: 'Main',
               isDefault: true,
+              modelDisplay: 'gpt-5',
               modelRef: 'openai/gpt-5',
-              modelSource: 'agent',
+              inheritedModel: true,
               workspace: '~/.openclaw/workspace',
+              agentDir: '~/.openclaw/agents/main/agent',
               mainSessionKey: 'agent:main:main',
               channelTypes: [],
-              skills: [],
-              skillsSource: 'none',
             },
             {
               id: 'role',
               name: 'Role To Delete',
               isDefault: false,
+              modelDisplay: 'gpt-5-mini',
               modelRef: 'openai/gpt-5-mini',
-              modelSource: 'agent',
+              inheritedModel: false,
               workspace: '~/.openclaw/workspace-role',
+              agentDir: '~/.openclaw/agents/role/agent',
               mainSessionKey: 'agent:role:main',
               channelTypes: [],
-              skills: [],
-              skillsSource: 'none',
             },
           ],
           sessions: [

@@ -192,7 +192,7 @@ function registerUnifiedRequestHandlers(gatewayManager: GatewayManager): void {
     await syncProxyConfigToOpenClaw(settings, { preserveExistingWhenDisabled: false });
     await applyProxySettings(settings);
     if (gatewayManager.getStatus().state === 'running') {
-      await gatewayManager.restart('代理设置变更');
+      await gatewayManager.restart();
     }
   };
 
@@ -1264,7 +1264,7 @@ function registerGatewayHandlers(
   // Restart Gateway
   ipcMain.handle('gateway:restart', async () => {
     try {
-      await gatewayManager.restart('IPC 手动重启');
+      await gatewayManager.restart();
       return { success: true };
     } catch (error) {
       return { success: false, error: String(error) };
@@ -1526,8 +1526,8 @@ function registerOpenClawHandlers(gatewayManager: GatewayManager): void {
 
   const scheduleGatewayChannelRestart = (reason: string): void => {
     if (gatewayManager.getStatus().state !== 'stopped') {
-      logger.info(`重启请求：渠道配置变更：${reason}`);
-      gatewayManager.debouncedRestart(undefined, `渠道配置变更：${reason}`);
+      logger.info(`Scheduling Gateway restart after ${reason}`);
+      gatewayManager.debouncedRestart();
     } else {
       logger.info(`Gateway is stopped; skip immediate restart after ${reason}`);
     }
@@ -1539,12 +1539,12 @@ function registerOpenClawHandlers(gatewayManager: GatewayManager): void {
       return;
     }
     if (forceRestartChannels.has(channelType)) {
-      logger.info(`重启请求：渠道配置变更：${reason}`);
-      gatewayManager.debouncedRestart(undefined, `渠道配置变更：${reason}`);
+      logger.info(`Scheduling Gateway restart after ${reason}`);
+      gatewayManager.debouncedRestart();
       return;
     }
     logger.info(`Scheduling Gateway reload after ${reason}`);
-    gatewayManager.debouncedReload(undefined, `渠道配置变更：${reason}`);
+    gatewayManager.debouncedReload();
   };
 
   // Get OpenClaw package status
@@ -1852,10 +1852,12 @@ function registerProviderHandlers(gatewayManager: GatewayManager): void {
   // Keep a longer debounce (8s) so provider config writes and OAuth token persistence
   // can settle before applying the process-level refresh.
   deviceOAuthManager.on('oauth:success', ({ provider, accountId }) => {
-    gatewayManager.debouncedRestart(8000, `OAuth 登录成功：${provider}/${accountId}`);
+    logger.info(`[IPC] Scheduling Gateway restart after ${provider} OAuth success for ${accountId}...`);
+    gatewayManager.debouncedRestart(8000);
   });
   browserOAuthManager.on('oauth:success', ({ provider, accountId }) => {
-    gatewayManager.debouncedRestart(8000, `浏览器 OAuth 登录成功：${provider}/${accountId}`);
+    logger.info(`[IPC] Scheduling Gateway restart after ${provider} OAuth success for ${accountId}...`);
+    gatewayManager.debouncedRestart(8000);
   });
 
   // Get all providers with key info
@@ -2298,7 +2300,7 @@ function registerSettingsHandlers(gatewayManager: GatewayManager): void {
     await syncProxyConfigToOpenClaw(settings, { preserveExistingWhenDisabled: false });
     await applyProxySettings(settings);
     if (gatewayManager.getStatus().state === 'running') {
-      await gatewayManager.restart('代理设置变更');
+      await gatewayManager.restart();
     }
   };
 
@@ -2308,7 +2310,7 @@ function registerSettingsHandlers(gatewayManager: GatewayManager): void {
   ) => {
     await syncDreamModeToOpenClawConfig(enabled, normalizeDreamMemoryPromotionSpeed(promotionSpeed));
     if (gatewayManager.getStatus().state === 'running') {
-      await gatewayManager.restart('梦境模式设置变更');
+      await gatewayManager.restart();
     }
   };
 

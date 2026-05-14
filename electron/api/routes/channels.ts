@@ -239,7 +239,8 @@ function scheduleGatewayChannelRestart(ctx: HostApiContext, reason: string): voi
   if (ctx.gatewayManager.getStatus().state === 'stopped') {
     return;
   }
-  ctx.gatewayManager.debouncedRestart(undefined, `渠道配置变更：${reason}`);
+  ctx.gatewayManager.debouncedRestart();
+  void reason;
 }
 
 // Plugin-based channels require a full Gateway process restart to properly
@@ -263,10 +264,12 @@ function scheduleGatewayChannelSaveRefresh(
     return;
   }
   if (FORCE_RESTART_CHANNELS.has(storedChannelType)) {
-    ctx.gatewayManager.debouncedRestart(undefined, `渠道配置变更：${reason}`);
+    ctx.gatewayManager.debouncedRestart();
+    void reason;
     return;
   }
-  ctx.gatewayManager.debouncedReload(undefined, `渠道配置变更：${reason}`);
+  ctx.gatewayManager.debouncedReload();
+  void reason;
 }
 
 function toComparableConfig(input: Record<string, unknown>): Record<string, string> {

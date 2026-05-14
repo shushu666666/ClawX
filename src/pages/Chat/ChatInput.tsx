@@ -270,7 +270,6 @@ export function ChatInput({
     || activeComposerSession?.model
     || ''
   ).trim();
-  const activeAgentModelRefRaw = ((selectedTarget ?? currentAgent)?.modelRef || '').trim();
   const defaultModelRefRaw = (defaultModelRef || '').trim();
   const firstAvailableModelRef = modelOptions[0]?.value || '';
   const sessionBackedModelRef = hasModelOptions && sessionBackedModelRefRaw && !modelOptionValues.has(sessionBackedModelRefRaw)
@@ -281,7 +280,6 @@ export function ChatInput({
     : '';
   const effectiveModelRef = (
     sessionBackedModelRef
-    || (hasModelOptions && activeAgentModelRefRaw && !modelOptionValues.has(activeAgentModelRefRaw) ? '' : activeAgentModelRefRaw)
     || (hasModelOptions && defaultModelRefRaw && !modelOptionValues.has(defaultModelRefRaw) ? '' : defaultModelRefRaw)
     || (hasModelOptions ? firstAvailableModelRef : '')
     || ''
@@ -1360,8 +1358,6 @@ function AgentPickerItem({
   selected: boolean;
   onSelect: () => void;
 }) {
-  const modelLabel = agent.modelRef ? agent.modelRef.split('/').pop() || agent.modelRef : '-';
-
   return (
     <button
       type="button"
@@ -1373,7 +1369,7 @@ function AgentPickerItem({
     >
       <span className="text-[14px] font-medium text-foreground">{agent.name}</span>
       <span className="text-[11px] text-muted-foreground">
-        {modelLabel}
+        {agent.modelDisplay}
       </span>
     </button>
   );

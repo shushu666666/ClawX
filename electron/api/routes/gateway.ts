@@ -56,11 +56,7 @@ export async function handleGatewayRoutes(
 
   if (url.pathname === '/api/gateway/restart' && req.method === 'POST') {
     try {
-      const body = await parseJsonBody<{ reason?: string }>(req);
-      const reason = typeof body.reason === 'string' && body.reason.trim()
-        ? body.reason.trim()
-        : '手动请求';
-      await ctx.gatewayManager.restart(reason);
+      await ctx.gatewayManager.restart();
       sendJson(res, 200, { success: true });
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });

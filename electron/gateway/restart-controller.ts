@@ -27,11 +27,11 @@ export class GatewayRestartController {
   markDeferredRestart(reason: string, context: RestartDeferralState): void {
     if (!this.deferredRestartPending) {
       logger.info(
-        `重启请求已延后：${reason}（state=${context.state}, startLock=${context.startLock}）`,
+        `Deferring Gateway restart (${reason}) until startup/reconnect settles (state=${context.state}, startLock=${context.startLock})`,
       );
     } else {
       logger.debug(
-        `已有重启请求等待中：${reason}（state=${context.state}, startLock=${context.startLock}）`,
+        `Gateway restart already deferred; keeping pending request (${reason}, state=${context.state}, startLock=${context.startLock})`,
       );
     }
     this.deferredRestartPending = true;
@@ -59,7 +59,7 @@ export class GatewayRestartController {
     if (action === 'none') return;
     if (action === 'wait') {
       logger.debug(
-        `延后重启仍在等待：${trigger}（state=${context.state}, startLock=${context.startLock}）`,
+        `Deferred Gateway restart still waiting (${trigger}, state=${context.state}, startLock=${context.startLock})`,
       );
       return;
     }
@@ -69,7 +69,7 @@ export class GatewayRestartController {
     this.deferredRestartRequestedAt = 0;
     if (action === 'drop') {
       logger.info(
-        `丢弃延后重启：${trigger}（生命周期已恢复，state=${context.state}, shouldReconnect=${context.shouldReconnect}）`,
+        `Dropping deferred Gateway restart (${trigger}) because lifecycle already recovered (state=${context.state}, shouldReconnect=${context.shouldReconnect})`,
       );
       return;
     }
@@ -79,20 +79,20 @@ export class GatewayRestartController {
     // skip the redundant restart to avoid "just started then restart" loops.
     if (requestedAt > 0 && this.lastRestartCompletedAt >= requestedAt) {
       logger.info(
-        `丢弃延后重启：${trigger}（已有更新的重启完成，requested=${requestedAt}, completed=${this.lastRestartCompletedAt}）`,
+        `Dropping deferred Gateway restart (${trigger}): a restart already completed after the request (requested=${requestedAt}, completed=${this.lastRestartCompletedAt})`,
       );
       return;
     }
 
-    logger.info(`执行延后重启：${trigger}`);
+    logger.info(`Executing deferred Gateway restart now (${trigger})`);
     executeRestart();
   }
 
-  debouncedRestart(delayMs: number, reason: string, executeRestart: () => void): void {
+  debouncedRestart(delayMs: number, executeRestart: () => void): void {
     if (this.restartDebounceTimer) {
       clearTimeout(this.restartDebounceTimer);
     }
-    logger.info(`重启请求已排队：${reason}（${delayMs}ms）`);
+    logger.debug(`Gateway restart debounced (will fire in ${delayMs}ms)`);
     this.restartDebounceTimer = setTimeout(() => {
       this.restartDebounceTimer = null;
       executeRestart();

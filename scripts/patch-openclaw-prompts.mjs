@@ -282,59 +282,6 @@ function patchAgentCommandRuntime(text) {
     );
 }
 
-function patchBootstrapCache(text) {
-  if (text.includes('function getBootstrapCacheVersion()')) return text;
-
-  const originalBlock = [
-    'async function getOrLoadBootstrapFiles(params) {',
-    '\tconst existing = cache.get(params.sessionKey);',
-    '\tif (existing) return existing;',
-    '\tconst files = await loadWorkspaceBootstrapFiles(params.workspaceDir);',
-    '\tcache.set(params.sessionKey, files);',
-    '\treturn files;',
-    '}',
-  ].join('\n');
-  const uncachedBlock = [
-    'async function getOrLoadBootstrapFiles(params) {',
-    '\treturn await loadWorkspaceBootstrapFiles(params.workspaceDir);',
-    '}',
-  ].join('\n');
-  const versionedBlock = [
-    'function getBootstrapCacheVersion() {',
-    '\tconst version = globalThis.__OPENCLAW_BOOTSTRAP_CACHE_VERSION__;',
-    '\treturn typeof version === "number" && Number.isFinite(version) ? version : 0;',
-    '}',
-    'async function getOrLoadBootstrapFiles(params) {',
-    '\tconst version = getBootstrapCacheVersion();',
-    '\tconst existing = cache.get(params.sessionKey);',
-    '\tif (existing && existing.version === version) return existing.files;',
-    '\tconst files = await loadWorkspaceBootstrapFiles(params.workspaceDir);',
-    '\tcache.set(params.sessionKey, { version, files });',
-    '\treturn files;',
-    '}',
-  ].join('\n');
-
-  return text.replace(originalBlock, versionedBlock).replace(uncachedBlock, versionedBlock);
-}
-
-function patchAgentFilesSetBootstrapCacheRefresh(text) {
-  if (text.includes('__OPENCLAW_BOOTSTRAP_CACHE_VERSION__')) return text;
-
-  const methodMarker = '"agents.files.set": async ({ params, respond }) => {';
-  const methodIndex = text.indexOf(methodMarker);
-  if (methodIndex < 0) return text;
-
-  const target = [
-    '\t\tconst meta = await statWorkspaceFileSafely(workspaceDir, name);',
-    '\t\trespond(true, {',
-  ].join('\n');
-  const targetIndex = text.indexOf(target, methodIndex);
-  if (targetIndex < 0) return text;
-
-  const refreshLine = '\t\tglobalThis.__OPENCLAW_BOOTSTRAP_CACHE_VERSION__ = (typeof globalThis.__OPENCLAW_BOOTSTRAP_CACHE_VERSION__ === "number" && Number.isFinite(globalThis.__OPENCLAW_BOOTSTRAP_CACHE_VERSION__) ? globalThis.__OPENCLAW_BOOTSTRAP_CACHE_VERSION__ : 0) + 1;';
-  return `${text.slice(0, targetIndex)}${refreshLine}\n${text.slice(targetIndex)}`;
-}
-
 export function patchOpenClawPrompts(openclawDir, log = console.log) {
   const distDir = path.join(openclawDir, 'dist');
   if (!fs.existsSync(distDir)) return 0;
@@ -396,8 +343,6 @@ export function patchOpenClawPrompts(openclawDir, log = console.log) {
   patchedFiles += patchHashedDistFile(distDir, 'pi-embedded-runner-', patchPiEmbeddedRunner);
   patchedFiles += patchHashedDistFile(distDir, 'attempt-execution.runtime-', patchAttemptExecutionRuntime);
   patchedFiles += patchHashedDistFile(distDir, 'agent-command-', patchAgentCommandRuntime);
-  patchedFiles += patchHashedDistFile(distDir, 'bootstrap-cache-', patchBootstrapCache);
-  patchedFiles += patchHashedDistFile(distDir, 'server.impl-', patchAgentFilesSetBootstrapCacheRefresh);
 
   if (patchedFiles > 0) {
     log(`Patched ${patchedFiles} OpenClaw prompt/runtime file(s) in ${openclawDir}`);

@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
   app: {
@@ -10,24 +10,14 @@ vi.mock('electron', () => ({
   },
 }));
 
-let GatewayManager: typeof import('@electron/gateway/manager').GatewayManager;
-
 describe('GatewayManager heartbeat recovery', () => {
-  beforeAll(async () => {
-    ({ GatewayManager } = await import('@electron/gateway/manager'));
-  });
-
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-03-19T00:00:00.000Z'));
   });
 
-  afterEach(() => {
-    vi.clearAllTimers();
-    vi.useRealTimers();
-  });
-
-  it('logs warning but does NOT terminate socket after consecutive heartbeat misses', () => {
+  it('logs warning but does NOT terminate socket after consecutive heartbeat misses', async () => {
+    const { GatewayManager } = await import('@electron/gateway/manager');
     const manager = new GatewayManager();
 
     const ws = {
@@ -56,7 +46,8 @@ describe('GatewayManager heartbeat recovery', () => {
     (manager as unknown as { connectionMonitor: { clear: () => void } }).connectionMonitor.clear();
   });
 
-  it('does not terminate when heartbeat is recovered by incoming messages', () => {
+  it('does not terminate when heartbeat is recovered by incoming messages', async () => {
+    const { GatewayManager } = await import('@electron/gateway/manager');
     const manager = new GatewayManager();
 
     const ws = {

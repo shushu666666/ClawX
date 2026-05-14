@@ -17,8 +17,7 @@ export async function handleSkillRoutes(
 ): Promise<boolean> {
   if (url.pathname === '/api/skills' && req.method === 'GET') {
     try {
-      const agentId = url.searchParams.get('agentId')?.trim() || undefined;
-      sendJson(res, 200, await listSkills(ctx.gatewayManager, { agentId }));
+      sendJson(res, 200, await listSkills(ctx.gatewayManager));
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });
     }

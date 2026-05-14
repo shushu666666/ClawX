@@ -64,7 +64,6 @@ vi.mock('@electron/utils/whatsapp-login', () => ({
 }));
 
 vi.mock('@electron/api/route-utils', () => ({
-  isGatewayTransitioning: vi.fn(() => false),
   parseJsonBody: (...args: unknown[]) => parseJsonBodyMock(...args),
   sendJson: (...args: unknown[]) => sendJsonMock(...args),
 }));

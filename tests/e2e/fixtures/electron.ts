@@ -233,23 +233,10 @@ export const test = base.extend<ElectronFixtures>({
 
 export async function completeSetup(page: Page): Promise<void> {
   await expect(page.getByTestId('setup-page')).toBeVisible();
-  await page.evaluate(async () => {
-    const persistedRaw = window.localStorage.getItem('clawx-settings');
-    const persisted = persistedRaw
-      ? JSON.parse(persistedRaw) as { state?: Record<string, unknown>; version?: number }
-      : {};
-    window.localStorage.setItem('clawx-settings', JSON.stringify({
-      ...persisted,
-      state: {
-        ...(persisted.state ?? {}),
-        setupComplete: true,
-      },
-      version: persisted.version ?? 0,
-    }));
-    await window.electron.ipcRenderer.invoke('settings:set', 'setupComplete', true);
+  await page.evaluate(() => {
+    return window.electron.ipcRenderer.invoke('settings:set', 'setupComplete', true);
   });
-  await page.goto(page.url().replace(/#.*$/, '#/'));
-  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.goto(page.url().replace(/#\/setup(?:\?.*)?$/, '#/'));
   await expect(page.getByTestId('main-layout')).toBeVisible();
 }
 

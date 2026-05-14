@@ -1,24 +1,38 @@
-export interface AgentIdentitySummary {
-  name?: string | null;
-  emoji?: string | null;
-  avatar?: string | null;
+export interface AgentWorkflowNode {
+  id: string;
+  type: 'instruction' | 'skill' | 'model' | 'channel' | 'agent';
+  title: string;
+  target?: string | null;
+  onFailure?: 'continue' | 'retry' | 'handoff';
+  inputSpec?: string | null;
+  outputSpec?: string | null;
+  modelRef?: string | null;
+  code?: string | null;
 }
 
-export type AgentModelSource = 'agent' | 'default';
-export type AgentSkillsSource = 'agent' | 'default' | 'none';
+export type AgentProfileType = 'specialist' | 'executor' | 'coordinator';
 
 export interface AgentSummary {
   id: string;
   name: string;
+  profileType?: AgentProfileType | null;
   isDefault: boolean;
-  modelRef: string | null;
-  modelSource: AgentModelSource;
+  modelDisplay: string;
+  modelRef?: string | null;
+  overrideModelRef?: string | null;
+  inheritedModel: boolean;
   workspace: string;
+  agentDir: string;
   mainSessionKey: string;
   channelTypes: string[];
-  skills: string[] | null;
-  skillsSource: AgentSkillsSource;
-  identity?: AgentIdentitySummary | null;
+  skillIds: string[];
+  workflowSteps: string[];
+  workflowNodes?: AgentWorkflowNode[];
+  triggerModes: string[];
+  description?: string | null;
+  objective?: string | null;
+  boundaries?: string | null;
+  outputContract?: string | null;
 }
 
 export interface AgentsSnapshot {

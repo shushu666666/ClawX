@@ -1,7 +1,6 @@
 import type { Page } from '@playwright/test';
 import {
   closeElectronApp,
-  closeSettingsHub,
   expect,
   getStableWindow,
   openSettingsHub,
@@ -13,20 +12,6 @@ async function navigateToHash(page: Page, hashPath: string, testId: string) {
     window.location.hash = targetHash;
   }, `#${hashPath}`);
   await expect(page.getByTestId(testId)).toBeVisible();
-}
-
-async function ensureTheme(page: Page, theme: 'light' | 'dark') {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (await page.locator('html').evaluate((element, expected) => element.classList.contains(expected), theme)) {
-      return;
-    }
-    if (!await page.getByTestId('settings-hub-menu-theme').isVisible().catch(() => false)) {
-      await openSettingsHub(page);
-    }
-    await page.getByTestId('settings-hub-menu-theme').click({ force: true });
-    await page.waitForTimeout(150);
-  }
-  await expect(page.locator('html')).toHaveClass(new RegExp(theme));
 }
 
 async function measureChatTopInsetPx(page: Page): Promise<number | null> {
@@ -96,6 +81,161 @@ test.describe('Deep AI Worker main navigation baseline', () => {
       await expect(page.getByTestId('settings-page')).toBeVisible();
       await expect(page.getByTestId('settings-page-title')).toHaveCSS('font-size', '30px');
       await expect(page.getByTestId('settings-page-subtitle')).toHaveCSS('font-size', '14px');
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
+  test('shows roles as a four-column card grid on wide screens and keeps details in the modal', async ({ launchElectronApp }) => {
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      const page = await getStableWindow(app);
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      await page.getByTestId('sidebar-nav-agents').click();
+      await expect(page.getByTestId('agents-page')).toBeVisible();
+      await expect(page.getByTestId('agents-card-grid')).toBeVisible();
+
+      const cards = page.getByTestId('agent-overview-card');
+      const grid = page.getByTestId('agents-card-grid');
+      let expectedCount = await cards.count();
+
+      for (const name of ['Ops Role', 'Finance Role', 'Support Role']) {
+        expectedCount += 1;
+        await createRole(page, name);
+        await expect(cards).toHaveCount(expectedCount);
+      }
+
+      const firstRow = await Promise.all(
+        Array.from({ length: 4 }, async (_, index) => await cards.nth(index).boundingBox()),
+      );
+      const gridBox = await grid.boundingBox();
+
+      expect(firstRow.every(Boolean)).toBe(true);
+      expect(gridBox).not.toBeNull();
+      const yPositions = firstRow.map((box) => box!.y);
+      const maxY = Math.max(...yPositions);
+      const minY = Math.min(...yPositions);
+      expect(maxY - minY).toBeLessThan(8);
+      if (gridBox) {
+        expect(minY - gridBox.y).toBeGreaterThan(4);
+      }
+
+      await page.getByTestId('agent-overview-card').first().hover();
+      await page.getByTestId('agent-open-settings-button').first().click();
+      await expect(page.getByTestId('agent-model-summary-card')).toBeVisible();
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
+  test('promotes a role to default from model settings and sorts it to the front', async ({ launchElectronApp }) => {
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      const page = await getStableWindow(app);
+      const roleName = `Priority Role ${Date.now()}`;
+
+      await page.getByTestId('sidebar-nav-agents').click();
+      await expect(page.getByTestId('agents-page')).toBeVisible();
+
+      await createRole(page, roleName);
+
+      const roleCard = getAgentCard(page, roleName);
+      await roleCard.hover();
+      const settingsButton = roleCard.getByTestId('agent-open-settings-button');
+      await expect(settingsButton).toBeVisible();
+      await settingsButton.click({ force: true });
+
+      await page.getByTestId('agent-model-summary-card').click();
+      await expect(page.getByTestId('agent-model-dialog')).toBeVisible();
+
+      await page.getByTestId('agent-set-default-checkbox').check();
+      await page.getByTestId('agent-model-save-button').click();
+      await expect(page.getByTestId('agent-model-dialog')).toHaveCount(0);
+
+      const firstCard = page.getByTestId('agent-overview-card').first();
+      await expect(firstCard).toContainText(roleName);
+      await expect(firstCard.getByTestId('agent-default-badge')).toBeVisible();
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
+  test('keeps the skills page readable after switching to dark theme', async ({ launchElectronApp }) => {
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      const page = await getStableWindow(app);
+
+      await expect(page.getByTestId('main-layout')).toBeVisible();
+
+      await openSettingsHub(page);
+
+      const sidebarLogo = page.getByTestId('sidebar-brand-logo');
+
+      await ensureTheme(page, 'light');
+      await page.getByTestId('settings-hub-menu-settings').click();
+      const aboutLogo = page.getByTestId('settings-about-logo');
+      await expect(page.locator('html')).toHaveClass(/light/);
+      await expect(sidebarLogo).toHaveAttribute('src', /logo-whale-dark/);
+      await expect(sidebarLogo).toHaveCSS('height', '22.5px');
+      await expect(aboutLogo).toHaveAttribute('src', /logo-whale-dark/);
+      await expect(aboutLogo).toHaveCSS('height', '22.5px');
+
+      const aboutHeading = page.getByTestId('settings-about-heading');
+      const headingBox = await aboutHeading.boundingBox();
+      const logoBox = await aboutLogo.boundingBox();
+
+      expect(headingBox).not.toBeNull();
+      expect(logoBox).not.toBeNull();
+      if (headingBox && logoBox) {
+        expect(logoBox.x).toBeGreaterThan(headingBox.x + headingBox.width - 8);
+        expect(Math.abs(logoBox.y - headingBox.y)).toBeLessThan(24);
+      }
+
+      await page.getByTestId('sidebar-nav-skills').click();
+      await expect(page.getByTestId('skills-page')).toBeVisible();
+      await dismissSkillsGuideIfVisible(page);
+      await expect(page.getByTestId('skills-search-input')).toBeVisible();
+      await expect(page.getByTestId('skills-create-button')).toHaveCount(0);
+      await expect(page.getByTestId('skills-discover-button')).toBeVisible();
+      await openSettingsHub(page);
+      await page.getByTestId('settings-hub-menu-settings').click();
+      await expect(page.getByTestId('settings-page')).toBeVisible();
+
+      await ensureTheme(page, 'dark');
+      await page.getByTestId('settings-hub-menu-settings').click();
+      await expect(page.locator('html')).toHaveClass(/dark/);
+      await expect(sidebarLogo).toHaveAttribute('src', /logo-whale-light/);
+      await expect(aboutLogo).toHaveAttribute('src', /logo-whale-light/);
+      await closeSettingsHub(page);
+
+      await openSettingsHub(page);
+      await page.getByTestId('settings-hub-menu-dashboard').click();
+      await expect(page.getByTestId('dashboard-page')).toBeVisible();
+      await expect(page.getByTestId('dashboard-page-title')).toBeVisible();
+      await expect(page.getByTestId('dashboard-refresh-button')).toHaveCount(0);
+
+      await page.getByTestId('sidebar-nav-agents').click();
+      await expect(page.getByTestId('agents-page')).toBeVisible();
+      await expect(page.getByTestId('agents-refresh-button')).toHaveCSS('color', 'rgb(255, 255, 255)');
+
+      await openChannelsFromSettings(page);
+      await expect(page.getByTestId('channels-refresh-button')).toHaveCSS('color', 'rgb(255, 255, 255)');
+
+      await page.getByTestId('sidebar-nav-cron').click();
+      await expect(page.getByTestId('cron-page')).toBeVisible();
+      await expect(page.getByTestId('cron-refresh-button')).toHaveCSS('color', 'rgb(255, 255, 255)');
+
+      await page.getByTestId('sidebar-nav-skills').click();
+      await expect(page.getByTestId('skills-page')).toBeVisible();
+      await dismissSkillsGuideIfVisible(page);
+      await expect(page.getByTestId('skills-search-input')).toBeVisible();
+      await expect(page.getByTestId('skills-create-button')).toHaveCount(0);
+      await expect(page.getByTestId('skills-discover-button')).toBeVisible();
+      await expect(page.getByTestId('skills-search-input')).toBeVisible();
     } finally {
       await closeElectronApp(app);
     }

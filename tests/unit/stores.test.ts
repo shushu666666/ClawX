@@ -32,7 +32,6 @@ describe('Settings Store', () => {
       auditLogRetentionDays: 30,
       logFileMaxSizeMb: 64,
       updateChannel: 'stable',
-      setupComplete: false,
     });
   });
 
@@ -169,30 +168,6 @@ describe('Settings Store', () => {
       expect.objectContaining({
         path: '/api/settings/launchAtStartup',
         method: 'PUT',
-      }),
-    );
-  });
-
-  it('should persist setup completion through host api', async () => {
-    const invoke = vi.mocked(window.electron.ipcRenderer.invoke);
-    invoke.mockResolvedValueOnce({
-      ok: true,
-      data: {
-        status: 200,
-        ok: true,
-        json: { success: true },
-      },
-    });
-
-    await useSettingsStore.getState().markSetupComplete();
-
-    expect(useSettingsStore.getState().setupComplete).toBe(true);
-    expect(invoke).toHaveBeenCalledWith(
-      'hostapi:fetch',
-      expect.objectContaining({
-        path: '/api/settings/setupComplete',
-        method: 'PUT',
-        body: JSON.stringify({ value: true }),
       }),
     );
   });

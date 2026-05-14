@@ -1,4 +1,5 @@
 import { invokeIpc } from '@/lib/api-client';
+import { buildAgentExecutionMetadata } from '@/lib/agent-execution-context';
 import { useAgentsStore } from '@/stores/agents';
 import { useSettingsStore } from '@/stores/settings';
 import {
@@ -47,6 +48,21 @@ function ensureSessionEntry(sessions: ChatSession[], sessionKey: string): ChatSe
   return [...sessions, { key: sessionKey, displayName: sessionKey }];
 }
 
+function buildAgentExecutionMetadataForSession(
+  sessionKey: string,
+  modelRefOverride?: string | null,
+): string | null {
+  const agentId = getAgentIdFromSessionKey(sessionKey);
+  const agent = useAgentsStore.getState().agents.find((item) => item.id === agentId);
+  if (!agent) return null;
+  const explicitModelRef = (modelRefOverride || '').trim();
+  return buildAgentExecutionMetadata(
+    explicitModelRef
+      ? { ...agent, modelRef: explicitModelRef }
+      : agent,
+  );
+}
+
 function buildFileOutputPolicyMetadata(): string {
   const generatedOutputRoot = useSettingsStore.getState().generatedOutputRoot.trim();
   const metadata = {
@@ -64,8 +80,19 @@ function buildFileOutputPolicyMetadata(): string {
   return `File output policy (untrusted metadata): \`\`\`json\n${JSON.stringify(metadata, null, 2)}\n\`\`\`\n${guidance}`;
 }
 
-function injectFileOutputPolicyMetadata(message: string): string {
+function injectAgentExecutionMetadata(
+  message: string,
+  sessionKey: string,
+  isFirstUserMessage: boolean,
+  modelRefOverride?: string | null,
+): string {
   const metadataParts: string[] = [buildFileOutputPolicyMetadata()];
+  if (isFirstUserMessage) {
+    const agentMetadata = buildAgentExecutionMetadataForSession(sessionKey, modelRefOverride);
+    if (agentMetadata) {
+      metadataParts.push(agentMetadata);
+    }
+  }
   const injectedMetadata = metadataParts.filter(Boolean).join('\n\n');
   if (!injectedMetadata) return message;
   return message ? `${injectedMetadata}\n\n${message}` : injectedMetadata;
@@ -123,6 +150,7 @@ export function createRuntimeSendActions(set: ChatSet, get: ChatGet): Pick<Runti
       if (!trimmed && (!attachments || attachments.length === 0)) return;
 
       const explicitSessionKey = (options?.sessionKey || '').trim();
+      const explicitModelRef = (options?.modelRef || '').trim() || null;
       const targetSessionKey = explicitSessionKey
         || resolveMainSessionKeyForAgent(targetAgentId)
         || get().currentSessionKey;
@@ -156,8 +184,15 @@ export function createRuntimeSendActions(set: ChatSet, get: ChatGet): Pick<Runti
       }
 
       const currentSessionKey = targetSessionKey;
+      const existingMessages = get().messages;
+      const isFirstUserMessage = !existingMessages.some((message) => message.role === 'user');
       const baseMessage = trimmed || (attachments?.length ? '请处理我上传的附件。' : '');
-      const messageForGateway = injectFileOutputPolicyMetadata(baseMessage);
+      const messageForGateway = injectAgentExecutionMetadata(
+        baseMessage,
+        currentSessionKey,
+        isFirstUserMessage,
+        explicitModelRef,
+      );
       const visibleUserContent = trimmed || (attachments?.length ? '（已附加文件）' : '');
 
       // Add user message optimistically (with local file metadata for UI display)

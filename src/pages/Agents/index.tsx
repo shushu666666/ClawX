@@ -1,29 +1,16 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, Bot, Check, Copy, MessageCircle, Plus, RefreshCw, Settings2, Trash2, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, Bot, Check, MessageCircle, Plus, RefreshCw, Search, Settings2, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { modalCardClasses, modalOverlayClasses } from '@/components/ui/modal';
+import { getSelectIconStyle, selectBaseClasses } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
-import {
-  List,
-  ListBody,
-  ListEmpty,
-  ListHeader,
-  ListItem,
-  ListItemContent,
-  ListItemDescription,
-  ListItemLeading,
-  ListItemTitle,
-  ListItemTrailing,
-} from '@/components/ui/list';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { useAgentsStore } from '@/stores/agents';
 import { useChatStore } from '@/stores/chat';
@@ -33,8 +20,9 @@ import { useSkillsStore } from '@/stores/skills';
 import { hostApiFetch } from '@/lib/host-api';
 import { useBranding } from '@/lib/branding';
 import { buildProviderListItems } from '@/lib/provider-accounts';
+import { subscribeHostEvent } from '@/lib/host-events';
 import { CHANNEL_ICONS, CHANNEL_NAMES, type ChannelType } from '@/types/channel';
-import type { AgentSummary, AgentsSnapshot } from '@/types/agent';
+import type { AgentProfileType, AgentSummary, AgentWorkflowNode } from '@/types/agent';
 import type { ProviderAccount, ProviderVendorInfo, ProviderWithKeyInfo } from '@/lib/providers';
 import type { SkillSnapshot } from '@/types/skill';
 import { useTranslation } from 'react-i18next';
@@ -44,9 +32,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import {
   pageDialogCardClasses,
   pageFormInputClasses,
-  pageCompactControlClasses,
-  pageIconControlClasses,
-  pagePrimaryControlClasses,
+  pagePrimaryInputClasses,
 } from '@/components/layout/page-tokens';
 import telegramIcon from '@/assets/channels/telegram.svg';
 import discordIcon from '@/assets/channels/discord.svg';
@@ -57,6 +43,23 @@ import feishuIcon from '@/assets/channels/feishu.svg';
 import wecomIcon from '@/assets/channels/wecom.svg';
 import qqIcon from '@/assets/channels/qq.svg';
 
+interface ChannelAccountItem {
+  accountId: string;
+  name: string;
+  configured: boolean;
+  status: 'connected' | 'connecting' | 'disconnected' | 'error';
+  lastError?: string;
+  isDefault: boolean;
+  agentId?: string;
+}
+
+interface ChannelGroupItem {
+  channelType: string;
+  defaultAccountId: string;
+  status: 'connected' | 'connecting' | 'disconnected' | 'error';
+  accounts: ChannelAccountItem[];
+}
+
 interface RuntimeProviderOption {
   runtimeProviderKey: string;
   accountId: string;
@@ -66,21 +69,28 @@ interface RuntimeProviderOption {
   suggestedModelIds: string[];
 }
 
-type SkillMode = 'default' | 'custom';
-type PromptMode = 'persona' | 'rules' | 'identity' | 'user';
+type AgentTriggerMode = 'manual' | 'channel' | 'schedule' | 'webhook';
 
-const PROMPT_FILE_BY_MODE: Record<PromptMode, string> = {
-  persona: 'SOUL.md',
-  rules: 'AGENTS.md',
-  identity: 'IDENTITY.md',
-  user: 'USER.md',
-};
+interface AgentProfileOption {
+  id: AgentProfileType;
+  label: string;
+  description: string;
+}
 
-const PROMPT_MODES: PromptMode[] = ['persona', 'rules', 'identity', 'user'];
-
-type AgentPromptFileResponse = {
-  content?: string;
-};
+interface AgentRuntimeSummary {
+  lastActiveAt: number | null;
+  sessionCount: number;
+  latestModel: string | null;
+  recentSessions: Array<{
+    key: string;
+    label: string;
+    preview: string | null;
+    updatedAt: number | null;
+    model: string | null;
+    triggerSource: AgentTriggerMode | 'unknown';
+    status: 'active' | 'idle';
+  }>;
+}
 
 function toSafeText(value: unknown, fallback = ''): string {
   if (typeof value === 'string') return value;
@@ -93,14 +103,20 @@ function toSafeStringArray(value: unknown): string[] {
   return value.map((item) => toSafeText(item)).filter(Boolean);
 }
 
+function summarizeNames(values: string[], emptyLabel: string): string {
+  if (values.length === 0) return emptyLabel;
+  if (values.length <= 2) return values.join('、');
+  return `${values.slice(0, 2).join('、')} +${values.length - 2}`;
+}
+
 function compareAgentSkillsForInitialDisplay(
   left: SkillSnapshot,
   right: SkillSnapshot,
-  initiallySelectedSkills: string[],
+  initiallySelectedSkillIds: string[],
 ): number {
   const score = (skill: SkillSnapshot) => {
     if (skill.enabled) return 0;
-    if (isSkillSelected(skill, initiallySelectedSkills)) return 1;
+    if (initiallySelectedSkillIds.includes(skill.id)) return 1;
     return 2;
   };
   return score(left) - score(right)
@@ -112,25 +128,79 @@ function isAssignableAgentSkill(skill: SkillSnapshot): boolean {
   return skill.enabled && !skill.isCore;
 }
 
-function getSkillAssignmentValue(skill: SkillSnapshot): string {
-  return skill.name.trim() || skill.id;
+interface WorkflowTemplate {
+  id: string;
+  label: string;
+  description: string;
+  steps: AgentWorkflowNode[];
 }
 
-function isSkillSelected(skill: SkillSnapshot, selectedSkills: string[]): boolean {
-  const assignmentValue = getSkillAssignmentValue(skill);
-  return selectedSkills.includes(skill.id) || selectedSkills.includes(assignmentValue);
+interface WorkflowStepTypeOption {
+  id: AgentWorkflowNode['type'];
+  label: string;
+  description: string;
 }
 
-function findSkillByAssignmentValue(skills: SkillSnapshot[], value: string): SkillSnapshot | undefined {
-  return skills.find((skill) => skill.id === value || getSkillAssignmentValue(skill) === value);
+interface WorkflowFailureOption {
+  id: NonNullable<AgentWorkflowNode['onFailure']>;
+  label: string;
+  description: string;
 }
 
-function normalizeSelectedSkillPayload(selectedSkills: string[], skills: SkillSnapshot[]): string[] {
-  return Array.from(new Set(
-    selectedSkills
-      .map((value) => findSkillByAssignmentValue(skills, value)?.name.trim() || value.trim())
-      .filter(Boolean),
-  ));
+function formatRelativeTime(timestamp: number | null, locale: string): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return '-';
+  const diffMs = Date.now() - timestamp;
+  const diffMinutes = Math.max(1, Math.round(diffMs / 60000));
+  const formatter = new Intl.RelativeTimeFormat(locale.startsWith('zh') ? 'zh-CN' : locale, { numeric: 'auto' });
+  if (diffMinutes < 60) return formatter.format(-diffMinutes, 'minute');
+  const diffHours = Math.round(diffMinutes / 60);
+  if (diffHours < 24) return formatter.format(-diffHours, 'hour');
+  const diffDays = Math.round(diffHours / 24);
+  return formatter.format(-diffDays, 'day');
+}
+
+function inferTriggerSourceFromSessionKey(sessionKey: string): AgentTriggerMode | 'unknown' {
+  if (!sessionKey) return 'unknown';
+  if (sessionKey.includes(':cron:') || sessionKey.includes('cron:')) return 'schedule';
+  if (sessionKey.includes(':webhook:') || sessionKey.includes('webhook:')) return 'webhook';
+  if (sessionKey.includes(':channel:') || sessionKey.includes(':telegram:') || sessionKey.includes(':wechat:') || sessionKey.includes(':discord:') || sessionKey.includes(':feishu:')) {
+    return 'channel';
+  }
+  if (sessionKey.startsWith('agent:')) return 'manual';
+  return 'unknown';
+}
+
+function inferRuntimeStatus(updatedAt: number | null): 'active' | 'idle' {
+  if (!updatedAt) return 'idle';
+  return Date.now() - updatedAt <= 30 * 60 * 1000 ? 'active' : 'idle';
+}
+
+function createWorkflowNode(
+  partial?: Partial<AgentWorkflowNode>,
+  index = 0,
+): AgentWorkflowNode {
+  return {
+    id: partial?.id || `step-${Date.now()}-${index}`,
+    type: partial?.type || 'instruction',
+    title: partial?.title || '',
+    target: partial?.target || null,
+    onFailure: partial?.onFailure || 'continue',
+    inputSpec: partial?.inputSpec || null,
+    outputSpec: partial?.outputSpec || null,
+    modelRef: partial?.modelRef || null,
+    code: partial?.code || null,
+  };
+}
+
+function normalizeWorkflowNodesFromAgent(agent: AgentSummary): AgentWorkflowNode[] {
+  if (Array.isArray(agent.workflowNodes) && agent.workflowNodes.length > 0) {
+    return agent.workflowNodes.map((node, index) => createWorkflowNode(node, index));
+  }
+  const fallbackSteps = toSafeStringArray(agent.workflowSteps);
+  if (fallbackSteps.length === 0) {
+    return [createWorkflowNode(undefined, 0)];
+  }
+  return fallbackSteps.map((step, index) => createWorkflowNode({ title: step, type: 'instruction' }, index));
 }
 
 function resolveRuntimeProviderKey(account: ProviderAccount): string {
@@ -151,51 +221,15 @@ function resolveRuntimeProviderKey(account: ProviderAccount): string {
   return account.vendorId;
 }
 
-function formatModelRef(modelRef: string | null | undefined, fallback: string): string {
+function splitModelRef(modelRef: string | null | undefined): { providerKey: string; modelId: string } | null {
   const value = (modelRef || '').trim();
-  if (!value) return fallback;
-  const parts = value.split('/');
-  return parts[parts.length - 1] || value;
-}
-
-function getAgentSkills(agent: AgentSummary): string[] {
-  return Array.isArray(agent.skills) ? agent.skills.filter(Boolean) : [];
-}
-
-function skillsPayloadEquals(left: string[] | null, right: string[] | null): boolean {
-  if (left === null || right === null) return left === right;
-  if (left.length !== right.length) return false;
-  return left.every((value, index) => value === right[index]);
-}
-
-function getAgentModelEditValue(agent: AgentSummary): string {
-  return agent.modelSource === 'agent' && agent.modelRef ? agent.modelRef : DEFAULT_MODEL_OPTION_VALUE;
-}
-
-function getAgentSkillEditMode(agent: AgentSummary): SkillMode {
-  return agent.skillsSource === 'agent' ? 'custom' : 'default';
-}
-
-function hasEditedAgentConflict(
-  original: AgentSummary,
-  latest: AgentSummary,
-  changes: {
-    name: boolean;
-    defaultRole: boolean;
-    model: boolean;
-    skills: boolean;
-  },
-): boolean {
-  if (changes.name && toSafeText(original.name, original.id) !== toSafeText(latest.name, latest.id)) return true;
-  if (changes.defaultRole && original.isDefault !== latest.isDefault) return true;
-  if (changes.model && getAgentModelEditValue(original) !== getAgentModelEditValue(latest)) return true;
-  if (changes.skills) {
-    const originalMode = getAgentSkillEditMode(original);
-    const latestMode = getAgentSkillEditMode(latest);
-    if (originalMode !== latestMode) return true;
-    if (originalMode === 'custom' && !skillsPayloadEquals(getAgentSkills(original), getAgentSkills(latest))) return true;
-  }
-  return false;
+  if (!value) return null;
+  const separatorIndex = value.indexOf('/');
+  if (separatorIndex <= 0 || separatorIndex >= value.length - 1) return null;
+  return {
+    providerKey: value.slice(0, separatorIndex),
+    modelId: value.slice(separatorIndex + 1),
+  };
 }
 
 function hasConfiguredProviderCredentials(
@@ -235,7 +269,7 @@ function buildRuntimeProviderOptions(
     const runtimeProviderKey = resolveRuntimeProviderKey(account);
     if (!runtimeProviderKey || deduped.has(runtimeProviderKey)) continue;
     const vendor = vendorMap.get(account.vendorId);
-    const label = account.label;
+    const label = `${account.label} (${vendor?.name || account.vendorId})`;
     const configuredModelId = account.model
       ? (account.model.startsWith(`${runtimeProviderKey}/`)
         ? account.model.slice(runtimeProviderKey.length + 1)
@@ -267,6 +301,7 @@ export function Agents() {
   const gatewayStatus = useGatewayStore((state) => state.status);
   const refreshProviderSnapshot = useProviderStore((state) => state.refreshProviderSnapshot);
   const newSession = useChatStore((state) => state.newSession);
+  const lastGatewayStateRef = useRef(gatewayStatus.state);
   const {
     agents,
     loading,
@@ -275,15 +310,26 @@ export function Agents() {
     createAgent,
     deleteAgent,
   } = useAgentsStore();
+  const [channelGroups, setChannelGroups] = useState<ChannelGroupItem[]>([]);
   const [hasCompletedInitialLoad, setHasCompletedInitialLoad] = useState(() => agents.length > 0);
 
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
   const [agentToDelete, setAgentToDelete] = useState<AgentSummary | null>(null);
 
+  const fetchChannelAccounts = useCallback(async () => {
+    try {
+      const response = await hostApiFetch<{ success: boolean; channels?: ChannelGroupItem[] }>('/api/channels/accounts');
+      setChannelGroups(response.channels || []);
+    } catch {
+      // Keep the last rendered snapshot when channel account refresh fails.
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
-    void Promise.all([fetchAgents(), refreshProviderSnapshot()]).finally(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void Promise.all([fetchAgents(), fetchChannelAccounts(), refreshProviderSnapshot()]).finally(() => {
       if (mounted) {
         setHasCompletedInitialLoad(true);
       }
@@ -291,7 +337,28 @@ export function Agents() {
     return () => {
       mounted = false;
     };
-  }, [fetchAgents, refreshProviderSnapshot]);
+  }, [fetchAgents, fetchChannelAccounts, refreshProviderSnapshot]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeHostEvent('gateway:channel-status', () => {
+      void fetchChannelAccounts();
+    });
+    return () => {
+      if (typeof unsubscribe === 'function') {
+        unsubscribe();
+      }
+    };
+  }, [fetchChannelAccounts]);
+
+  useEffect(() => {
+    const previousGatewayState = lastGatewayStateRef.current;
+    lastGatewayStateRef.current = gatewayStatus.state;
+
+    if (previousGatewayState !== 'running' && gatewayStatus.state === 'running') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void fetchChannelAccounts();
+    }
+  }, [fetchChannelAccounts, gatewayStatus.state]);
 
   const activeAgent = useMemo(
     () => agents.find((agent) => agent.id === activeAgentId) ?? null,
@@ -302,9 +369,10 @@ export function Agents() {
     () => [...agents].sort((left, right) => Number(right.isDefault) - Number(left.isDefault)),
     [agents],
   );
+  const visibleChannelGroups = channelGroups;
   const isUsingStableValue = loading && hasCompletedInitialLoad;
   const handleRefresh = () => {
-    void fetchAgents();
+    void Promise.all([fetchAgents(), fetchChannelAccounts()]);
   };
   const handleStartChat = useCallback((agent: AgentSummary) => {
     newSession(agent.id);
@@ -331,7 +399,7 @@ export function Agents() {
                 data-testid="agents-refresh-button"
                 variant="outline"
                 onClick={handleRefresh}
-                className={cn(pagePrimaryControlClasses, 'border-[#d4dceb] bg-white text-[#223047] hover:bg-[#f3f6fb] dark:border-white/10 dark:bg-transparent dark:text-white dark:hover:bg-white/6')}
+                className="h-10 rounded-lg px-4 text-[13px] font-medium border-[#d4dceb] bg-white text-[#223047] shadow-none hover:bg-[#f3f6fb] dark:border-white/10 dark:bg-transparent dark:text-white dark:hover:bg-white/6"
               >
                 <RefreshCw className={cn('h-3.5 w-3.5 mr-2', isUsingStableValue && 'animate-spin')} />
                 {t('refresh')}
@@ -339,7 +407,7 @@ export function Agents() {
               <Button
                 data-testid="agents-add-button"
                 onClick={() => setShowAddDialog(true)}
-                className={pagePrimaryControlClasses}
+                className="h-10 rounded-lg px-4 text-[13px] font-medium shadow-none"
               >
                 <Plus className="h-3.5 w-3.5 mr-2" />
                 {t('addAgent')}
@@ -375,6 +443,7 @@ export function Agents() {
               <AgentCard
                 key={agent.id}
                 agent={agent}
+                channelGroups={visibleChannelGroups}
                 onStartChat={() => handleStartChat(agent)}
                 onOpenSettings={() => setActiveAgentId(agent.id)}
                 onDelete={() => setAgentToDelete(agent)}
@@ -387,8 +456,8 @@ export function Agents() {
       {showAddDialog && (
         <AddAgentDialog
           onClose={() => setShowAddDialog(false)}
-          onCreate={async (name) => {
-            const created = await createAgent(name);
+          onCreate={async (name, options) => {
+            const created = await createAgent(name, options);
             if (!created) return;
             setShowAddDialog(false);
             toast.success(t('toast.agentCreated'));
@@ -399,7 +468,7 @@ export function Agents() {
       {activeAgent && (
         <AgentSettingsModal
           agent={activeAgent}
-          onStartChat={() => handleStartChat(activeAgent)}
+          channelGroups={visibleChannelGroups}
           onClose={() => setActiveAgentId(null)}
         />
       )}
@@ -442,19 +511,27 @@ export function Agents() {
 
 function AgentOverviewCard({
   agent,
+  channelGroups,
   onStartChat,
   onOpenSettings,
   onDelete,
 }: {
   agent: AgentSummary;
+  channelGroups: ChannelGroupItem[];
   onStartChat: () => void;
   onOpenSettings: () => void;
   onDelete: () => void;
 }) {
   const { t } = useTranslation('agents');
   const safeAgentName = toSafeText(agent.name, agent.id);
-  const modelDisplay = formatModelRef(agent.modelRef, t('none'));
-  const actionButtonClasses = 'pointer-events-none h-10 w-10 rounded-lg border-black/10 bg-white/78 text-foreground opacity-0 shadow-none transition-all duration-200 hover:bg-black/5 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]';
+  const safeProfileTypeLabel = agent.profileType
+    ? t(`profileTypes.${agent.profileType}.label`)
+    : t('profileTypes.specialist.label');
+  const safeObjective = toSafeText(agent.objective);
+  const safeDescription = toSafeText(agent.description);
+  const roleDescription = safeDescription || safeObjective || t(`profileTypes.${agent.profileType || 'specialist'}.description`);
+  const actionButtonClasses = 'h-10 w-full rounded-lg border-black/10 bg-white/70 text-[13px] font-medium text-foreground opacity-0 shadow-none transition-all duration-200 hover:bg-black/5 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]';
+  void channelGroups;
 
   return (
     <div
@@ -506,51 +583,55 @@ function AgentOverviewCard({
 
       <div className="mt-2.5 flex justify-center">
         <Badge
-          data-testid="agent-model-name-badge"
+          data-testid="agent-role-type-badge"
           variant="outline"
-          title={agent.modelRef || modelDisplay}
           className="rounded-md border-black/10 bg-black/[0.03] px-3 py-1 text-[12px] font-medium text-foreground/82 dark:border-white/10 dark:bg-white/[0.04]"
         >
-          {modelDisplay}
+          {safeProfileTypeLabel}
         </Badge>
       </div>
 
-      <div className="mt-auto flex items-center justify-center gap-3 pt-6">
-        <Button
-          data-testid="agent-start-chat-button"
-          variant="outline"
-          size="icon"
-          onClick={onStartChat}
-          title={t('startChatWithAgent', { name: safeAgentName })}
-          aria-label={t('startChatWithAgent', { name: safeAgentName })}
-          className={actionButtonClasses}
-        >
-          <MessageCircle className="h-4 w-4" />
-        </Button>
+      <p
+        data-testid="agent-role-description"
+        className="mt-3.5 min-h-[48px] line-clamp-2 text-center text-[14px] leading-6 text-foreground/68"
+      >
+        {roleDescription}
+      </p>
 
-        <Button
-          data-testid="agent-open-settings-button"
-          variant="outline"
-          size="icon"
-          onClick={onOpenSettings}
-          title={t('settings')}
-          aria-label={t('settings')}
-          className={actionButtonClasses}
-        >
-          <Settings2 className="h-4 w-4" />
-        </Button>
-      </div>
+      <Button
+        data-testid="agent-start-chat-button"
+        variant="outline"
+        onClick={onStartChat}
+        title={t('startChatWithAgent', { name: safeAgentName })}
+        className={cn('pointer-events-none mt-auto', actionButtonClasses)}
+      >
+        <MessageCircle className="mr-2 h-4 w-4" />
+        {t('startChat')}
+      </Button>
+
+      <Button
+        data-testid="agent-open-settings-button"
+        variant="outline"
+        onClick={onOpenSettings}
+        title={t('settings')}
+        className={cn('pointer-events-none mt-2', actionButtonClasses)}
+      >
+        <Settings2 className="mr-2 h-4 w-4" />
+        {t('settings')}
+      </Button>
     </div>
   );
 }
 
 function AgentCard({
   agent,
+  channelGroups,
   onStartChat,
   onOpenSettings,
   onDelete,
 }: {
   agent: AgentSummary;
+  channelGroups: ChannelGroupItem[];
   onStartChat: () => void;
   onOpenSettings: () => void;
   onDelete: () => void;
@@ -558,6 +639,7 @@ function AgentCard({
   return (
     <AgentOverviewCard
       agent={agent}
+      channelGroups={channelGroups}
       onStartChat={onStartChat}
       onOpenSettings={onOpenSettings}
       onDelete={onDelete}
@@ -566,101 +648,10 @@ function AgentCard({
 }
 
 const inputClasses = cn(pageFormInputClasses, 'font-mono');
+const selectClasses = cn(selectBaseClasses, 'h-[44px] rounded-lg border-black/10 bg-background dark:bg-muted shadow-sm transition-all focus-visible:border-blue-500 focus-visible:ring-blue-500/50 dark:border-white/10');
+const workflowSelectClasses = cn(selectClasses, 'mt-2');
 const labelClasses = 'text-[14px] text-foreground/80 font-bold';
-const DEFAULT_MODEL_OPTION_VALUE = '__default__';
-
-function getInitialSkillMode(agent: AgentSummary): SkillMode {
-  return getAgentSkillEditMode(agent);
-}
-
-function buildModelSelectOptions(
-  runtimeProviderOptions: RuntimeProviderOption[],
-  defaultModelRef: string | null,
-  currentModelRef: string | null,
-  t: (key: string, options?: Record<string, unknown>) => string,
-): SearchableSelectOption[] {
-  const defaultLabel = defaultModelRef
-    ? t('settingsDialog.defaultModelOption', { model: formatModelRef(defaultModelRef, defaultModelRef) })
-    : t('settingsDialog.defaultModelOptionEmpty');
-  const providerOptions = runtimeProviderOptions.map((provider) => {
-    const candidateModelIds = Array.from(new Set([
-      provider.configuredModelId,
-      ...provider.suggestedModelIds,
-    ].filter(Boolean) as string[]));
-    return {
-      label: provider.label,
-      selectable: false,
-      children: candidateModelIds.map((modelId) => ({
-        value: `${provider.runtimeProviderKey}/${modelId}`,
-        label: modelId,
-      })),
-    };
-  });
-  const knownValues = new Set(
-    providerOptions.flatMap((provider) => provider.children?.map((child) => child.value) || []),
-  );
-  const customCurrentModel = currentModelRef && currentModelRef !== defaultModelRef && !knownValues.has(currentModelRef)
-    ? [{
-        value: currentModelRef,
-        label: formatModelRef(currentModelRef, currentModelRef),
-        description: t('settingsDialog.currentModelOptionDescription'),
-      }]
-    : [];
-  return [
-    {
-      value: DEFAULT_MODEL_OPTION_VALUE,
-      label: defaultLabel,
-      description: defaultModelRef ? undefined : t('settingsDialog.defaultModelMissing'),
-    },
-    ...customCurrentModel,
-    ...providerOptions,
-  ];
-}
-
-function SectionTitle({
-  id,
-  title,
-  action,
-}: {
-  id: string;
-  title: string;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <h3 id={id} className="text-[16px] font-semibold text-[#223047] dark:text-foreground">
-        {title}
-      </h3>
-      {action}
-    </div>
-  );
-}
-
-function AgentAvatarPreview({
-  avatar,
-  emoji,
-  name,
-  size,
-}: {
-  avatar: string;
-  emoji: string;
-  name: string;
-  size: 'sm' | 'lg';
-}) {
-  const dimensionClasses = size === 'lg' ? 'h-16 w-16 text-[28px]' : 'h-12 w-12 text-[22px]';
-  const initial = (emoji || name.trim().slice(0, 1).toUpperCase() || '?');
-  return (
-    <div className={cn('shrink-0 overflow-hidden rounded-full border border-primary/18 bg-primary/10 text-primary', dimensionClasses)}>
-      {avatar ? (
-        <img src={avatar} alt="" className="h-full w-full object-cover" />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center">
-          {initial}
-        </div>
-      )}
-    </div>
-  );
-}
+const selectIconStyle = getSelectIconStyle();
 
 function ChannelLogo({ type }: { type: ChannelType }) {
   switch (type) {
@@ -690,17 +681,58 @@ function AddAgentDialog({
   onCreate,
 }: {
   onClose: () => void;
-  onCreate: (name: string) => Promise<void>;
+  onCreate: (
+    name: string,
+    options: {
+      inheritWorkspace: boolean;
+      studio?: {
+        profileType?: AgentProfileType | null;
+        description?: string | null;
+        objective?: string | null;
+        boundaries?: string | null;
+        outputContract?: string | null;
+      };
+    },
+  ) => Promise<void>;
 }) {
   const { t } = useTranslation('agents');
   const [name, setName] = useState('');
+  const [inheritWorkspace, setInheritWorkspace] = useState(false);
+  const [profileType, setProfileType] = useState<AgentProfileType>('specialist');
+  const [objective, setObjective] = useState('');
+  const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const profileOptions = useMemo<AgentProfileOption[]>(() => ([
+    {
+      id: 'specialist',
+      label: t('profileTypes.specialist.label'),
+      description: t('profileTypes.specialist.description'),
+    },
+    {
+      id: 'executor',
+      label: t('profileTypes.executor.label'),
+      description: t('profileTypes.executor.description'),
+    },
+    {
+      id: 'coordinator',
+      label: t('profileTypes.coordinator.label'),
+      description: t('profileTypes.coordinator.description'),
+    },
+  ]), [t]);
 
   const handleSubmit = async () => {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      await onCreate(name.trim());
+      await onCreate(name.trim(), {
+        inheritWorkspace,
+        studio: {
+          profileType,
+          objective: objective.trim() || null,
+          description: description.trim() || null,
+        },
+      });
     } catch (error) {
       toast.error(t('toast.agentCreateFailed', { error: String(error) }));
       setSaving(false);
@@ -734,11 +766,61 @@ function AddAgentDialog({
               className={inputClasses}
             />
           </div>
+          <div className="space-y-2.5">
+            <Label htmlFor="agent-profile-type" className={labelClasses}>{t('createDialog.profileTypeLabel')}</Label>
+            <select
+              id="agent-profile-type"
+              value={profileType}
+              onChange={(event) => setProfileType(event.target.value as AgentProfileType)}
+              className={selectClasses}
+              style={selectIconStyle}
+            >
+              {profileOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-[13px] text-foreground/60">
+              {profileOptions.find((option) => option.id === profileType)?.description}
+            </p>
+          </div>
+          <div className="space-y-2.5">
+            <Label htmlFor="agent-objective" className={labelClasses}>{t('createDialog.objectiveLabel')}</Label>
+            <textarea
+              id="agent-objective"
+              value={objective}
+              onChange={(event) => setObjective(event.target.value)}
+              placeholder={t('createDialog.objectivePlaceholder')}
+              className="min-h-24 w-full rounded-2xl border border-black/10 bg-background px-4 py-3 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:border-white/10 dark:bg-muted"
+            />
+          </div>
+          <div className="space-y-2.5">
+            <Label htmlFor="agent-role" className={labelClasses}>{t('createDialog.roleLabel')}</Label>
+            <textarea
+              id="agent-role"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              placeholder={t('createDialog.rolePlaceholder')}
+              className="min-h-24 w-full rounded-2xl border border-black/10 bg-background px-4 py-3 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:border-white/10 dark:bg-muted"
+            />
+          </div>
+          <div className="flex items-center justify-between">
+            <div className="space-y-0.5">
+              <Label htmlFor="inherit-workspace" className={labelClasses}>{t('createDialog.inheritWorkspaceLabel')}</Label>
+              <p className="text-[13px] text-foreground/60">{t('createDialog.inheritWorkspaceDescription')}</p>
+            </div>
+            <Switch
+              id="inherit-workspace"
+              checked={inheritWorkspace}
+              onCheckedChange={setInheritWorkspace}
+            />
+          </div>
           <div className="flex justify-end gap-2">
             <Button
               variant="outline"
               onClick={onClose}
-              className={cn(pageCompactControlClasses, 'border-black/10 bg-transparent text-foreground/80 hover:bg-black/5 hover:text-foreground dark:border-white/10 dark:hover:bg-white/5')}
+              className="h-9 text-[13px] font-medium rounded-full px-4 border-black/10 dark:border-white/10 bg-transparent hover:bg-black/5 dark:hover:bg-white/5 shadow-none text-foreground/80 hover:text-foreground"
             >
               {t('common:actions.cancel')}
             </Button>
@@ -746,7 +828,7 @@ function AddAgentDialog({
               onClick={() => void handleSubmit()}
               data-testid="add-agent-save-button"
               disabled={saving || !name.trim()}
-              className={pageCompactControlClasses}
+              className="h-9 text-[13px] font-medium rounded-full px-4 shadow-none"
             >
               {saving ? (
                 <>
@@ -766,136 +848,1336 @@ function AddAgentDialog({
 
 function AgentSettingsModal({
   agent,
-  onStartChat,
+  channelGroups,
   onClose,
 }: {
   agent: AgentSummary;
-  onStartChat: () => void;
+  channelGroups: ChannelGroupItem[];
   onClose: () => void;
 }) {
   const translation = useTranslation('agents');
   const { t } = translation;
-  const { updateAgentDetails, defaultModelRef } = useAgentsStore();
-  const gatewayStatus = useGatewayStore((state) => state.status);
-  const skills = useSkillsStore((state) => state.skills);
-  const fetchSkills = useSkillsStore((state) => state.fetchSkills);
+  const currentLanguage = translation.i18n?.language || 'zh-CN';
+  const navigate = useNavigate();
+  const { updateAgent, updateAgentStudio, defaultModelRef, agents } = useAgentsStore();
+  const gatewayRpc = useGatewayStore((state) => state.rpc);
+  const switchSession = useChatStore((state) => state.switchSession);
+  const loadHistory = useChatStore((state) => state.loadHistory);
+  const sessionLabels = useChatStore((state) => state.sessionLabels);
   const providerAccounts = useProviderStore((state) => state.accounts);
   const providerStatuses = useProviderStore((state) => state.statuses);
   const providerVendors = useProviderStore((state) => state.vendors);
   const providerDefaultAccountId = useProviderStore((state) => state.defaultAccountId);
+  const skills = useSkillsStore((state) => state.skills);
+  const fetchSkills = useSkillsStore((state) => state.fetchSkills);
   const safeAgentName = useMemo(() => toSafeText(agent.name, agent.id), [agent.id, agent.name]);
+  const safeModelDisplay = useMemo(() => toSafeText(agent.modelDisplay, t('none')), [agent.modelDisplay, t]);
   const safeChannelTypes = useMemo(() => toSafeStringArray(agent.channelTypes), [agent.channelTypes]);
-  const safeSkillIds = useMemo(() => getAgentSkills(agent), [agent]);
-  const initialSkillMode = useMemo(() => getInitialSkillMode(agent), [agent]);
-  const initialIdentity = useMemo(() => ({
-    emoji: toSafeText(agent.identity?.emoji),
-    avatar: toSafeText(agent.identity?.avatar),
-  }), [agent.identity?.avatar, agent.identity?.emoji]);
-  const initialModelValue = agent.modelSource === 'agent' && agent.modelRef ? agent.modelRef : DEFAULT_MODEL_OPTION_VALUE;
+  const safeSkillIds = useMemo(() => toSafeStringArray(agent.skillIds), [agent.skillIds]);
+  const safeWorkflowNodes = useMemo(() => normalizeWorkflowNodesFromAgent(agent), [agent]);
+  const safeTriggerModes = useMemo(() => toSafeStringArray(agent.triggerModes), [agent.triggerModes]);
+  const safeDescription = useMemo(() => toSafeText(agent.description), [agent.description]);
+  const safeObjective = useMemo(() => toSafeText(agent.objective), [agent.objective]);
+  const safeBoundaries = useMemo(() => toSafeText(agent.boundaries), [agent.boundaries]);
+  const safeOutputContract = useMemo(() => toSafeText(agent.outputContract), [agent.outputContract]);
+  const safeProfileType = useMemo<AgentProfileType>(() => {
+    if (agent.profileType === 'executor' || agent.profileType === 'coordinator') return agent.profileType;
+    return 'specialist';
+  }, [agent.profileType]);
+  const safeSkillIdsKey = useMemo(() => safeSkillIds.join('|'), [safeSkillIds]);
+  const safeWorkflowStepsKey = useMemo(() => {
+    return safeWorkflowNodes
+      .filter((node) => node.title.trim())
+      .map((node) => (node.target ? `${node.title.trim()} · ${node.target.trim()}` : node.title.trim()))
+      .join('|');
+  }, [safeWorkflowNodes]);
+  const safeTriggerModesKey = useMemo(() => (safeTriggerModes.length > 0 ? safeTriggerModes : ['manual']).join('|'), [safeTriggerModes]);
   const [name, setName] = useState(safeAgentName);
-  const [setAsDefaultRole, setSetAsDefaultRole] = useState(agent.isDefault);
-  const [selectedModelValue, setSelectedModelValue] = useState(initialModelValue);
-  const [promptMode, setPromptMode] = useState<PromptMode>('persona');
-  const [promptContents, setPromptContents] = useState<Partial<Record<PromptMode, string>>>({});
-  const [initialPromptContents, setInitialPromptContents] = useState<Partial<Record<PromptMode, string>>>({});
-  const [promptLoading, setPromptLoading] = useState(false);
-  const [promptError, setPromptError] = useState(false);
-  const [skillMode, setSkillMode] = useState<SkillMode>(initialSkillMode);
+  const [profileType, setProfileType] = useState<AgentProfileType>(safeProfileType);
+  const [description, setDescription] = useState(safeDescription);
+  const [objective, setObjective] = useState(safeObjective);
+  const [boundaries, setBoundaries] = useState(safeBoundaries);
+  const [outputContract, setOutputContract] = useState(safeOutputContract);
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>(safeSkillIds);
-  const [agentSkillOptions, setAgentSkillOptions] = useState<SkillSnapshot[] | null>(null);
-  const [agentSkillOptionsLoading, setAgentSkillOptionsLoading] = useState(false);
-  const [agentSkillOptionsError, setAgentSkillOptionsError] = useState(false);
-  const [savingDetails, setSavingDetails] = useState(false);
+  const [skillDisplayOrderIds, setSkillDisplayOrderIds] = useState<string[]>([]);
+  const [workflowNodes, setWorkflowNodes] = useState<AgentWorkflowNode[]>(safeWorkflowNodes);
+  const [selectedTriggerModes, setSelectedTriggerModes] = useState<string[]>(safeTriggerModes.length > 0 ? safeTriggerModes : ['manual']);
+  const [skillQuery, setSkillQuery] = useState('');
+  const [runtimeSummary, setRuntimeSummary] = useState<AgentRuntimeSummary>({
+    lastActiveAt: null,
+    sessionCount: 0,
+    latestModel: null,
+    recentSessions: [],
+  });
+  const [loadingRuntime, setLoadingRuntime] = useState(false);
+  const [savingName, setSavingName] = useState(false);
+  const [savingStudio, setSavingStudio] = useState(false);
+  const [showModelModal, setShowModelModal] = useState(false);
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
-  const [showConflictConfirm, setShowConflictConfirm] = useState(false);
 
   useEffect(() => {
     setName(safeAgentName);
-    setSetAsDefaultRole(agent.isDefault);
-    setSelectedModelValue(initialModelValue);
-    setPromptMode('persona');
-    setPromptContents({});
-    setInitialPromptContents({});
-    setPromptLoading(false);
-    setPromptError(false);
-    setSkillMode(initialSkillMode);
+    setProfileType(safeProfileType);
+    setDescription(safeDescription);
+    setObjective(safeObjective);
+    setBoundaries(safeBoundaries);
+    setOutputContract(safeOutputContract);
     setSelectedSkillIds(safeSkillIds);
+    setSkillDisplayOrderIds([]);
+    setWorkflowNodes(safeWorkflowNodes);
+    setSelectedTriggerModes(safeTriggerModes.length > 0 ? safeTriggerModes : ['manual']);
+    setSkillQuery('');
   }, [
     agent.id,
-    agent.isDefault,
-    initialModelValue,
-    initialSkillMode,
     safeAgentName,
+    safeBoundaries,
+    safeDescription,
+    safeObjective,
+    safeOutputContract,
+    safeProfileType,
     safeSkillIds,
+    safeTriggerModes,
+    safeWorkflowNodes,
   ]);
 
-  const isGatewayRunning = gatewayStatus.state === 'running';
+  useEffect(() => {
+    void fetchSkills();
+  }, [fetchSkills]);
 
   useEffect(() => {
-    if (promptContents[promptMode] !== undefined) return;
+    if (skillDisplayOrderIds.length > 0 || skills.length === 0) return;
+    setSkillDisplayOrderIds(
+      skills
+        .filter(isAssignableAgentSkill)
+        .sort((left, right) => compareAgentSkillsForInitialDisplay(left, right, safeSkillIds))
+        .map((skill) => skill.id),
+    );
+  }, [safeSkillIds, skillDisplayOrderIds.length, skills]);
+
+  useEffect(() => {
     let cancelled = false;
-    setPromptLoading(true);
-    setPromptError(false);
-    const fileName = PROMPT_FILE_BY_MODE[promptMode];
-    void hostApiFetch<AgentPromptFileResponse>(
-      `/api/agents/${encodeURIComponent(agent.id)}/prompt-files/${encodeURIComponent(fileName)}`,
-    )
-      .then((file) => {
+
+    const loadRuntimeSummary = async () => {
+      setLoadingRuntime(true);
+      try {
+        const result = await gatewayRpc<{ sessions?: Array<Record<string, unknown>> }>('sessions.list', {});
         if (cancelled) return;
-        const content = toSafeText(file.content);
-        setPromptContents((current) => ({ ...current, [promptMode]: content }));
-        setInitialPromptContents((current) => ({ ...current, [promptMode]: content }));
-      })
-      .catch(() => {
-        if (!cancelled) setPromptError(true);
-      })
-      .finally(() => {
-        if (!cancelled) setPromptLoading(false);
-      });
+        const agentSessionPrefix = `agent:${agent.id}:`;
+        const matchingSessions = (Array.isArray(result.sessions) ? result.sessions : [])
+          .map((session) => ({
+            key: toSafeText(session.key),
+            model: toSafeText(session.model) || null,
+            updatedAt: typeof session.updatedAt === 'number'
+              ? session.updatedAt
+              : (typeof session.updatedAt === 'string' ? Number(new Date(session.updatedAt)) : undefined),
+          }))
+          .filter((session) => Boolean(session.key) && session.key.startsWith(agentSessionPrefix));
+
+        const sortedByUpdatedAt = [...matchingSessions].sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0));
+        setRuntimeSummary({
+          lastActiveAt: sortedByUpdatedAt[0]?.updatedAt ?? null,
+          sessionCount: matchingSessions.length,
+          latestModel: sortedByUpdatedAt.find((session) => session.model)?.model || null,
+          recentSessions: sortedByUpdatedAt.slice(0, 6).map((session) => ({
+            key: session.key,
+            label: sessionLabels[session.key] || session.key.split(':').slice(2).join(':') || session.key,
+            preview: sessionLabels[session.key] || null,
+            updatedAt: session.updatedAt ?? null,
+            model: session.model,
+            triggerSource: inferTriggerSourceFromSessionKey(session.key),
+            status: inferRuntimeStatus(session.updatedAt ?? null),
+          })),
+        });
+      } catch {
+        if (!cancelled) {
+          setRuntimeSummary({
+            lastActiveAt: null,
+            sessionCount: 0,
+            latestModel: null,
+            recentSessions: [],
+          });
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingRuntime(false);
+        }
+      }
+    };
+
+    void loadRuntimeSummary();
     return () => {
       cancelled = true;
     };
-  }, [agent.id, promptContents, promptMode]);
+  }, [agent.id, gatewayRpc, sessionLabels]);
 
-  useEffect(() => {
-    if (isGatewayRunning) {
-      void fetchSkills(true);
-    }
-  }, [fetchSkills, isGatewayRunning]);
+  const hasNameChanges = name.trim() !== safeAgentName;
+  const normalizedWorkflowNodes = workflowNodes
+    .map((node, index) => createWorkflowNode({
+      ...node,
+      title: node.title.trim(),
+      target: node.target?.trim() || null,
+      inputSpec: node.inputSpec?.trim() || null,
+      outputSpec: node.outputSpec?.trim() || null,
+      modelRef: node.modelRef?.trim() || null,
+      code: node.code?.trim() || null,
+    }, index))
+    .filter((node) => node.title);
+  const normalizedWorkflowSteps = normalizedWorkflowNodes.map((node) => (
+    node.target ? `${node.title} · ${node.target}` : node.title
+  ));
+  const normalizedTriggerModes = Array.from(new Set(selectedTriggerModes.map((mode) => mode.trim()).filter(Boolean)));
+  const hasStudioChanges = profileType !== safeProfileType
+    || description.trim() !== safeDescription.trim()
+    || objective.trim() !== safeObjective.trim()
+    || boundaries.trim() !== safeBoundaries.trim()
+    || outputContract.trim() !== safeOutputContract.trim()
+    || selectedSkillIds.join('|') !== safeSkillIdsKey
+    || normalizedWorkflowSteps.join('|') !== safeWorkflowStepsKey
+    || normalizedTriggerModes.join('|') !== safeTriggerModesKey;
 
-  useEffect(() => {
-    if (skillMode !== 'custom' || !isGatewayRunning) {
-      setAgentSkillOptions(null);
-      setAgentSkillOptionsLoading(false);
-      setAgentSkillOptionsError(false);
+  const handleRequestClose = () => {
+    if (savingName || savingStudio || hasNameChanges || hasStudioChanges) {
+      setShowCloseConfirm(true);
       return;
     }
-    let cancelled = false;
-    setAgentSkillOptions(null);
-    setAgentSkillOptionsLoading(true);
-    setAgentSkillOptionsError(false);
-    void hostApiFetch<SkillSnapshot[]>(`/api/skills?agentId=${encodeURIComponent(agent.id)}`)
-      .then((nextSkills) => {
-        if (!cancelled) {
-          setAgentSkillOptions(Array.isArray(nextSkills) ? nextSkills : []);
-          setAgentSkillOptionsError(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAgentSkillOptions(null);
-          setAgentSkillOptionsError(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setAgentSkillOptionsLoading(false);
-        }
+    onClose();
+  };
+
+  const handleSaveName = async () => {
+    if (!name.trim() || name.trim() === safeAgentName) return;
+    setSavingName(true);
+    try {
+      const updated = await updateAgent(agent.id, name.trim());
+      if (!updated) return;
+      toast.success(t('toast.agentUpdated'));
+    } catch (error) {
+      toast.error(t('toast.agentUpdateFailed', { error: String(error) }));
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  const handleToggleSkill = (skill: SkillSnapshot) => {
+    if (!skill.enabled && !selectedSkillIds.includes(skill.id)) return;
+    setSelectedSkillIds((current) => (
+      current.includes(skill.id)
+        ? current.filter((id) => id !== skill.id)
+        : [...current, skill.id]
+    ));
+  };
+
+  const handleWorkflowNodeChange = <K extends keyof AgentWorkflowNode>(
+    index: number,
+    field: K,
+    value: AgentWorkflowNode[K],
+  ) => {
+    setWorkflowNodes((current) => current.map((node, nodeIndex) => (
+      nodeIndex === index ? { ...node, [field]: value } : node
+    )));
+  };
+
+  const handleAddWorkflowStep = () => {
+    setWorkflowNodes((current) => [...current, createWorkflowNode(undefined, current.length)]);
+  };
+
+  const handleRemoveWorkflowStep = (index: number) => {
+    setWorkflowNodes((current) => {
+      const next = current.filter((_, stepIndex) => stepIndex !== index);
+      return next.length > 0 ? next : [createWorkflowNode(undefined, 0)];
+    });
+  };
+
+  const handleMoveWorkflowStep = (index: number, direction: 'up' | 'down') => {
+    setWorkflowNodes((current) => {
+      const targetIndex = direction === 'up' ? index - 1 : index + 1;
+      if (targetIndex < 0 || targetIndex >= current.length) {
+        return current;
+      }
+      const next = [...current];
+      const [item] = next.splice(index, 1);
+      next.splice(targetIndex, 0, item);
+      return next;
+    });
+  };
+
+  const handleToggleTriggerMode = (mode: AgentTriggerMode) => {
+    setSelectedTriggerModes((current) => {
+      if (current.includes(mode)) {
+        if (current.length === 1) return current;
+        return current.filter((item) => item !== mode);
+      }
+      return [...current, mode];
+    });
+  };
+
+  const handleSaveStudio = async () => {
+    setSavingStudio(true);
+    try {
+      const updated = await updateAgentStudio(agent.id, {
+        description: description.trim() || null,
+        profileType,
+        objective: objective.trim() || null,
+        boundaries: boundaries.trim() || null,
+        outputContract: outputContract.trim() || null,
+        skillIds: selectedSkillIds,
+        workflowSteps: normalizedWorkflowSteps,
+        workflowNodes: normalizedWorkflowNodes,
+        triggerModes: normalizedTriggerModes,
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [agent.id, isGatewayRunning, skillMode]);
+      if (!updated) return;
+      toast.success(t('toast.agentStudioUpdated'));
+      onClose();
+    } catch (error) {
+      toast.error(t('toast.agentStudioUpdateFailed', { error: String(error) }));
+    } finally {
+      setSavingStudio(false);
+    }
+  };
+
+  const assignedChannels = channelGroups.flatMap((group) =>
+    group.accounts
+      .filter((account) => account.agentId === agent.id)
+      .map((account) => ({
+        channelType: group.channelType as ChannelType,
+        accountId: account.accountId,
+        name:
+          account.accountId === 'default'
+            ? t('settingsDialog.mainAccount')
+            : account.name || account.accountId,
+        error: account.lastError,
+      })),
+  );
+  const assignedSkillDetails = selectedSkillIds
+    .map((skillId) => skills.find((skill) => skill.id === skillId))
+    .filter(Boolean) as SkillSnapshot[];
+  const assignableSkills = useMemo(() => skills.filter(isAssignableAgentSkill), [skills]);
+  const runtimeProviderOptions = useMemo(
+    () => buildRuntimeProviderOptions(
+      providerAccounts,
+      providerStatuses,
+      providerVendors,
+      providerDefaultAccountId,
+    ),
+    [providerAccounts, providerDefaultAccountId, providerStatuses, providerVendors],
+  );
+  const visibleSkills = useMemo(() => {
+    const sourceSkills = assignableSkills;
+    const skillById = new Map(sourceSkills.map((skill) => [skill.id, skill]));
+    const ordered = skillDisplayOrderIds
+      .map((skillId) => skillById.get(skillId))
+      .filter(Boolean) as SkillSnapshot[];
+    const orderedIds = new Set(ordered.map((skill) => skill.id));
+    const newSkills = sourceSkills
+      .filter((skill) => !orderedIds.has(skill.id))
+      .sort((left, right) => compareAgentSkillsForInitialDisplay(left, right, safeSkillIds));
+    return [...ordered, ...newSkills];
+  }, [assignableSkills, safeSkillIds, skillDisplayOrderIds]);
+  const normalizedSkillQuery = skillQuery.trim().toLowerCase();
+  const filteredSkills = visibleSkills
+    .filter((skill) => {
+      if (!normalizedSkillQuery) return true;
+      const haystack = [skill.name, skill.description, skill.id]
+        .map((value) => toSafeText(value).toLowerCase())
+        .join(' ');
+      return haystack.includes(normalizedSkillQuery);
+    });
+  const channelSummary = assignedChannels.map((channel) => `${CHANNEL_NAMES[channel.channelType]} · ${channel.name}`);
+  const workflowTemplates = useMemo<WorkflowTemplate[]>(() => [
+    {
+      id: 'support',
+      label: t('settingsDialog.workflowTemplates.support.label'),
+      description: t('settingsDialog.workflowTemplates.support.description'),
+      steps: [
+        createWorkflowNode({ type: 'instruction', title: t('settingsDialog.workflowTemplates.support.steps.0') }, 0),
+        createWorkflowNode({ type: 'skill', title: t('settingsDialog.workflowTemplates.support.steps.1') }, 1),
+        createWorkflowNode({ type: 'model', title: t('settingsDialog.workflowTemplates.support.steps.2') }, 2),
+        createWorkflowNode({ type: 'channel', title: t('settingsDialog.workflowTemplates.support.steps.3') }, 3),
+      ],
+    },
+    {
+      id: 'ops',
+      label: t('settingsDialog.workflowTemplates.ops.label'),
+      description: t('settingsDialog.workflowTemplates.ops.description'),
+      steps: [
+        createWorkflowNode({ type: 'instruction', title: t('settingsDialog.workflowTemplates.ops.steps.0') }, 0),
+        createWorkflowNode({ type: 'skill', title: t('settingsDialog.workflowTemplates.ops.steps.1') }, 1),
+        createWorkflowNode({ type: 'model', title: t('settingsDialog.workflowTemplates.ops.steps.2') }, 2),
+        createWorkflowNode({ type: 'channel', title: t('settingsDialog.workflowTemplates.ops.steps.3') }, 3),
+      ],
+    },
+    {
+      id: 'research',
+      label: t('settingsDialog.workflowTemplates.research.label'),
+      description: t('settingsDialog.workflowTemplates.research.description'),
+      steps: [
+        createWorkflowNode({ type: 'instruction', title: t('settingsDialog.workflowTemplates.research.steps.0') }, 0),
+        createWorkflowNode({ type: 'skill', title: t('settingsDialog.workflowTemplates.research.steps.1') }, 1),
+        createWorkflowNode({ type: 'model', title: t('settingsDialog.workflowTemplates.research.steps.2') }, 2),
+        createWorkflowNode({ type: 'instruction', title: t('settingsDialog.workflowTemplates.research.steps.3') }, 3),
+      ],
+    },
+    {
+      id: 'multiAgent',
+      label: t('settingsDialog.workflowTemplates.multiAgent.label'),
+      description: t('settingsDialog.workflowTemplates.multiAgent.description'),
+      steps: [
+        createWorkflowNode({ type: 'instruction', title: t('settingsDialog.workflowTemplates.multiAgent.steps.0'), outputSpec: 'taskBrief' }, 0),
+        createWorkflowNode({ type: 'agent', title: t('settingsDialog.workflowTemplates.multiAgent.steps.1'), inputSpec: 'taskBrief', outputSpec: 'specialistDraft' }, 1),
+        createWorkflowNode({ type: 'skill', title: t('settingsDialog.workflowTemplates.multiAgent.steps.2'), inputSpec: 'specialistDraft', outputSpec: 'validatedDraft' }, 2),
+        createWorkflowNode({ type: 'model', title: t('settingsDialog.workflowTemplates.multiAgent.steps.3'), inputSpec: 'validatedDraft', outputSpec: 'finalAnswer' }, 3),
+      ],
+    },
+  ], [t]);
+  const workflowStepTypeOptions = useMemo<WorkflowStepTypeOption[]>(() => ([
+    {
+      id: 'instruction',
+      label: t('settingsDialog.workflowStepTypes.instruction.label'),
+      description: t('settingsDialog.workflowStepTypes.instruction.description'),
+    },
+    {
+      id: 'skill',
+      label: t('settingsDialog.workflowStepTypes.skill.label'),
+      description: t('settingsDialog.workflowStepTypes.skill.description'),
+    },
+    {
+      id: 'model',
+      label: t('settingsDialog.workflowStepTypes.model.label'),
+      description: t('settingsDialog.workflowStepTypes.model.description'),
+    },
+    {
+      id: 'channel',
+      label: t('settingsDialog.workflowStepTypes.channel.label'),
+      description: t('settingsDialog.workflowStepTypes.channel.description'),
+    },
+    {
+      id: 'agent',
+      label: t('settingsDialog.workflowStepTypes.agent.label'),
+      description: t('settingsDialog.workflowStepTypes.agent.description'),
+    },
+  ]), [t]);
+  const workflowFailureOptions = useMemo<WorkflowFailureOption[]>(() => ([
+    {
+      id: 'continue',
+      label: t('settingsDialog.workflowFailureModes.continue.label'),
+      description: t('settingsDialog.workflowFailureModes.continue.description'),
+    },
+    {
+      id: 'retry',
+      label: t('settingsDialog.workflowFailureModes.retry.label'),
+      description: t('settingsDialog.workflowFailureModes.retry.description'),
+    },
+    {
+      id: 'handoff',
+      label: t('settingsDialog.workflowFailureModes.handoff.label'),
+      description: t('settingsDialog.workflowFailureModes.handoff.description'),
+    },
+  ]), [t]);
+  const profileOptions = useMemo<AgentProfileOption[]>(() => ([
+    {
+      id: 'specialist',
+      label: t('profileTypes.specialist.label'),
+      description: t('profileTypes.specialist.description'),
+    },
+    {
+      id: 'executor',
+      label: t('profileTypes.executor.label'),
+      description: t('profileTypes.executor.description'),
+    },
+    {
+      id: 'coordinator',
+      label: t('profileTypes.coordinator.label'),
+      description: t('profileTypes.coordinator.description'),
+    },
+  ]), [t]);
+  const workflowModelSuggestionsByProvider = useMemo(() => {
+    const suggestions = new Map<string, string[]>();
+    for (const option of runtimeProviderOptions) {
+      const current = suggestions.get(option.runtimeProviderKey) || [];
+      const next = new Set(current);
+      for (const modelId of option.suggestedModelIds) next.add(modelId);
+      if (option.configuredModelId) next.add(option.configuredModelId);
+      const parsedDefault = splitModelRef(defaultModelRef);
+      if (parsedDefault && parsedDefault.providerKey === option.runtimeProviderKey && parsedDefault.modelId) {
+        next.add(parsedDefault.modelId);
+      }
+      const parsedAgent = splitModelRef(agent.modelRef);
+      if (parsedAgent && parsedAgent.providerKey === option.runtimeProviderKey && parsedAgent.modelId) {
+        next.add(parsedAgent.modelId);
+      }
+      suggestions.set(option.runtimeProviderKey, [...next]);
+    }
+    return suggestions;
+  }, [agent.modelRef, defaultModelRef, runtimeProviderOptions]);
+  const triggerModeOptions = useMemo<Array<{ id: AgentTriggerMode; label: string; description: string }>>(() => ([
+    {
+      id: 'manual',
+      label: t('settingsDialog.triggerModes.manual.label'),
+      description: t('settingsDialog.triggerModes.manual.description'),
+    },
+    {
+      id: 'channel',
+      label: t('settingsDialog.triggerModes.channel.label'),
+      description: t('settingsDialog.triggerModes.channel.description'),
+    },
+    {
+      id: 'schedule',
+      label: t('settingsDialog.triggerModes.schedule.label'),
+      description: t('settingsDialog.triggerModes.schedule.description'),
+    },
+    {
+      id: 'webhook',
+      label: t('settingsDialog.triggerModes.webhook.label'),
+      description: t('settingsDialog.triggerModes.webhook.description'),
+    },
+  ]), [t]);
+  const triggerSourceLabel = useCallback((mode: AgentTriggerMode | 'unknown') => {
+    if (mode === 'unknown') return t('settingsDialog.triggerModes.unknown.label');
+    return t(`settingsDialog.triggerModes.${mode}.label`);
+  }, [t]);
+  const runtimeStatusLabel = useCallback((status: 'active' | 'idle') => (
+    t(`settingsDialog.runtimeStatuses.${status}`)
+  ), [t]);
+
+  const handleOpenRuntimeSession = useCallback(async (sessionKey: string) => {
+    switchSession(sessionKey);
+    navigate('/');
+    await loadHistory(true);
+  }, [loadHistory, navigate, switchSession]);
+
+  const handleApplyWorkflowTemplate = (template: WorkflowTemplate) => {
+    setWorkflowNodes(template.steps.map((step, index) => createWorkflowNode(step, index)));
+  };
+
+  const handleWorkflowModelProviderChange = (index: number, providerKey: string) => {
+    const currentNode = workflowNodes[index];
+    const currentModel = splitModelRef(currentNode?.target || '');
+    const suggestedModelId = workflowModelSuggestionsByProvider.get(providerKey)?.[0]
+      || runtimeProviderOptions.find((option) => option.runtimeProviderKey === providerKey)?.configuredModelId
+      || '';
+    const nextModelId = currentModel?.providerKey === providerKey
+      ? currentModel.modelId
+      : suggestedModelId;
+    handleWorkflowNodeChange(index, 'target', providerKey && nextModelId ? `${providerKey}/${nextModelId}` : '');
+  };
+
+  const handleWorkflowModelIdChange = (index: number, modelId: string) => {
+    const currentNode = workflowNodes[index];
+    const parsed = splitModelRef(currentNode?.target || '');
+    const providerKey = parsed?.providerKey || runtimeProviderOptions[0]?.runtimeProviderKey || '';
+    handleWorkflowNodeChange(index, 'target', providerKey && modelId.trim() ? `${providerKey}/${modelId.trim()}` : modelId.trim());
+  };
+  const availableAgentTargets = agents.filter((candidate) => candidate.id !== agent.id);
+
+  return (
+    <div className={modalOverlayClasses}>
+      <Card data-testid="agent-settings-dialog" className={cn(modalCardClasses, 'max-w-5xl rounded-3xl border-0 shadow-2xl bg-background dark:bg-card')}>
+        <CardHeader className="flex flex-row items-start justify-between pb-2 shrink-0">
+          <div>
+            <CardTitle className="text-2xl font-serif font-normal tracking-tight">
+              {t('settingsDialog.title', { name: safeAgentName })}
+            </CardTitle>
+            <CardDescription className="text-[15px] mt-1 text-foreground/70">
+            {t('settingsDialog.description')}
+          </CardDescription>
+        </div>
+          <Button
+            data-testid="agent-settings-close-button"
+            variant="ghost"
+            size="icon"
+            onClick={handleRequestClose}
+            className="rounded-full h-8 w-8 -mr-2 -mt-2 text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </CardHeader>
+        <CardContent className="pt-4 overflow-y-auto flex-1 p-6">
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_292px]">
+            <div className="min-w-0 space-y-6">
+              <div className="space-y-2.5">
+                <Label htmlFor="agent-settings-name" className={labelClasses}>{t('settingsDialog.nameLabel')}</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="agent-settings-name"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    className={inputClasses}
+                  />
+                  <Button
+                    variant="outline"
+                    onClick={() => void handleSaveName()}
+                    disabled={savingName || !name.trim() || name.trim() === safeAgentName}
+                    className="h-[44px] text-[13px] font-medium rounded-xl px-4 border-black/10 dark:border-white/10 bg-background dark:bg-muted hover:bg-black/5 dark:hover:bg-white/5 shadow-none text-foreground/80 hover:text-foreground"
+                  >
+                    {savingName ? <RefreshCw className="h-4 w-4 animate-spin" /> : t('common:actions.save')}
+                  </Button>
+                </div>
+              </div>
+
+              <Tabs defaultValue="overview" className="space-y-4">
+                <TabsList className="h-auto rounded-2xl bg-black/[0.04] p-1 dark:bg-white/[0.08]">
+                  <TabsTrigger value="overview" className="rounded-xl px-4 py-2">{t('settingsDialog.tabs.overview')}</TabsTrigger>
+                  <TabsTrigger value="skills" className="rounded-xl px-4 py-2">{t('settingsDialog.tabs.skills')}</TabsTrigger>
+                  <TabsTrigger value="workflow" className="rounded-xl px-4 py-2">{t('settingsDialog.tabs.workflow')}</TabsTrigger>
+                  <TabsTrigger value="runtime" className="rounded-xl px-4 py-2">{t('settingsDialog.tabs.runtime')}</TabsTrigger>
+                  <TabsTrigger value="channels" className="rounded-xl px-4 py-2">{t('settingsDialog.tabs.channels')}</TabsTrigger>
+                </TabsList>
+
+                <TabsContent value="overview" className="space-y-4">
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-1 rounded-2xl bg-black/5 dark:bg-white/5 border border-transparent p-4">
+                      <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground/80 font-medium">
+                        {t('settingsDialog.agentIdLabel')}
+                      </p>
+                      <p className="font-mono text-[13px] text-foreground">{agent.id}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowModelModal(true)}
+                      data-testid="agent-model-summary-card"
+                      className="space-y-1 rounded-2xl bg-black/5 dark:bg-white/5 border border-transparent p-4 text-left hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
+                    >
+                      <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground/80 font-medium">
+                        {t('settingsDialog.modelLabel')}
+                      </p>
+                      <p className="text-[13.5px] text-foreground">
+                        {safeModelDisplay}
+                        {agent.inheritedModel ? ` (${t('inherited')})` : ''}
+                      </p>
+                      <p className="font-mono text-[12px] text-foreground/70 break-all">
+                        {agent.modelRef || defaultModelRef || '-'}
+                      </p>
+                    </button>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-3">
+                    <div className="rounded-2xl bg-black/5 p-4 dark:bg-white/5">
+                      <p className="text-[12px] text-muted-foreground">{t('settingsDialog.overview.skills')}</p>
+                      <p className="mt-2 text-2xl font-semibold text-foreground">{selectedSkillIds.length}</p>
+                      <p className="mt-1 text-[12px] text-muted-foreground">
+                        {summarizeNames(assignedSkillDetails.map((skill) => skill.name), t('none'))}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-black/5 p-4 dark:bg-white/5">
+                      <p className="text-[12px] text-muted-foreground">{t('settingsDialog.overview.workflow')}</p>
+                      <p className="mt-2 text-2xl font-semibold text-foreground">{normalizedWorkflowSteps.length}</p>
+                      <p className="mt-1 text-[12px] text-muted-foreground">
+                        {normalizedWorkflowSteps[0] || t('settingsDialog.workflowEmpty')}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-black/5 p-4 dark:bg-white/5">
+                      <p className="text-[12px] text-muted-foreground">{t('settingsDialog.overview.channels')}</p>
+                      <p className="mt-2 text-2xl font-semibold text-foreground">{assignedChannels.length || safeChannelTypes.length}</p>
+                      <p className="mt-1 text-[12px] text-muted-foreground">
+                        {summarizeNames(channelSummary, t('none'))}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-black/5 p-4 dark:bg-white/5">
+                      <p className="text-[12px] text-muted-foreground">{t('settingsDialog.overview.triggers')}</p>
+                      <p className="mt-2 text-2xl font-semibold text-foreground">{normalizedTriggerModes.length}</p>
+                      <p className="mt-1 text-[12px] text-muted-foreground">
+                        {summarizeNames(normalizedTriggerModes.map((mode) => t(`settingsDialog.triggerModes.${mode}.label`)), t('none'))}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <Label htmlFor="agent-profile-type" className={labelClasses}>{t('settingsDialog.profileTypeLabel')}</Label>
+                    <select
+                      id="agent-profile-type"
+                      value={profileType}
+                      onChange={(event) => setProfileType(event.target.value as AgentProfileType)}
+                      className={selectClasses}
+                      style={selectIconStyle}
+                    >
+                      {profileOptions.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[13px] text-foreground/60">
+                      {profileOptions.find((option) => option.id === profileType)?.description}
+                    </p>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-2.5">
+                      <Label htmlFor="agent-objective" className={labelClasses}>{t('settingsDialog.objectiveLabel')}</Label>
+                      <textarea
+                        id="agent-objective"
+                        value={objective}
+                        onChange={(event) => setObjective(event.target.value)}
+                        placeholder={t('settingsDialog.objectivePlaceholder')}
+                        className="min-h-28 w-full rounded-2xl border border-black/10 bg-background px-4 py-3 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:border-white/10 dark:bg-muted"
+                      />
+                    </div>
+                    <div className="space-y-2.5">
+                      <Label htmlFor="agent-output-contract" className={labelClasses}>{t('settingsDialog.outputContractLabel')}</Label>
+                      <textarea
+                        id="agent-output-contract"
+                        value={outputContract}
+                        onChange={(event) => setOutputContract(event.target.value)}
+                        placeholder={t('settingsDialog.outputContractPlaceholder')}
+                        className="min-h-28 w-full rounded-2xl border border-black/10 bg-background px-4 py-3 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:border-white/10 dark:bg-muted"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <Label htmlFor="agent-description" className={labelClasses}>{t('settingsDialog.descriptionLabel')}</Label>
+                    <textarea
+                      id="agent-description"
+                      value={description}
+                      onChange={(event) => setDescription(event.target.value)}
+                      placeholder={t('settingsDialog.descriptionPlaceholder')}
+                      className="min-h-28 w-full rounded-2xl border border-black/10 bg-background px-4 py-3 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:border-white/10 dark:bg-muted"
+                    />
+                  </div>
+                  <div className="space-y-2.5">
+                    <Label htmlFor="agent-boundaries" className={labelClasses}>{t('settingsDialog.boundariesLabel')}</Label>
+                    <textarea
+                      id="agent-boundaries"
+                      value={boundaries}
+                      onChange={(event) => setBoundaries(event.target.value)}
+                      placeholder={t('settingsDialog.boundariesPlaceholder')}
+                      className="min-h-28 w-full rounded-2xl border border-black/10 bg-background px-4 py-3 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:border-white/10 dark:bg-muted"
+                    />
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="skills" className="space-y-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h3 className="text-xl font-serif text-foreground font-normal tracking-tight">{t('settingsDialog.skillsTitle')}</h3>
+                      <p className="mt-1 text-[14px] text-foreground/70">{t('settingsDialog.skillsDescription')}</p>
+                    </div>
+                    <Badge variant="secondary" className="rounded-full px-3 py-1">
+                      {t('skillCount', { count: selectedSkillIds.length })}
+                    </Badge>
+                  </div>
+
+                  <div className="relative min-w-0">
+                    <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      id="agent-skill-search"
+                      data-testid="agent-skill-search-input"
+                      value={skillQuery}
+                      onChange={(event) => setSkillQuery(event.target.value)}
+                      placeholder={t('settingsDialog.skillsSearchPlaceholder')}
+                      className={cn(pagePrimaryInputClasses, 'border-[#d6deea] bg-white pl-10 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 dark:border-white/12 dark:bg-transparent')}
+                    />
+                  </div>
+
+                  <div className="grid gap-3">
+                    {visibleSkills.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-black/10 bg-black/5 p-4 text-[13px] text-muted-foreground dark:border-white/10 dark:bg-white/5">
+                        {t('settingsDialog.skillsEmpty')}
+                      </div>
+                    ) : filteredSkills.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-black/10 bg-black/5 p-4 text-[13px] text-muted-foreground dark:border-white/10 dark:bg-white/5">
+                        {t('settingsDialog.skillsNoMatch')}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        {filteredSkills.map((skill) => {
+                          const selected = selectedSkillIds.includes(skill.id);
+                          const globallyDisabled = !skill.enabled;
+                          const canToggle = skill.enabled || selected;
+                          return (
+                            <div
+                              key={skill.id}
+                              data-testid={`agent-skill-list-item-${skill.id}`}
+                              className={cn(
+                                'group flex items-center justify-between rounded-2xl bg-white px-4 py-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[transform,box-shadow,background-color] hover:-translate-y-0.5 hover:shadow-[0_12px_24px_rgba(15,23,42,0.08)] dark:bg-white/[0.04] dark:shadow-none dark:hover:bg-white/[0.06]',
+                                globallyDisabled && 'bg-slate-100/80 shadow-none hover:translate-y-0 hover:bg-slate-100/80 hover:shadow-none dark:bg-white/[0.025] dark:hover:bg-white/[0.025]',
+                              )}
+                            >
+                              <div className="flex min-w-0 flex-1 items-start gap-4 pr-4">
+                                <div className={cn(
+                                  'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-50 text-2xl shadow-inner shadow-white/40 dark:bg-white/[0.05] dark:shadow-none',
+                                  globallyDisabled && 'bg-slate-200 text-foreground/50 dark:bg-white/[0.04]',
+                                )}>
+                                  {skill.icon || '📦'}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <h3 className={cn('truncate text-[16px] font-semibold text-foreground', globallyDisabled && 'text-foreground/55')}>
+                                      {skill.name}
+                                    </h3>
+                                    {selected && (
+                                      <Badge variant="secondary" className="border-0 bg-primary/12 text-primary dark:text-primary-foreground">
+                                        {t('settingsDialog.skillAssigned')}
+                                      </Badge>
+                                    )}
+                                    {globallyDisabled && (
+                                      <Badge variant="secondary" className="border-0 bg-slate-300/70 text-slate-700 dark:bg-white/10 dark:text-white/60">
+                                        {t('settingsDialog.skillDisabled')}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <p className={cn('mt-1 line-clamp-2 text-[14px] text-foreground/68', globallyDisabled && 'text-foreground/45')}>
+                                    {skill.description || skill.id}
+                                  </p>
+                                  {globallyDisabled && selected && (
+                                    <p className="mt-2 text-[12px] text-foreground/50">
+                                      {t('settingsDialog.skillDisabledAssignedHint')}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex w-[128px] shrink-0 items-center justify-end gap-5">
+                                <span className="min-w-0 truncate text-[13px] font-mono text-foreground/60">v{skill.version || '1.0.0'}</span>
+                                <Switch
+                                  checked={selected}
+                                  disabled={!canToggle}
+                                  onCheckedChange={() => handleToggleSkill(skill)}
+                                  aria-label={t('settingsDialog.skillAssignToggleLabel', { skill: skill.name })}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="workflow" className="space-y-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h3 className="text-xl font-serif text-foreground font-normal tracking-tight">{t('settingsDialog.workflowTitle')}</h3>
+                      <p className="mt-1 text-[14px] text-foreground/70">{t('settingsDialog.workflowDescription')}</p>
+                    </div>
+                    <Button variant="outline" onClick={handleAddWorkflowStep} className="rounded-full px-4">
+                      <Plus className="mr-2 h-4 w-4" />
+                      {t('settingsDialog.addWorkflowStep')}
+                    </Button>
+                  </div>
+                  <div className="space-y-3">
+                    <div>
+                      <p className="text-[13px] font-medium text-foreground">{t('settingsDialog.workflowTemplatesTitle')}</p>
+                      <p className="mt-1 text-[13px] text-muted-foreground">{t('settingsDialog.workflowTemplatesDescription')}</p>
+                    </div>
+                    <div className="grid gap-3 md:grid-cols-3">
+                      {workflowTemplates.map((template) => (
+                        <button
+                          key={template.id}
+                          type="button"
+                          onClick={() => handleApplyWorkflowTemplate(template)}
+                          className="rounded-2xl border border-black/5 bg-white/70 p-4 text-left transition-colors hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.06]"
+                        >
+                          <p className="text-[14px] font-semibold text-foreground">{template.label}</p>
+                          <p className="mt-1 text-[12px] text-muted-foreground">{template.description}</p>
+                          <p className="mt-3 text-[12px] text-foreground/70">
+                            {template.steps.slice(0, 2).map((step) => step.title).join(' → ')}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-3">
+                    {workflowNodes.map((step, index) => (
+                      <div key={`${agent.id}-workflow-${index}`} className="flex items-start gap-3 rounded-2xl border border-black/5 bg-white/70 p-4 dark:border-white/10 dark:bg-white/[0.04]">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/5 text-[13px] font-semibold text-foreground dark:bg-white/[0.08]">
+                          {index + 1}
+                        </div>
+                        <div className="flex-1 space-y-3">
+                          <div className="grid gap-3 md:grid-cols-[180px_1fr]">
+                            <div>
+                              <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowStepTypeLabel')}</Label>
+                              <select
+                                value={step.type}
+                                onChange={(event) => handleWorkflowNodeChange(index, 'type', event.target.value as AgentWorkflowNode['type'])}
+                                className={workflowSelectClasses}
+                                style={selectIconStyle}
+                              >
+                                {workflowStepTypeOptions.map((option) => (
+                                  <option key={option.id} value={option.id}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowStepTitleLabel')}</Label>
+                              <Input
+                                value={step.title}
+                                onChange={(event) => handleWorkflowNodeChange(index, 'title', event.target.value)}
+                                placeholder={t('settingsDialog.workflowStepPlaceholder', { index: index + 1 })}
+                                className={cn(inputClasses, 'mt-2')}
+                              />
+                            </div>
+                          </div>
+                          <p className="text-[12px] text-muted-foreground">
+                            {workflowStepTypeOptions.find((option) => option.id === step.type)?.description}
+                          </p>
+                          {step.type === 'skill' ? (
+                            <div>
+                              <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowStepTargetLabel')}</Label>
+                              <select
+                                value={step.target || ''}
+                                onChange={(event) => handleWorkflowNodeChange(index, 'target', event.target.value)}
+                                className={workflowSelectClasses}
+                                style={selectIconStyle}
+                              >
+                                <option value="">{t('settingsDialog.workflowTargetPlaceholders.skill')}</option>
+                                {assignedSkillDetails.map((skill) => (
+                                  <option key={skill.id} value={skill.id}>
+                                    {skill.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ) : null}
+                          {step.type === 'agent' ? (
+                            <div>
+                              <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowStepTargetLabel')}</Label>
+                              <select
+                                value={step.target || ''}
+                                onChange={(event) => handleWorkflowNodeChange(index, 'target', event.target.value)}
+                                className={workflowSelectClasses}
+                                style={selectIconStyle}
+                              >
+                                <option value="">{t('settingsDialog.workflowTargetPlaceholders.agent')}</option>
+                                {availableAgentTargets.map((candidate) => (
+                                  <option key={candidate.id} value={candidate.id}>
+                                    {candidate.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ) : null}
+                          {step.type === 'model' ? (
+                            (() => {
+                              const selectedModel = splitModelRef(step.target || agent.modelRef || defaultModelRef || '');
+                              const selectedProviderKey = selectedModel?.providerKey || runtimeProviderOptions[0]?.runtimeProviderKey || '';
+                              const suggestedModels = selectedProviderKey
+                                ? (workflowModelSuggestionsByProvider.get(selectedProviderKey) || [])
+                                : [];
+                              return (
+                                <div className="space-y-3">
+                                  <div className="grid gap-3 md:grid-cols-2">
+                                    <div>
+                                      <Label className="text-[12px] text-foreground/70">{t('settingsDialog.modelProviderLabel')}</Label>
+                                      <select
+                                        value={selectedProviderKey}
+                                        onChange={(event) => handleWorkflowModelProviderChange(index, event.target.value)}
+                                        className={workflowSelectClasses}
+                                        style={selectIconStyle}
+                                      >
+                                        <option value="">{t('settingsDialog.modelProviderPlaceholder')}</option>
+                                        {runtimeProviderOptions.map((option) => (
+                                          <option key={option.runtimeProviderKey} value={option.runtimeProviderKey}>
+                                            {option.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowStepTargetLabel')}</Label>
+                                      <Input
+                                        value={selectedModel?.modelId || ''}
+                                        onChange={(event) => handleWorkflowModelIdChange(index, event.target.value)}
+                                        placeholder={
+                                          runtimeProviderOptions.find((option) => option.runtimeProviderKey === selectedProviderKey)?.modelIdPlaceholder
+                                          || agent.modelRef
+                                          || defaultModelRef
+                                          || t('settingsDialog.workflowTargetPlaceholders.model')
+                                        }
+                                        className={cn(inputClasses, 'mt-2')}
+                                      />
+                                    </div>
+                                  </div>
+                                  {suggestedModels.length > 0 ? (
+                                    <div>
+                                      <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowSuggestedModelsLabel')}</Label>
+                                      <div className="mt-2 flex flex-wrap gap-2">
+                                        {suggestedModels.map((modelId) => (
+                                          <button
+                                            key={modelId}
+                                            type="button"
+                                            onClick={() => handleWorkflowModelIdChange(index, modelId)}
+                                            className={cn(
+                                              'rounded-full border px-3 py-1.5 text-[12px] transition-colors',
+                                              selectedModel?.modelId === modelId
+                                                ? 'border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+                                                : 'border-black/10 bg-white/70 text-foreground/70 hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.06]',
+                                            )}
+                                          >
+                                            {modelId}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              );
+                            })()
+                          ) : null}
+                          {step.type !== 'model' ? (
+                            <div>
+                              <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowStepModelRefLabel')}</Label>
+                              <Input
+                                value={step.modelRef || ''}
+                                onChange={(event) => handleWorkflowNodeChange(index, 'modelRef', event.target.value)}
+                                placeholder={t('settingsDialog.workflowTargetPlaceholders.modelRef')}
+                                className={cn(inputClasses, 'mt-2')}
+                              />
+                              <p className="mt-2 text-[12px] text-muted-foreground">{t('settingsDialog.workflowStepModelRefDescription')}</p>
+                            </div>
+                          ) : null}
+                          {step.type === 'channel' ? (
+                            <div>
+                              <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowStepTargetLabel')}</Label>
+                              <select
+                                value={step.target || ''}
+                                onChange={(event) => handleWorkflowNodeChange(index, 'target', event.target.value)}
+                                className={workflowSelectClasses}
+                                style={selectIconStyle}
+                              >
+                                <option value="">{t('settingsDialog.workflowTargetPlaceholders.channel')}</option>
+                                {assignedChannels.map((channel) => {
+                                  const value = `${channel.channelType}:${channel.accountId}`;
+                                  return (
+                                    <option key={value} value={value}>
+                                      {CHANNEL_NAMES[channel.channelType]} · {channel.name}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </div>
+                          ) : null}
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <div>
+                              <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowInputSpecLabel')}</Label>
+                              <textarea
+                                value={step.inputSpec || ''}
+                                onChange={(event) => handleWorkflowNodeChange(index, 'inputSpec', event.target.value)}
+                                placeholder={t('settingsDialog.workflowInputSpecPlaceholder')}
+                                className="mt-2 min-h-24 w-full rounded-2xl border border-black/10 bg-background px-4 py-3 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:border-white/10 dark:bg-muted"
+                              />
+                            </div>
+                            <div>
+                              <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowOutputSpecLabel')}</Label>
+                              <textarea
+                                value={step.outputSpec || ''}
+                                onChange={(event) => handleWorkflowNodeChange(index, 'outputSpec', event.target.value)}
+                                placeholder={t('settingsDialog.workflowOutputSpecPlaceholder')}
+                                className="mt-2 min-h-24 w-full rounded-2xl border border-black/10 bg-background px-4 py-3 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:border-white/10 dark:bg-muted"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowCodeLabel')}</Label>
+                            <textarea
+                              value={step.code || ''}
+                              onChange={(event) => handleWorkflowNodeChange(index, 'code', event.target.value)}
+                              placeholder={t('settingsDialog.workflowCodePlaceholder')}
+                              className="mt-2 min-h-24 w-full rounded-2xl border border-black/10 bg-background px-4 py-3 font-mono text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 dark:border-white/10 dark:bg-muted"
+                            />
+                            <p className="mt-2 text-[12px] text-muted-foreground">{t('settingsDialog.workflowCodeDescription')}</p>
+                          </div>
+                          <div>
+                            <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowFailureModeLabel')}</Label>
+                            <select
+                              value={step.onFailure || 'continue'}
+                              onChange={(event) => handleWorkflowNodeChange(index, 'onFailure', event.target.value as NonNullable<AgentWorkflowNode['onFailure']>)}
+                              className={workflowSelectClasses}
+                              style={selectIconStyle}
+                            >
+                              {workflowFailureOptions.map((option) => (
+                                <option key={option.id} value={option.id}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                            <p className="mt-2 text-[12px] text-muted-foreground">
+                              {workflowFailureOptions.find((option) => option.id === (step.onFailure || 'continue'))?.description}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleMoveWorkflowStep(index, 'up')}
+                            disabled={index === 0}
+                            className="rounded-full"
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleMoveWorkflowStep(index, 'down')}
+                            disabled={index === workflowNodes.length - 1}
+                            className="rounded-full"
+                          >
+                            <ArrowDown className="h-4 w-4" />
+                          </Button>
+                          <Button variant="ghost" size="icon" onClick={() => handleRemoveWorkflowStep(index)} className="rounded-full">
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="runtime" className="space-y-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h3 className="text-xl font-serif text-foreground font-normal tracking-tight">{t('settingsDialog.runtimeTitle')}</h3>
+                      <p className="mt-1 text-[14px] text-foreground/70">{t('settingsDialog.runtimeDescription')}</p>
+                    </div>
+                    <Badge variant="secondary" className="rounded-full px-3 py-1">
+                      {t('triggerCount', { count: normalizedTriggerModes.length })}
+                    </Badge>
+                  </div>
+
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {triggerModeOptions.map((option) => {
+                      const selected = normalizedTriggerModes.includes(option.id);
+                      return (
+                        <label key={option.id} className="flex items-start gap-3 rounded-2xl border border-black/5 bg-white/70 p-4 transition-colors hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.06]">
+                          <Switch checked={selected} onCheckedChange={() => handleToggleTriggerMode(option.id)} />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[15px] font-semibold text-foreground">{option.label}</p>
+                            <p className="mt-1 text-[13px] text-muted-foreground">{option.description}</p>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-3">
+                    <div className="rounded-2xl bg-black/5 p-4 dark:bg-white/5">
+                      <p className="text-[12px] text-muted-foreground">{t('settingsDialog.runtimeCards.lastActive')}</p>
+                      <p className="mt-2 text-[18px] font-semibold text-foreground">
+                        {loadingRuntime ? t('settingsDialog.runtimeLoading') : formatRelativeTime(runtimeSummary.lastActiveAt, currentLanguage)}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-black/5 p-4 dark:bg-white/5">
+                      <p className="text-[12px] text-muted-foreground">{t('settingsDialog.runtimeCards.sessionCount')}</p>
+                      <p className="mt-2 text-[18px] font-semibold text-foreground">{runtimeSummary.sessionCount}</p>
+                    </div>
+                    <div className="rounded-2xl bg-black/5 p-4 dark:bg-white/5">
+                      <p className="text-[12px] text-muted-foreground">{t('settingsDialog.runtimeCards.latestModel')}</p>
+                      <p className="mt-2 text-[18px] font-semibold text-foreground break-all">
+                        {runtimeSummary.latestModel || agent.modelRef || defaultModelRef || '-'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-black/5 bg-white/70 p-4 dark:border-white/10 dark:bg-white/[0.04]">
+                    <p className="text-[13px] font-medium text-foreground">{t('settingsDialog.runtimeChecklistTitle')}</p>
+                    <div className="mt-3 space-y-2 text-[13px] text-muted-foreground">
+                      <p>{selectedSkillIds.length > 0 ? '-' : 'o'} {t('settingsDialog.runtimeChecklist.skillsReady', { count: selectedSkillIds.length })}</p>
+                      <p>{normalizedWorkflowSteps.length > 0 ? '-' : 'o'} {t('settingsDialog.runtimeChecklist.workflowReady', { count: normalizedWorkflowSteps.length })}</p>
+                      <p>{assignedChannels.length > 0 ? '-' : 'o'} {t('settingsDialog.runtimeChecklist.channelsReady', { count: assignedChannels.length || safeChannelTypes.length })}</p>
+                      <p>{normalizedTriggerModes.length > 0 ? '-' : 'o'} {t('settingsDialog.runtimeChecklist.triggersReady', { count: normalizedTriggerModes.length })}</p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <p className="text-[13px] font-medium text-foreground">{t('settingsDialog.runtimeRecentTitle')}</p>
+                      <p className="mt-1 text-[13px] text-muted-foreground">{t('settingsDialog.runtimeRecentDescription')}</p>
+                    </div>
+                    {runtimeSummary.recentSessions.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-black/10 bg-black/5 p-4 text-[13px] text-muted-foreground dark:border-white/10 dark:bg-white/5">
+                        {t('settingsDialog.runtimeRecentEmpty')}
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {runtimeSummary.recentSessions.map((session) => (
+                          <div
+                            key={session.key}
+                            className="rounded-2xl border border-black/5 bg-white/70 p-4 dark:border-white/10 dark:bg-white/[0.04]"
+                          >
+                            <div className="flex items-start justify-between gap-4">
+                              <div className="min-w-0">
+                                <p className="text-[14px] font-semibold text-foreground truncate">{session.label}</p>
+                                <p className="mt-1 text-[12px] text-foreground/70 line-clamp-2">
+                                  {session.preview || session.key}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                <Badge variant="secondary" className="rounded-full px-2.5 py-0.5 text-[11px]">
+                                  {triggerSourceLabel(session.triggerSource)}
+                                </Badge>
+                                <Badge
+                                  variant="secondary"
+                                  className={cn(
+                                    'rounded-full px-2.5 py-0.5 text-[11px]',
+                                    session.status === 'active'
+                                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-black/5 text-foreground/70 dark:bg-white/[0.08]',
+                                  )}
+                                >
+                                  {runtimeStatusLabel(session.status)}
+                                </Badge>
+                              </div>
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-[12px] text-muted-foreground">
+                              <span>{t('settingsDialog.runtimeRecentFields.time')}: {formatRelativeTime(session.updatedAt, currentLanguage)}</span>
+                              <span>{t('settingsDialog.runtimeRecentFields.model')}: {session.model || '-'}</span>
+                            </div>
+                            <div className="mt-4 flex justify-end">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void handleOpenRuntimeSession(session.key)}
+                                className="rounded-full"
+                              >
+                                {t('settingsDialog.runtimeOpenSession')}
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="channels" className="space-y-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                    <h3 className="text-xl font-serif text-foreground font-normal tracking-tight">{t('settingsDialog.channelsTitle')}</h3>
+                    <p className="text-[14px] text-foreground/70 mt-1">{t('settingsDialog.channelsDescription')}</p>
+                    </div>
+                    <Button variant="outline" onClick={() => navigate('/channels')} className="rounded-full px-4">
+                      {t('settingsDialog.openChannels')}
+                    </Button>
+                  </div>
+                  {assignedChannels.length === 0 && safeChannelTypes.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 p-4 text-[13.5px] text-muted-foreground">
+                      {t('settingsDialog.noChannels')}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {assignedChannels.map((channel) => (
+                        <div key={`${channel.channelType}-${channel.accountId}`} className="flex items-center justify-between rounded-2xl bg-black/5 dark:bg-white/5 border border-transparent p-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="h-[40px] w-[40px] shrink-0 flex items-center justify-center text-foreground bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/10 rounded-full shadow-sm">
+                              <ChannelLogo type={channel.channelType} />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-[15px] font-semibold text-foreground">{channel.name}</p>
+                              <p className="text-[13.5px] text-muted-foreground">
+                                {CHANNEL_NAMES[channel.channelType]} · {channel.accountId === 'default' ? t('settingsDialog.mainAccount') : channel.accountId}
+                              </p>
+                              {channel.error && <p className="text-xs text-destructive mt-1">{channel.error}</p>}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                      {assignedChannels.length === 0 && safeChannelTypes.length > 0 && (
+                        <div className="rounded-2xl border border-dashed border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 p-4 text-[13.5px] text-muted-foreground">
+                          {t('settingsDialog.channelsManagedInChannels')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </TabsContent>
+              </Tabs>
+            </div>
+
+            <div className="w-[292px] shrink-0 space-y-4">
+              <div className="rounded-3xl border border-black/5 bg-white/70 p-5 shadow-sm dark:border-white/10 dark:bg-white/[0.04]">
+                <p className="text-[12px] uppercase tracking-[0.08em] text-muted-foreground">{t('settingsDialog.rightRailTitle')}</p>
+                <div className="mt-4 space-y-4">
+                  <div>
+                    <p className="text-[12px] text-muted-foreground">{t('settingsDialog.modelLabel')}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-foreground">{safeModelDisplay}</p>
+                    <p className="mt-1 font-mono text-[12px] text-foreground/60 break-all">{agent.modelRef || defaultModelRef || '-'}</p>
+                  </div>
+                  <div>
+                    <p className="text-[12px] text-muted-foreground">{t('settingsDialog.profileTypeLabel')}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-foreground">
+                      {profileOptions.find((option) => option.id === profileType)?.label || '-'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[12px] text-muted-foreground">{t('settingsDialog.skillsTitle')}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-foreground">{selectedSkillIds.length}</p>
+                  </div>
+                  <div>
+                    <p className="text-[12px] text-muted-foreground">{t('settingsDialog.workflowTitle')}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-foreground">{normalizedWorkflowSteps.length}</p>
+                  </div>
+                  <div>
+                    <p className="text-[12px] text-muted-foreground">{t('settingsDialog.runtimeTitle')}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-foreground">{normalizedTriggerModes.length}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+        <CardFooter className="shrink-0 border-t border-black/5 dark:border-white/10 bg-background/95 dark:bg-card/95 backdrop-blur px-6 py-4">
+          <div className="flex w-full items-center justify-between gap-3">
+            <p className="text-[13px] text-foreground/60">
+              {hasStudioChanges ? t('settingsDialog.pendingStudioChanges') : t('settingsDialog.studioSavedHint')}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" onClick={() => setShowModelModal(true)} className="rounded-full">
+                {t('settingsDialog.saveModelOverride')}
+              </Button>
+              <Button onClick={() => void handleSaveStudio()} disabled={savingStudio || !hasStudioChanges} className="rounded-full">
+                {savingStudio ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
+                {t('settingsDialog.saveStudio')}
+              </Button>
+            </div>
+          </div>
+        </CardFooter>
+      </Card>
+      {showModelModal && (
+        <AgentModelModal
+          agent={agent}
+          onClose={() => setShowModelModal(false)}
+        />
+      )}
+      <ConfirmDialog
+        open={showCloseConfirm}
+        title={t('settingsDialog.unsavedChangesTitle')}
+        message={t('settingsDialog.unsavedChangesMessage')}
+        confirmLabel={t('settingsDialog.closeWithoutSaving')}
+        cancelLabel={t('common:actions.cancel')}
+        onConfirm={() => {
+          setShowCloseConfirm(false);
+          setName(safeAgentName);
+          setProfileType(safeProfileType);
+          setDescription(safeDescription);
+          setObjective(safeObjective);
+          setBoundaries(safeBoundaries);
+          setOutputContract(safeOutputContract);
+          onClose();
+        }}
+        onCancel={() => setShowCloseConfirm(false)}
+      />
+    </div>
+  );
+}
+
+function AgentModelModal({
+  agent,
+  onClose,
+}: {
+  agent: AgentSummary;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation('agents');
+  const providerAccounts = useProviderStore((state) => state.accounts);
+  const providerStatuses = useProviderStore((state) => state.statuses);
+  const providerVendors = useProviderStore((state) => state.vendors);
+  const providerDefaultAccountId = useProviderStore((state) => state.defaultAccountId);
+  const { updateAgentModel, defaultModelRef } = useAgentsStore();
+  const [selectedRuntimeProviderKey, setSelectedRuntimeProviderKey] = useState('');
+  const [modelIdInput, setModelIdInput] = useState('');
+  const [setAsDefaultRole, setSetAsDefaultRole] = useState(agent.isDefault);
+  const [savingModel, setSavingModel] = useState(false);
+  const [showCloseConfirm, setShowCloseConfirm] = useState(false);
 
   const runtimeProviderOptions = useMemo(
     () => buildRuntimeProviderOptions(
@@ -906,521 +2188,241 @@ function AgentSettingsModal({
     ),
     [providerAccounts, providerDefaultAccountId, providerStatuses, providerVendors],
   );
-  const modelOptions = useMemo(
-    () => buildModelSelectOptions(runtimeProviderOptions, defaultModelRef, agent.modelRef, t),
-    [agent.modelRef, defaultModelRef, runtimeProviderOptions, t],
-  );
-  const detailSkills = useMemo(() => {
-    if (!agentSkillOptions) return skills;
-    const knownValues = new Set<string>();
-    for (const skill of agentSkillOptions) {
-      knownValues.add(skill.id);
-      knownValues.add(getSkillAssignmentValue(skill));
+
+  useEffect(() => {
+    const override = splitModelRef(agent.overrideModelRef);
+    if (override) {
+      setSelectedRuntimeProviderKey(override.providerKey);
+      setModelIdInput(override.modelId);
+      return;
     }
-    const selectedFallbackSkills = skills.filter((skill) => (
-      isSkillSelected(skill, selectedSkillIds)
-      && !knownValues.has(skill.id)
-      && !knownValues.has(getSkillAssignmentValue(skill))
-    ));
-    return [...agentSkillOptions, ...selectedFallbackSkills];
-  }, [agentSkillOptions, selectedSkillIds, skills]);
-  const assignableSkills = useMemo(
-    () => detailSkills
-      .filter((skill) => isAssignableAgentSkill(skill) || isSkillSelected(skill, selectedSkillIds))
-      .sort((left, right) => compareAgentSkillsForInitialDisplay(left, right, safeSkillIds)),
-    [detailSkills, safeSkillIds, selectedSkillIds],
-  );
-  const selectedSkillDetails = selectedSkillIds
-    .map((skillId) => findSkillByAssignmentValue(detailSkills, skillId))
-    .filter(Boolean) as SkillSnapshot[];
-  const availableSkillOptions = assignableSkills
-    .filter((skill) => !isSkillSelected(skill, selectedSkillIds))
-    .map((skill) => ({
-      value: getSkillAssignmentValue(skill),
-      label: skill.name,
-      description: skill.description || skill.id,
-    }));
-  const skillRuntimeStatusText = !isGatewayRunning
-    ? t('settingsDialog.runtimePending')
-    : agentSkillOptionsLoading
-      ? t('settingsDialog.skillsLoading')
-      : agentSkillOptionsError
-        ? t('settingsDialog.skillsUnavailable')
-        : null;
-  const isAddSkillDisabled = !isGatewayRunning || agentSkillOptionsLoading || agentSkillOptionsError;
-  const assignedChannelItems = useMemo(() => {
-    const dedupedChannelTypes = Array.from(new Set(safeChannelTypes));
-    return dedupedChannelTypes.map((channelType) => {
-      const type = channelType as ChannelType;
-      const channelName = CHANNEL_NAMES[type] || channelType;
-      return {
-        key: channelType,
-        type,
-        channelName,
-        channelInfo: channelName === channelType ? t('settingsDialog.channelConfigured') : channelType,
-      };
-    });
-  }, [safeChannelTypes, t]);
-  const selectedModelRef = selectedModelValue === DEFAULT_MODEL_OPTION_VALUE ? null : selectedModelValue;
-  const hasNameChanges = name.trim() !== safeAgentName;
-  const hasDefaultChanges = setAsDefaultRole && !agent.isDefault;
-  const hasModelChanges = selectedModelValue !== initialModelValue;
-  const normalizedSelectedSkillPayload = normalizeSelectedSkillPayload(selectedSkillIds, detailSkills);
-  const nextSkillsPayload = skillMode === 'default'
-    ? null
-    : normalizedSelectedSkillPayload;
-  const hasSkillsChanges = skillMode !== initialSkillMode
-    || (skillMode === 'custom' && !skillsPayloadEquals(normalizedSelectedSkillPayload, safeSkillIds));
-  const changedPromptModes = PROMPT_MODES.filter((mode) => (
-    promptContents[mode] !== undefined
-    && promptContents[mode] !== initialPromptContents[mode]
-  ));
-  const hasPromptChanges = changedPromptModes.length > 0;
-  const hasConfigChanges = hasNameChanges || hasDefaultChanges || hasModelChanges || hasSkillsChanges;
-  const hasPendingChanges = hasConfigChanges || hasPromptChanges;
+
+    const effective = splitModelRef(agent.modelRef || defaultModelRef);
+    if (effective) {
+      setSelectedRuntimeProviderKey(effective.providerKey);
+      setModelIdInput(effective.modelId);
+      return;
+    }
+
+    setSelectedRuntimeProviderKey(runtimeProviderOptions[0]?.runtimeProviderKey || '');
+    setModelIdInput('');
+  }, [agent.modelRef, agent.overrideModelRef, defaultModelRef, runtimeProviderOptions]);
+
+  useEffect(() => {
+    setSetAsDefaultRole(agent.isDefault);
+  }, [agent.id, agent.isDefault]);
+
+  const selectedProvider = runtimeProviderOptions.find((option) => option.runtimeProviderKey === selectedRuntimeProviderKey) || null;
+  const selectedProviderModelSuggestions = selectedProvider?.suggestedModelIds || [];
+  const trimmedModelId = modelIdInput.trim();
+  const nextModelRef = selectedRuntimeProviderKey && trimmedModelId
+    ? `${selectedRuntimeProviderKey}/${trimmedModelId}`
+    : '';
+  const normalizedDefaultModelRef = (defaultModelRef || '').trim();
+  const isUsingDefaultModelInForm = Boolean(normalizedDefaultModelRef) && nextModelRef === normalizedDefaultModelRef;
+  const currentOverrideModelRef = (agent.overrideModelRef || '').trim();
+  const desiredOverrideModelRef = nextModelRef && nextModelRef !== normalizedDefaultModelRef
+    ? nextModelRef
+    : null;
+  const modelChanged = (desiredOverrideModelRef || '') !== currentOverrideModelRef;
+  const makeDefaultRequested = setAsDefaultRole && !agent.isDefault;
+  const hasPendingModelChanges = modelChanged || makeDefaultRequested;
 
   const handleRequestClose = () => {
-    if (savingDetails) return;
-    if (hasPendingChanges) {
+    if (savingModel || hasPendingModelChanges) {
       setShowCloseConfirm(true);
       return;
     }
     onClose();
   };
 
-  const handleDiscardAndClose = () => {
-    setShowCloseConfirm(false);
-    setName(safeAgentName);
-    setSetAsDefaultRole(agent.isDefault);
-    setSelectedModelValue(initialModelValue);
-    setPromptContents(initialPromptContents);
-    setSkillMode(initialSkillMode);
-    setSelectedSkillIds(safeSkillIds);
-    onClose();
-  };
-
-  const handleToggleSkill = (skillId: string) => {
-    if (skillMode !== 'custom') return;
-    const skill = findSkillByAssignmentValue(detailSkills, skillId);
-    const assignmentValue = skill ? getSkillAssignmentValue(skill) : skillId;
-    const matchingValues = new Set([
-      skillId,
-      assignmentValue,
-      skill?.id,
-    ].filter((value): value is string => Boolean(value)));
-    setSelectedSkillIds((current) => (
-      current.some((id) => matchingValues.has(id))
-        ? current.filter((id) => !matchingValues.has(id))
-        : [...current, assignmentValue]
-    ));
-  };
-
-  const handleSaveDetails = async (skipConflictCheck = false) => {
-    if (!name.trim()) {
-      toast.error(t('toast.agentNameRequired'));
-      return;
+  const handleSaveModel = async () => {
+    if (modelChanged) {
+      if (!selectedRuntimeProviderKey) {
+        toast.error(t('toast.agentModelProviderRequired'));
+        return;
+      }
+      if (!trimmedModelId) {
+        toast.error(t('toast.agentModelIdRequired'));
+        return;
+      }
+      if (!nextModelRef.includes('/')) {
+        toast.error(t('toast.agentModelInvalid'));
+        return;
+      }
     }
-    if (!hasPendingChanges) {
-      onClose();
-      return;
-    }
-    setSavingDetails(true);
+    if (!hasPendingModelChanges) return;
+
+    setSavingModel(true);
     try {
-      if (!skipConflictCheck && hasConfigChanges) {
-        const latestSnapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>('/api/agents');
-        const latestAgent = latestSnapshot.agents?.find((item) => item.id === agent.id);
-        if (!latestAgent) {
-          toast.error(t('toast.agentMissingDuringSave'));
-          return;
-        }
-        if (hasEditedAgentConflict(agent, latestAgent, {
-          name: hasNameChanges,
-          defaultRole: hasDefaultChanges,
-          model: hasModelChanges,
-          skills: hasSkillsChanges,
-        })) {
-          setShowConflictConfirm(true);
-          return;
-        }
-      }
-      setShowConflictConfirm(false);
-      if (hasConfigChanges) {
-        const updated = await updateAgentDetails(agent.id, {
-          ...(hasNameChanges ? { name: name.trim() } : {}),
-          ...(hasDefaultChanges ? { setAsDefault: true } : {}),
-          ...(hasModelChanges ? { modelRef: selectedModelRef } : {}),
-          ...(hasSkillsChanges ? { skills: nextSkillsPayload } : {}),
-        });
-        if (!updated) return;
-      }
-      if (changedPromptModes.length > 0) {
-        await Promise.all(changedPromptModes.map((mode) => hostApiFetch<AgentPromptFileResponse>(
-          `/api/agents/${encodeURIComponent(agent.id)}/prompt-files/${encodeURIComponent(PROMPT_FILE_BY_MODE[mode])}`,
-          {
-            method: 'PUT',
-            body: JSON.stringify({ content: promptContents[mode] ?? '' }),
-          },
-        )));
-        setInitialPromptContents((current) => {
-          const next = { ...current };
-          for (const mode of changedPromptModes) {
-            next[mode] = promptContents[mode] ?? '';
-          }
-          return next;
-        });
-      }
-      toast.success(t('toast.agentDetailsUpdated'));
+      const updated = await updateAgentModel(agent.id, desiredOverrideModelRef, { setAsDefault: makeDefaultRequested });
+      if (!updated) return;
+      toast.success(t('toast.agentModelSettingsUpdated'));
       onClose();
     } catch (error) {
-      toast.error(t('toast.agentDetailsUpdateFailed', { error: String(error) }));
+      toast.error(t('toast.agentModelSettingsUpdateFailed', { error: String(error) }));
     } finally {
-      setSavingDetails(false);
+      setSavingModel(false);
     }
   };
 
-  const modelHelperText = selectedModelValue === DEFAULT_MODEL_OPTION_VALUE && !defaultModelRef
-    ? t('settingsDialog.defaultModelMissing')
-    : null;
+  const handleUseDefaultModel = () => {
+    const parsedDefault = splitModelRef(normalizedDefaultModelRef);
+    if (!parsedDefault) {
+      setSelectedRuntimeProviderKey('');
+      setModelIdInput('');
+      return;
+    }
+    setSelectedRuntimeProviderKey(parsedDefault.providerKey);
+    setModelIdInput(parsedDefault.modelId);
+  };
 
-return (
-    <div className={modalOverlayClasses}>
-      <Card
-        data-testid="agent-detail-dialog"
-        className={cn(
-          modalCardClasses,
-          pageDialogCardClasses,
-          'max-h-[84vh] max-w-4xl text-[#223047] dark:text-foreground shadow-2xl rounded-2xl',
-        )}
-      >
-        <CardHeader data-testid="agent-detail-header" className="shrink-0 border-b border-[#e8edf5] px-8 py-4 dark:border-white/10">
-          <div className="mx-auto flex w-full max-w-[800px] items-center justify-between gap-8">
-            <div className="flex min-w-0 items-center gap-5">
-              <AgentAvatarPreview avatar={initialIdentity.avatar} emoji={initialIdentity.emoji} name={name || safeAgentName} size="sm" />
-              <div className="min-w-0">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="relative inline-block max-w-[320px] min-w-[2ch] overflow-hidden border-b-2 border-[#d6deea] align-middle focus-within:border-blue-500 dark:border-white/20 dark:focus-within:border-blue-400">
-                    <span
-                      aria-hidden="true"
-                      className="invisible block whitespace-pre text-[22px] font-semibold leading-9"
-                    >
-                      {name || ' '}
-                    </span>
-                    <input
-                      data-testid="agent-name-input"
-                      value={name}
-                      onChange={(event) => setName(event.target.value)}
-                      aria-label={t('settingsDialog.nameLabel')}
-                      className="absolute inset-0 h-full w-full rounded-none border-0 bg-transparent p-0 text-left text-[22px] font-semibold leading-9 text-[#223047] shadow-none outline-none placeholder:text-[#607089] dark:text-foreground"
-                    />
-                  </span>
-                  <Badge variant="secondary" className="shrink-0 rounded-md bg-[#f5f7fb] px-2 py-0.5 text-[11px] text-[#607089]">
-                    {t('settingsDialog.draftTag')}
-                  </Badge>
-                </div>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-3">
-              <Button
-                variant="ghost"
-                size="icon"
-                disabled={!isGatewayRunning}
-                onClick={onStartChat}
-                title={t('startChatWithAgent', { name: safeAgentName })}
-                aria-label={t('startChatWithAgent', { name: safeAgentName })}
-                className={cn(pageIconControlClasses, 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-white/60 dark:hover:bg-white/[0.05] dark:hover:text-white')}
-              >
-                <MessageCircle className="h-5 w-5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                disabled
-                title={t('common:actions.copy')}
-                aria-label={t('common:actions.copy')}
-                className={cn(pageIconControlClasses, 'text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-45 dark:text-white/60 dark:hover:bg-white/[0.05] dark:hover:text-white')}
-              >
-                <Copy className="h-5 w-5" />
-              </Button>
-              <Button
-                data-testid="agent-settings-close-button"
-                variant="ghost"
-                size="icon"
-                onClick={handleRequestClose}
-                className={cn(pageIconControlClasses, 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-white/60 dark:hover:bg-white/[0.05] dark:hover:text-white')}
-                aria-label={t('settingsDialog.close')}
-              >
-                <X className="h-5 w-5" />
-              </Button>
-            </div>
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
+      <Card data-testid="agent-model-dialog" className="w-full max-w-xl rounded-3xl border-0 shadow-2xl bg-background dark:bg-card overflow-hidden">
+        <CardHeader className="flex flex-row items-start justify-between pb-2">
+          <div>
+            <CardTitle className="text-2xl font-serif font-normal tracking-tight">
+              {t('settingsDialog.modelLabel')}
+            </CardTitle>
+            <CardDescription className="text-[15px] mt-1 text-foreground/70">
+              {t('settingsDialog.modelOverrideDescription', { defaultModel: defaultModelRef || '-' })}
+            </CardDescription>
           </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={handleRequestClose}
+            className="rounded-full h-8 w-8 -mr-2 -mt-2 text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5"
+          >
+            <X className="h-4 w-4" />
+          </Button>
         </CardHeader>
-
-        <CardContent data-testid="agent-detail-body" className="min-h-0 flex-1 overflow-y-auto px-10 py-8">
-          <div className="mx-auto w-full max-w-[640px] divide-y divide-[#edf1f6]/60 dark:divide-white/10">
-            {!isGatewayRunning ? (
-              <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] leading-5 text-amber-900 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100">
-                {t('settingsDialog.runtimePending')}
+        <CardContent className="space-y-4 p-6 pt-4">
+          <div className="space-y-2">
+            <Label htmlFor="agent-model-provider" className="text-[12px] text-foreground/70">{t('settingsDialog.modelProviderLabel')}</Label>
+            <select
+              id="agent-model-provider"
+              value={selectedRuntimeProviderKey}
+              onChange={(event) => {
+                const nextProvider = event.target.value;
+                setSelectedRuntimeProviderKey(nextProvider);
+                const option = runtimeProviderOptions.find((candidate) => candidate.runtimeProviderKey === nextProvider);
+                setModelIdInput(option?.configuredModelId || option?.suggestedModelIds[0] || '');
+              }}
+              className={selectClasses}
+              style={selectIconStyle}
+            >
+              <option value="">{t('settingsDialog.modelProviderPlaceholder')}</option>
+              {runtimeProviderOptions.map((option) => (
+                <option key={option.runtimeProviderKey} value={option.runtimeProviderKey}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="agent-model-id" className="text-[12px] text-foreground/70">{t('settingsDialog.modelIdLabel')}</Label>
+            <Input
+              id="agent-model-id"
+              value={modelIdInput}
+              onChange={(event) => setModelIdInput(event.target.value)}
+              placeholder={selectedProvider?.modelIdPlaceholder || selectedProvider?.configuredModelId || t('settingsDialog.modelIdPlaceholder')}
+              className={inputClasses}
+            />
+          </div>
+          {selectedProviderModelSuggestions.length > 0 && (
+            <div className="space-y-2">
+              <Label className="text-[12px] text-foreground/70">{t('settingsDialog.workflowSuggestedModelsLabel')}</Label>
+              <div className="flex flex-wrap gap-2">
+                {selectedProviderModelSuggestions.map((modelId) => (
+                  <button
+                    key={modelId}
+                    type="button"
+                    onClick={() => setModelIdInput(modelId)}
+                    className={cn(
+                      'rounded-full border px-3 py-1.5 text-[12px] transition-colors',
+                      trimmedModelId === modelId
+                        ? 'border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+                        : 'border-black/10 bg-white/70 text-foreground/70 hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.06]',
+                    )}
+                  >
+                    {modelId}
+                  </button>
+                ))}
               </div>
-            ) : null}
-
-            {/* 默认开关 - 左右两端对齐 */}
-            <section className="flex items-center justify-between gap-5 py-6" aria-labelledby="agent-default-title">
-              <SectionTitle id="agent-default-title" title={t('settingsDialog.defaultShortTitle')} />
-              <div className="flex shrink-0 items-center">
-                <Switch
-                  data-testid="agent-default-switch"
-                  checked={setAsDefaultRole}
-                  disabled={agent.isDefault}
-                  onCheckedChange={setSetAsDefaultRole}
-                  aria-label={t('settingsDialog.setAsDefaultRole')}
-                  className="scale-110" // 稍微放大开关以契合苹果风格
-                />
-              </div>
-            </section>
-
-            {/* 模型选项 - 左右两端对齐 */}
-            <section className="flex items-center justify-between gap-5 py-6" aria-labelledby="agent-model-title">
-              <SectionTitle id="agent-model-title" title={t('settingsDialog.modelLabel')} />
-              <div className="flex flex-1 justify-end">
-                <div className="w-full max-w-[200px] space-y-2">
-                <SearchableSelect
-                  data-testid="agent-model-select"
-                  value={selectedModelValue}
-                  options={modelOptions}
-                  onValueChange={(value) => setSelectedModelValue(value || DEFAULT_MODEL_OPTION_VALUE)}
-                  placeholder={t('settingsDialog.modelProviderPlaceholder')}
-                  searchPlaceholder={t('settingsDialog.modelSearchPlaceholder')}
-                  emptyText={t('settingsDialog.modelProviderEmpty')}
-                  hideScrollbar
-                  triggerClassName="h-11 rounded-xl border-[#e2e8f0] bg-[#f8fafc] text-[14px] text-[#223047] shadow-sm hover:bg-gray-50 transition-colors dark:border-white/10 dark:bg-white/5 dark:text-foreground dark:hover:bg-white/10"
-                />
-                {modelHelperText ? (
-                  <p className="text-[13px] text-[#64748b] pl-2">{modelHelperText}</p>
-                ) : null}
-                </div>
-              </div>
-            </section>
-
-            {/* 提示词 - 右侧切换文件，下面编辑内容 */}
-            <section className="py-6" aria-labelledby="agent-prompt-title">
-              <div className="flex items-center justify-between gap-5">
-                <SectionTitle id="agent-prompt-title" title={t('settingsDialog.promptTitle')} />
-                <RadioGroup
-                  value={promptMode}
-                  onValueChange={(value) => setPromptMode(value as PromptMode)}
-                  className="flex shrink-0 items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-white/[0.06]"
-                  aria-label={t('settingsDialog.promptModeLabel')}
-                >
-                  {PROMPT_MODES.map((mode) => (
-                    <label
-                      key={mode}
-                      className={cn(
-                        'flex h-8 cursor-pointer items-center rounded-lg px-3 text-[12px] font-medium text-slate-500 transition-colors',
-                        promptMode === mode && 'bg-white text-slate-900 shadow-sm dark:bg-white/[0.12] dark:text-white',
-                      )}
-                    >
-                      <RadioGroupItem value={mode} className="sr-only" />
-                      {t(`settingsDialog.promptModes.${mode}`)}
-                    </label>
-                  ))}
-                </RadioGroup>
-              </div>
-              <div className="mt-4 pl-10">
-                <Textarea
-                  data-testid="agent-persona-textarea"
-                  value={promptContents[promptMode] ?? ''}
-                  onChange={(event) => {
-                    const nextValue = event.target.value;
-                    setPromptContents((current) => ({ ...current, [promptMode]: nextValue }));
-                  }}
-                  placeholder={promptLoading
-                    ? t('settingsDialog.promptLoading')
-                    : promptError
-                      ? t('settingsDialog.promptUnavailable')
-                      : t(`settingsDialog.promptPlaceholders.${promptMode}`)}
-                  disabled={promptLoading}
-                  className="h-64 resize-none overflow-y-auto rounded-xl border-[#e2e8f0] bg-[#f8fafc] p-4 text-[14px] leading-relaxed shadow-sm transition-colors focus-visible:border-[#cbd5e1] focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-black/5 focus-visible:ring-offset-0 dark:border-white/10 dark:bg-white/5 dark:focus-visible:border-white/20 dark:focus-visible:bg-transparent dark:focus-visible:ring-white/10"
-                />
-              </div>
-            </section>
-
-            {/* 技能 - 上下布局，子项缩进 */}
-            <section className="py-6" aria-labelledby="agent-skills-title">
-              <div className="flex items-center justify-between gap-5">
-                <SectionTitle id="agent-skills-title" title={t('settingsDialog.skillsShortTitle')} />
-                <RadioGroup
-                  value={skillMode}
-                  onValueChange={(value) => setSkillMode(value as SkillMode)}
-                  className="flex shrink-0 items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-white/[0.06]"
-                  aria-label={t('settingsDialog.skillsModeLabel')}
-                >
-                  {(['default', 'custom'] as const).map((mode) => (
-                    <label
-                      key={mode}
-                      className={cn(
-                        'flex h-8 cursor-pointer items-center rounded-lg px-3 text-[12px] font-medium text-slate-500 transition-colors',
-                        skillMode === mode && 'bg-white text-slate-900 shadow-sm dark:bg-white/[0.12] dark:text-white',
-                      )}
-                    >
-                      <RadioGroupItem value={mode} className="sr-only" />
-                      {t(`settingsDialog.skillsModes.${mode}.label`)}
-                    </label>
-                  ))}
-                </RadioGroup>
-              </div>
-              <div className="mt-4 space-y-4 pl-10">
-                {skillMode === 'custom' ? (
-                  <>
-                    <List data-testid="agent-skills-tags">
-                      <ListHeader className="grid grid-cols-[minmax(0,1fr)_90px_40px] gap-4">
-                        <span>{t('settingsDialog.skillNameColumn', '名称')}</span>
-                        <span>{t('settingsDialog.skillVersionColumn', '版本')}</span>
-                        <SearchableSelect
-                          value={null}
-                          options={availableSkillOptions}
-                          onValueChange={(value) => {
-                            if (value) handleToggleSkill(value);
-                          }}
-                          placeholder={t('settingsDialog.addSkillPlaceholder')}
-                          searchPlaceholder={t('settingsDialog.skillsSearchPlaceholder')}
-                          emptyText={t('settingsDialog.skillsNoMatch')}
-                          clearable={false}
-                          disabled={isAddSkillDisabled}
-                          dropdownMinWidth={280}
-                          triggerAriaLabel={t('settingsDialog.addSkillPlaceholder')}
-                          className="w-auto justify-self-end"
-                          triggerClassName="h-8 w-auto justify-center rounded-lg border-[#e2e8f0] bg-white px-3 text-[12px] font-medium text-[#475569] shadow-sm hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-white/70 dark:hover:bg-white/10"
-                          triggerContent={t('settingsDialog.addSkillButton')}
-                        />
-                      </ListHeader>
-                      {skillRuntimeStatusText ? (
-                        <div className="border-b border-[#edf1f6] px-4 py-2 text-[12px] text-[#64748b] dark:border-white/10 dark:text-white/55">
-                          {skillRuntimeStatusText}
-                        </div>
-                      ) : null}
-                      <ListBody className="h-96">
-                        {selectedSkillDetails.length === 0 ? (
-                          <ListEmpty>
-                            {t('settingsDialog.skillsEmptyReadonly')}
-                          </ListEmpty>
-                        ) : selectedSkillDetails.map((skill) => (
-                          <ListItem
-                            key={skill.id}
-                            className="grid grid-cols-[minmax(0,1fr)_90px_40px] items-center gap-4 py-2.5"
-                          >
-                            <ListItemContent>
-                              <ListItemTitle>
-                                <span className="truncate text-[14px] font-semibold text-[#334155] dark:text-foreground">
-                                  {skill.name}
-                                </span>
-                              </ListItemTitle>
-                            </ListItemContent>
-                            <span className="font-mono text-[12px] text-[#64748b]">
-                              v{skill.version || '1.0.0'}
-                            </span>
-                            <ListItemTrailing className="justify-end">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleSkill(getSkillAssignmentValue(skill))}
-                                className="shrink-0 rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/20 dark:hover:text-white"
-                                aria-label={t('settingsDialog.removeSkillLabel', { skill: skill.name })}
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </ListItemTrailing>
-                          </ListItem>
-                        ))}
-                      </ListBody>
-                    </List>
-                  </>
+            </div>
+          )}
+          {!!nextModelRef && (
+            <p className="text-[12px] font-mono text-foreground/70 break-all">
+              {t('settingsDialog.modelPreview')}: {nextModelRef}
+            </p>
+          )}
+          {runtimeProviderOptions.length === 0 && (
+            <p className="text-[12px] text-amber-600 dark:text-amber-400">
+              {t('settingsDialog.modelProviderEmpty')}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <label
+              className={cn(
+                'flex items-center gap-2 text-[13px] text-foreground/78 select-none',
+                agent.isDefault ? 'cursor-default opacity-70' : 'cursor-pointer',
+              )}
+            >
+              <input
+                data-testid="agent-set-default-checkbox"
+                type="checkbox"
+                checked={setAsDefaultRole}
+                disabled={agent.isDefault}
+                onChange={(event) => setSetAsDefaultRole(event.target.checked)}
+                className="h-4 w-4 rounded border-black/15 text-primary focus:ring-primary/30 disabled:cursor-not-allowed"
+              />
+              <span>{t('settingsDialog.setAsDefaultRole')}</span>
+            </label>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={handleUseDefaultModel}
+                disabled={savingModel || !normalizedDefaultModelRef || isUsingDefaultModelInForm}
+                className="h-9 text-[13px] font-medium rounded-full px-4 border-black/10 dark:border-white/10 bg-transparent hover:bg-black/5 dark:hover:bg-white/5 shadow-none text-foreground/80 hover:text-foreground"
+              >
+                {t('settingsDialog.useDefaultModel')}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={handleRequestClose}
+                className="h-9 text-[13px] font-medium rounded-full px-4 border-black/10 dark:border-white/10 bg-transparent hover:bg-black/5 dark:hover:bg-white/5 shadow-none text-foreground/80 hover:text-foreground"
+              >
+                {t('common:actions.cancel')}
+              </Button>
+              <Button
+                data-testid="agent-model-save-button"
+                onClick={() => void handleSaveModel()}
+                disabled={savingModel || !hasPendingModelChanges || (modelChanged && (!selectedRuntimeProviderKey || !trimmedModelId))}
+                className="h-9 text-[13px] font-medium rounded-full px-4 shadow-none"
+              >
+                {savingModel ? (
+                  <RefreshCw className="h-4 w-4 animate-spin" />
                 ) : (
-                  <p className="text-[13px] leading-5 text-[#64748b]">
-                    {t('settingsDialog.skillsModes.default.description')}
-                  </p>
+                  t('common:actions.save')
                 )}
-              </div>
-            </section>
-
-            {/* 通道 - 上下布局，展示已配置的通道和信息 */}
-            <section className="py-6" aria-labelledby="agent-channels-title">
-              <SectionTitle id="agent-channels-title" title={t('settingsDialog.channelsShortTitle')} />
-              <div className="mt-4 pl-6">
-                {assignedChannelItems.length > 0 ? (
-                  <List>
-                    {assignedChannelItems.map((item) => (
-                      <ListItem
-                        key={item.key}
-                        className="items-center"
-                      >
-                        <ListItemLeading>
-                          <ChannelLogo type={item.type} />
-                        </ListItemLeading>
-                        <ListItemContent>
-                          <ListItemTitle>
-                            {item.channelName}
-                          </ListItemTitle>
-                          <ListItemDescription className="line-clamp-1">
-                            {item.channelInfo}
-                          </ListItemDescription>
-                        </ListItemContent>
-                      </ListItem>
-                    ))}
-                  </List>
-                ) : (
-                  <List>
-                    <ListEmpty>{t('settingsDialog.channelsEmpty', '暂无已配置的通道')}</ListEmpty>
-                  </List>
-                )}
-              </div>
-            </section>
-
+              </Button>
+            </div>
           </div>
         </CardContent>
-        <CardFooter data-testid="agent-detail-footer" className="shrink-0 border-t border-[#e8edf5]/60 bg-background/95 px-10 py-4 dark:border-white/10 dark:bg-card/95">
-          <div className="mx-auto flex w-full max-w-[800px] items-center justify-end gap-3">
-            <Button
-              data-testid="agent-detail-cancel-button"
-              type="button"
-              variant="outline"
-              onClick={handleRequestClose}
-              className={cn(pagePrimaryControlClasses, 'border-[#d6deea] text-[#607089] hover:bg-[#f5f7fb]')}
-            >
-              {t('common:actions.cancel')}
-            </Button>
-            <Button
-              data-testid="agent-detail-save-button"
-              type="button"
-              onClick={() => void handleSaveDetails()}
-              disabled={savingDetails || !name.trim()}
-              className={cn(pagePrimaryControlClasses, 'bg-[#0052cc] text-white hover:bg-[#0047b3]')}
-            >
-              {savingDetails ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
-              {t('settingsDialog.saveAndClose')}
-            </Button>
-          </div>
-        </CardFooter>
       </Card>
       <ConfirmDialog
         open={showCloseConfirm}
         title={t('settingsDialog.unsavedChangesTitle')}
         message={t('settingsDialog.unsavedChangesMessage')}
-        confirmLabel={t('settingsDialog.confirmSaveAndClose')}
-        cancelLabel={t('settingsDialog.discardAndClose')}
-        onConfirm={() => handleSaveDetails()}
-        onCancel={handleDiscardAndClose}
-        onDismiss={() => setShowCloseConfirm(false)}
-        dismissLabel={t('settingsDialog.continueEditing')}
-      />
-      <ConfirmDialog
-        open={showConflictConfirm}
-        title={t('settingsDialog.conflictTitle')}
-        message={t('settingsDialog.conflictMessage')}
-        confirmLabel={t('settingsDialog.conflictOverwrite')}
-        cancelLabel={t('settingsDialog.continueEditing')}
-        onConfirm={() => handleSaveDetails(true)}
-        onCancel={() => setShowConflictConfirm(false)}
-        onDismiss={() => setShowConflictConfirm(false)}
-        dismissLabel={t('settingsDialog.continueEditing')}
+        confirmLabel={t('settingsDialog.closeWithoutSaving')}
+        cancelLabel={t('common:actions.cancel')}
+        onConfirm={() => {
+          setShowCloseConfirm(false);
+          onClose();
+        }}
+        onCancel={() => setShowCloseConfirm(false)}
       />
     </div>
   );

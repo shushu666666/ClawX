@@ -119,7 +119,7 @@ interface SettingsState {
   setSidebarWidth: (value: number) => void;
   setDevModeUnlocked: (value: boolean) => void;
   markGuideSeen: (guideId: string, version: number) => void;
-  markSetupComplete: () => Promise<void>;
+  markSetupComplete: () => void;
   resetSettings: () => void;
 }
 
@@ -419,13 +419,7 @@ export const useSettingsStore = create<SettingsState>()(
           },
         }));
       },
-      markSetupComplete: async () => {
-        set({ setupComplete: true });
-        await hostApiFetch('/api/settings/setupComplete', {
-          method: 'PUT',
-          body: JSON.stringify({ value: true }),
-        }).catch(() => { });
-      },
+      markSetupComplete: () => set({ setupComplete: true }),
       resetSettings: () => set(defaultSettings),
     }),
     {

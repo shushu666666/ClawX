@@ -89,7 +89,7 @@ interface GatewayState {
   init: () => Promise<void>;
   start: () => Promise<void>;
   stop: () => Promise<void>;
-  restart: (reason?: string) => Promise<void>;
+  restart: () => Promise<void>;
   checkHealth: () => Promise<GatewayHealth>;
   rpc: <T>(method: string, params?: unknown, timeoutMs?: number) => Promise<T>;
   setStatus: (status: GatewayStatus) => void;
@@ -153,7 +153,6 @@ async function shouldAutoRecoverGatewayRpc(
 
 function queueGatewayRpcRecovery(
   get: () => GatewayState,
-  method: string,
   errorMessage: string,
 ): void {
   const now = Date.now();
@@ -161,9 +160,8 @@ function queueGatewayRpcRecovery(
     return;
   }
   lastGatewayRpcRecoveryAt = now;
-  const reason = `RPC 超时自动恢复：${method}`;
-  console.warn(`[gateway-store] ${reason}: ${errorMessage}`);
-  void get().restart(reason).catch((error) => {
+  console.warn(`[gateway-store] auto-recovering gateway after critical RPC failure: ${errorMessage}`);
+  void get().restart().catch((error) => {
     console.warn('[gateway-store] automatic gateway restart failed:', error);
   });
 }
@@ -909,12 +907,11 @@ export const useGatewayStore = create<GatewayState>((set, get) => ({
     }
   },
 
-  restart: async (reason = '前端请求重启') => {
+  restart: async () => {
     try {
       set({ status: { ...get().status, state: 'starting' }, lastError: null });
       const result = await hostApiFetch<{ success: boolean; error?: string }>('/api/gateway/restart', {
         method: 'POST',
-        body: JSON.stringify({ reason }),
       });
       if (!result.success) {
         set({
@@ -952,7 +949,7 @@ export const useGatewayStore = create<GatewayState>((set, get) => ({
       const errorMessage = response.error || `Gateway RPC failed: ${method}`;
       set({ lastError: errorMessage });
       if (await shouldAutoRecoverGatewayRpc(method, errorMessage, get().status.state)) {
-        queueGatewayRpcRecovery(get, method, errorMessage);
+        queueGatewayRpcRecovery(get, errorMessage);
       }
       throw new Error(errorMessage);
     }

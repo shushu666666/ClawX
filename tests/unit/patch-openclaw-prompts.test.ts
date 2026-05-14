@@ -149,52 +149,6 @@ describe('patchOpenClawPrompts', () => {
         '\t\t\t\t\tbody,',
         '\t\t\t\t\tisFallbackRetry,',
       ].join('\n')],
-      ['bootstrap-cache-test.js', [
-        'import { h as loadWorkspaceBootstrapFiles } from "./workspace-test.js";',
-        'const cache = /* @__PURE__ */ new Map();',
-        'async function getOrLoadBootstrapFiles(params) {',
-        '\tconst existing = cache.get(params.sessionKey);',
-        '\tif (existing) return existing;',
-        '\tconst files = await loadWorkspaceBootstrapFiles(params.workspaceDir);',
-        '\tcache.set(params.sessionKey, files);',
-        '\treturn files;',
-        '}',
-      ].join('\n')],
-      ['server.impl-test.js', [
-        'const handlers = {',
-        '\t"agents.files.set": async ({ params, respond }) => {',
-        '\t\tif (!validateAgentsFilesSetParams(params)) {',
-        '\t\t\trespondInvalidMethodParams(respond, "agents.files.set", validateAgentsFilesSetParams.errors);',
-        '\t\t\treturn;',
-        '\t\t}',
-        '\t\tconst resolved = resolveAgentWorkspaceFileOrRespondError(params, respond);',
-        '\t\tif (!resolved) return;',
-        '\t\tconst { agentId, workspaceDir, name } = resolved;',
-        '\t\tawait fs$1.mkdir(workspaceDir, { recursive: true });',
-        '\t\tconst filePath = path.join(workspaceDir, name);',
-        '\t\tconst content = params.content;',
-        '\t\ttry {',
-        '\t\t\tawait agentsHandlerDeps.writeFileWithinRoot({',
-        '\t\t\t\trootDir: workspaceDir,',
-        '\t\t\t\trelativePath: name,',
-        '\t\t\t\tdata: content,',
-        '\t\t\t\tencoding: "utf8"',
-        '\t\t\t});',
-        '\t\t} catch (err) {',
-        '\t\t\tif (!(err instanceof SafeOpenError)) throw err;',
-        '\t\t\trespondWorkspaceFileUnsafe(respond, name);',
-        '\t\t\treturn;',
-        '\t\t}',
-        '\t\tconst meta = await statWorkspaceFileSafely(workspaceDir, name);',
-        '\t\trespond(true, {',
-        '\t\t\tok: true,',
-        '\t\t\tagentId,',
-        '\t\t\tworkspace: workspaceDir,',
-        '\t\t\tfile: { name, path: filePath, missing: false, size: meta?.size, updatedAtMs: meta?.updatedAtMs, content }',
-        '\t\t}, void 0);',
-        '\t}',
-        '};',
-      ].join('\n')],
     ]);
 
     await Promise.all([...files.entries()].map(async ([fileName, contents]) => {
@@ -206,7 +160,7 @@ describe('patchOpenClawPrompts', () => {
     const patchedFiles = patchOpenClawPrompts(tempRoot, () => {});
     const secondPatchedFiles = patchOpenClawPrompts(tempRoot, () => {});
 
-    expect(patchedFiles).toBe(9);
+    expect(patchedFiles).toBe(7);
     expect(secondPatchedFiles).toBe(0);
 
     const patchedChat = await readFile(join(distDir, 'chat-test.js'), 'utf8');
@@ -235,30 +189,6 @@ describe('patchOpenClawPrompts', () => {
 
     const patchedAgentCommand = await readFile(join(distDir, 'agent-command-test.js'), 'utf8');
     expect(patchedAgentCommand).toContain('visibleBody: message');
-
-    const patchedBootstrapCache = await readFile(join(distDir, 'bootstrap-cache-test.js'), 'utf8');
-    expect(patchedBootstrapCache).toContain('function getBootstrapCacheVersion()');
-    expect(patchedBootstrapCache).toContain('globalThis.__OPENCLAW_BOOTSTRAP_CACHE_VERSION__');
-    expect(patchedBootstrapCache).toContain(
-      [
-        'async function getOrLoadBootstrapFiles(params) {',
-        '\tconst version = getBootstrapCacheVersion();',
-        '\tconst existing = cache.get(params.sessionKey);',
-        '\tif (existing && existing.version === version) return existing.files;',
-        '\tconst files = await loadWorkspaceBootstrapFiles(params.workspaceDir);',
-        '\tcache.set(params.sessionKey, { version, files });',
-        '\treturn files;',
-        '}',
-      ].join('\n'),
-    );
-
-    const patchedServerImpl = await readFile(join(distDir, 'server.impl-test.js'), 'utf8');
-    expect(patchedServerImpl).toContain(
-      'globalThis.__OPENCLAW_BOOTSTRAP_CACHE_VERSION__ = (typeof globalThis.__OPENCLAW_BOOTSTRAP_CACHE_VERSION__ === "number"',
-    );
-    expect(patchedServerImpl.indexOf('__OPENCLAW_BOOTSTRAP_CACHE_VERSION__')).toBeLessThan(
-      patchedServerImpl.indexOf('const meta = await statWorkspaceFileSafely(workspaceDir, name);'),
-    );
 
     const patchedStripMeta = await readFile(join(distDir, 'strip-inbound-meta-test.js'), 'utf8');
     expect(patchedStripMeta).toContain('const KNOWN_INBOUND_PRELUDE_RE = /Conversation info');
