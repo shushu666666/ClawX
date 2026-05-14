@@ -93,6 +93,15 @@
   @apply bg-muted-foreground/30;
 }
 
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* macOS traffic light spacing */
 .drag-region {
   -webkit-app-region: drag;

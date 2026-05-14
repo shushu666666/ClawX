@@ -604,6 +604,97 @@ describe('ChatInput agent targeting', () => {
     });
   });
 
+  it('prefers the targeted agent model over the global default for a new role session', async () => {
+    const onSend = vi.fn();
+    agentsState.defaultModelRef = 'openai/gpt-5.4';
+    providerState.accounts = [
+      {
+        id: 'openai',
+        vendorId: 'openai',
+        label: 'OpenAI',
+        authMode: 'api_key',
+        model: 'gpt-5.4',
+        enabled: true,
+        isDefault: true,
+        createdAt: '2026-04-13T00:00:00.000Z',
+        updatedAt: '2026-04-13T00:00:00.000Z',
+      },
+      {
+        id: 'moonshot',
+        vendorId: 'moonshot',
+        label: 'Moonshot',
+        authMode: 'api_key',
+        model: 'kimi-k2.5',
+        enabled: true,
+        isDefault: false,
+        createdAt: '2026-04-12T00:00:00.000Z',
+        updatedAt: '2026-04-12T00:00:00.000Z',
+      },
+    ];
+    providerState.statuses = [
+      { id: 'openai', hasKey: true, model: 'gpt-5.4' },
+      { id: 'moonshot', hasKey: true, model: 'kimi-k2.5' },
+    ];
+    providerState.vendors = [
+      { id: 'openai', name: 'OpenAI' },
+      { id: 'moonshot', name: 'Moonshot' },
+    ];
+    providerState.defaultAccountId = 'openai';
+    agentsState.agents = [
+      {
+        id: 'main',
+        name: 'Main',
+        isDefault: true,
+        modelDisplay: 'GPT-5.4',
+        modelRef: 'openai/gpt-5.4',
+        overrideModelRef: null,
+        inheritedModel: true,
+        workspace: '~/.openclaw/workspace',
+        agentDir: '~/.openclaw/agents/main/agent',
+        mainSessionKey: 'agent:main:main',
+        channelTypes: [],
+      },
+      {
+        id: 'research',
+        name: 'Research',
+        isDefault: false,
+        modelDisplay: 'Kimi',
+        modelRef: 'moonshot/kimi-k2.5',
+        overrideModelRef: 'moonshot/kimi-k2.5',
+        inheritedModel: false,
+        workspace: '~/.openclaw/workspace-research',
+        agentDir: '~/.openclaw/agents/research/agent',
+        mainSessionKey: 'agent:research:desk',
+        channelTypes: [],
+      },
+    ];
+    chatState.sessions = [{ key: 'agent:main:main' }];
+    chatState.sessionModels = {};
+
+    render(<ChatInput onSend={onSend} />);
+
+    fireEvent.click(screen.getByTestId('chat-agent-picker-button'));
+    fireEvent.click(screen.getByText('Research'));
+
+    expect(screen.getByTestId('chat-model-switch')).toHaveTextContent('Moonshot / kimi-k2.5');
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Use the role model' } });
+    fireEvent.click(screen.getByTestId('chat-send-button'));
+
+    await waitFor(() => {
+      expect(onSend).toHaveBeenCalledWith(
+        'Use the role model',
+        undefined,
+        'research',
+        {
+          sessionKey: 'agent:research:desk',
+          modelRef: 'moonshot/kimi-k2.5',
+          persistModelRefBeforeSend: true,
+        },
+      );
+    });
+  });
+
   it('sends the currently selected session model with online messages', async () => {
     const onSend = vi.fn();
     agentsState.defaultModelRef = 'custom-custombc/gpt-5.4';
@@ -1555,7 +1646,7 @@ describe('ChatInput agent targeting', () => {
     fireEvent.click(screen.getByTestId('chat-agent-picker-button'));
     fireEvent.click(screen.getByText('Research'));
     await waitFor(() => {
-      expect(screen.getByTitle('Clear target agent')).toBeInTheDocument();
+      expect(screen.getByTestId('chat-agent-picker-button')).toHaveAttribute('title', 'Clear target agent');
     });
 
     fireEvent.click(screen.getByTestId('chat-attach-button'));

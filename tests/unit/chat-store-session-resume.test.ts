@@ -2312,8 +2312,7 @@ describe('chat store session resume', () => {
 
     const sendCall = gatewayRpcMock.mock.calls.find(([method]) => method === 'chat.send');
     const sendPayload = String((sendCall?.[1] as { message?: unknown } | undefined)?.message ?? '');
-    expect(sendPayload).toContain('"preferredModel": "custom-custombc/qwen3.5-plus"');
-    expect(sendPayload).toContain('现在使用哪个模型？');
+    expect(sendPayload).toBe('现在使用哪个模型？');
   });
 
   it('persists a draft session model before the first send', async () => {
@@ -2384,7 +2383,7 @@ describe('chat store session resume', () => {
 
     const sendCall = gatewayRpcMock.mock.calls.find(([method]) => method === 'chat.send');
     const sendPayload = String((sendCall?.[1] as { message?: unknown } | undefined)?.message ?? '');
-    expect(sendPayload).toContain('"preferredModel": "deepseek/deepseek-v4-pro"');
+    expect(sendPayload).toBe('Which model?');
 
     const modelPersistOrder = hostApiFetchMock.mock.calls
       .map(([path], index) => ({ path, order: hostApiFetchMock.mock.invocationCallOrder[index] ?? Number.POSITIVE_INFINITY }))

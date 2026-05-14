@@ -3,6 +3,7 @@
  * Keeps focus within the renderer to avoid Windows focus loss after native dialogs.
  */
 import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { modalOverlayClasses } from '@/components/ui/modal';
@@ -17,6 +18,8 @@ interface ConfirmDialogProps {
   variant?: 'default' | 'destructive';
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
+  onDismiss?: () => void;
+  dismissLabel?: string;
   onError?: (error: unknown) => void;
   testId?: string;
 }
@@ -31,6 +34,8 @@ export function ConfirmDialog({
   variant = 'default',
   onConfirm,
   onCancel,
+  onDismiss,
+  dismissLabel = 'Close',
   onError,
   testId,
 }: ConfirmDialogProps) {
@@ -57,7 +62,7 @@ export function ConfirmDialog({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape' && !confirming) {
       e.preventDefault();
-      onCancel();
+      (onDismiss ?? onCancel)();
     }
   };
 
@@ -87,11 +92,24 @@ export function ConfirmDialog({
     >
       <div
         className={cn(
-          'w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-lg border bg-card p-6 shadow-lg',
+          'relative w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-lg border bg-card p-6 shadow-lg',
           'focus:outline-none'
         )}
         tabIndex={-1}
       >
+        {onDismiss ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onDismiss}
+            disabled={confirming}
+            aria-label={dismissLabel}
+            className="absolute right-3 top-3 h-8 w-8 rounded-full text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        ) : null}
         <h2 id="confirm-dialog-title" className="text-lg font-semibold">
           {title}
         </h2>

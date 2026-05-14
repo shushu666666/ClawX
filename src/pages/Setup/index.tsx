@@ -236,7 +236,7 @@ export function Setup() {
   const handleNext = async () => {
     if (isLastStep) {
       // Complete setup
-      markSetupComplete();
+      await markSetupComplete();
       toast.success(t('complete.title'));
       navigate('/');
     } else {
@@ -248,8 +248,8 @@ export function Setup() {
     setCurrentStep((i) => Math.max(i - 1, 0));
   };
 
-  const handleSkip = () => {
-    markSetupComplete();
+  const handleSkip = async () => {
+    await markSetupComplete();
     navigate('/');
   };
 

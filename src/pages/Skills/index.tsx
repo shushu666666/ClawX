@@ -8,7 +8,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { pagePrimaryInputClasses } from '@/components/layout/page-tokens';
+import { pageIconControlClasses, pagePrimaryControlClasses, pagePrimaryInputClasses } from '@/components/layout/page-tokens';
 import { normalizeAppError } from '@/lib/error-model';
 import { cn } from '@/lib/utils';
 import { useSkillsStore } from '@/stores/skills';
@@ -376,7 +376,7 @@ export function Skills() {
                     aria-label={t('actions.tutorial')}
                     onClick={onOpenTutorial}
                     variant="outline"
-                    className="h-10 rounded-lg px-4 text-[13px] font-medium border-[#d4dceb] bg-white text-[#223047] shadow-none hover:bg-[#f3f6fb] dark:border-white/10 dark:bg-transparent dark:text-white dark:hover:bg-white/6"
+                    className={cn(pagePrimaryControlClasses, 'border-[#d4dceb] bg-white text-[#223047] hover:bg-[#f3f6fb] dark:border-white/10 dark:bg-transparent dark:text-white dark:hover:bg-white/6')}
                   >
                     <BookOpen className="mr-2 h-3.5 w-3.5" />
                     {t('actions.tutorial')}
@@ -396,7 +396,7 @@ export function Skills() {
                       setMarketplaceOpen(true);
                     }}
                     className={cn(
-                      'h-10 rounded-lg px-4 text-[13px] font-medium shadow-none',
+                      pagePrimaryControlClasses,
                       installOpen
                         ? 'border border-primary/15 bg-primary/10 text-primary hover:bg-primary/14 dark:border-primary/20 dark:bg-primary/12'
                         : ''
@@ -642,7 +642,7 @@ export function SkillDetailPage() {
             subtitle={t('detail.notFoundSubtitle')}
             titleTestId="skills-detail-page-title"
             actions={(
-              <Button variant="outline" onClick={() => navigate(backToListHref)} className="rounded-full">
+              <Button variant="outline" onClick={() => navigate(backToListHref)} className={pagePrimaryControlClasses}>
                 <ArrowLeft className="mr-2 h-4 w-4" />
                 {t('detail.backToList')}
               </Button>
@@ -661,7 +661,7 @@ export function SkillDetailPage() {
             variant="ghost"
             size="icon"
             asChild
-            className="h-10 w-10 rounded-full text-slate-500 hover:bg-white hover:text-slate-700 dark:text-white/60 dark:hover:bg-white/[0.05] dark:hover:text-white"
+            className={cn(pageIconControlClasses, 'text-slate-500 hover:bg-white hover:text-slate-700 dark:text-white/60 dark:hover:bg-white/[0.05] dark:hover:text-white')}
           >
             <Link to={backToListHref} aria-label={t('detail.backToList')}>
               <X className="h-5 w-5" />

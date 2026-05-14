@@ -52,7 +52,23 @@ describe('skill routes', () => {
     );
 
     expect(handled).toBe(true);
+    expect(listSkillsMock).toHaveBeenCalledWith({}, { agentId: undefined });
     expect(sendJsonMock).toHaveBeenCalledWith(expect.anything(), 200, [{ id: 'weather', name: 'Weather' }]);
+  });
+
+  it('serves agent scoped skill list', async () => {
+    const { handleSkillRoutes } = await import('@electron/api/routes/skills');
+    listSkillsMock.mockResolvedValue([{ id: 'agent-skill', name: 'Agent Skill' }]);
+
+    await handleSkillRoutes(
+      { method: 'GET' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://localhost/api/skills?agentId=main'),
+      { gatewayManager: {} } as never,
+    );
+
+    expect(listSkillsMock).toHaveBeenCalledWith({}, { agentId: 'main' });
+    expect(sendJsonMock).toHaveBeenCalledWith(expect.anything(), 200, [{ id: 'agent-skill', name: 'Agent Skill' }]);
   });
 
   it('serves aggregated skill detail', async () => {

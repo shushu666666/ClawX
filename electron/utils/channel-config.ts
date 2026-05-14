@@ -21,6 +21,7 @@ import {
 
 const OPENCLAW_DIR = join(homedir(), '.openclaw');
 const CONFIG_FILE = join(OPENCLAW_DIR, 'openclaw.json');
+const REDACTION_SENTINEL = '__OPENCLAW_REDACTED__';
 const WECOM_PLUGIN_ID = 'wecom';
 // Note: QQBot is a built-in channel since OpenClaw 3.31 — no plugin ID needed.
 const WECHAT_PLUGIN_ID = OPENCLAW_WECHAT_CHANNEL_TYPE;
@@ -377,10 +378,28 @@ export async function readOpenClawConfig(): Promise<OpenClawConfig> {
     }
 }
 
+function assertNoRedactionSentinel(value: unknown, path = '<root>'): void {
+    if (value === REDACTION_SENTINEL) {
+        throw new Error(
+            `Refusing to write OpenClaw config containing reserved redaction sentinel at ${path}`,
+        );
+    }
+    if (Array.isArray(value)) {
+        value.forEach((item, index) => assertNoRedactionSentinel(item, `${path}[${index}]`));
+        return;
+    }
+    if (value && typeof value === 'object') {
+        for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+            assertNoRedactionSentinel(item, path === '<root>' ? key : `${path}.${key}`);
+        }
+    }
+}
+
 export async function writeOpenClawConfig(config: OpenClawConfig): Promise<void> {
     await ensureConfigDir();
 
     try {
+        assertNoRedactionSentinel(config);
         // Enable graceful in-process reload authorization for SIGUSR1 flows.
         const commands =
             config.commands && typeof config.commands === 'object'

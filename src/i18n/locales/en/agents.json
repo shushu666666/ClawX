@@ -1,299 +1,99 @@
 {
-    "title": "Roles",
-    "subtitle": "Define roles, attach skills, shape workflows, and manage how they operate in the business.",
-    "refresh": "Refresh",
-    "addAgent": "Add Role",
-    "gatewayWarning": "Gateway service is not running. Role/channel changes may take a moment to apply.",
-    "defaultBadge": "default",
-    "inherited": "inherited",
-    "none": "none",
-    "modelLine": "Model: {{model}}{{suffix}}",
-    "profileLine": "Type: {{profile}}",
-    "channelsLine": "Channels: {{channels}}",
-    "skillCount": "{{count}} skills",
-    "workflowCount": "{{count}} workflow steps",
-    "triggerCount": "{{count}} trigger modes",
-    "deleteAgent": "Delete Role",
-    "startChat": "Start chat",
-    "startChatWithAgent": "Start a new chat with {{name}}",
-    "settings": "Settings",
-    "creating": "Creating...",
-    "createDialog": {
-        "title": "Add Role",
-        "description": "Define the role type, business goal, and role statement first, then decide whether to inherit the main role workspace bootstrap files.",
-        "nameLabel": "Role Name",
-        "namePlaceholder": "Coding Helper",
-        "profileTypeLabel": "Role type",
-        "objectiveLabel": "Business goal",
-        "objectivePlaceholder": "Describe the business result this role should ultimately deliver.",
-        "roleLabel": "Role statement",
-        "rolePlaceholder": "Describe who this role is, who it serves, and what work it owns.",
-        "inheritWorkspaceLabel": "Inherit main role workspace",
-        "inheritWorkspaceDescription": "Copy SOUL.md, AGENTS.md, etc. from the main role"
+  "title": "Roles",
+  "subtitle": "Manage OpenClaw-backed roles, models, skills, channels, and runtime facts.",
+  "refresh": "Refresh",
+  "addAgent": "Add Role",
+  "gatewayWarning": "Gateway service is not running. Role/channel changes may take a moment to apply.",
+  "defaultBadge": "default",
+  "none": "none",
+  "deleteAgent": "Delete Role",
+  "startChatWithAgent": "Start a new chat with {{name}}",
+  "settings": "Settings",
+  "creating": "Creating...",
+  "createDialog": {
+    "title": "Add Role",
+    "description": "Create a named OpenClaw role with its own workspace. Model and skills can be configured after creation.",
+    "nameLabel": "Role Name",
+    "namePlaceholder": "Coding Helper"
+  },
+  "deleteDialog": {
+    "title": "Delete Role",
+    "message": "Delete \"{{name}}\" from {{appName}}? This permanently deletes the role and its related sidebar chat history and session files.",
+    "confirmLabel": "Delete"
+  },
+  "settingsDialog": {
+    "nameLabel": "Role Name",
+    "draftTag": "Draft",
+    "close": "Close",
+    "modelLabel": "Model",
+    "modelProviderPlaceholder": "Select a provider",
+    "modelProviderEmpty": "No provider accounts configured. Add one in Settings → AI Providers.",
+    "modelSearchPlaceholder": "Search provider or model",
+    "defaultShortTitle": "Default",
+    "promptTitle": "Prompt",
+    "promptModeLabel": "Prompt type",
+    "promptModes": {
+      "persona": "Persona",
+      "rules": "Rules",
+      "identity": "Identity",
+      "user": "User preferences"
     },
-    "profileTypes": {
-        "specialist": {
-            "label": "Specialist",
-            "description": "Focused on one domain and responsible for high-quality expert output."
-        },
-        "executor": {
-            "label": "Executor",
-            "description": "Strong at calling skills and systems to complete well-defined actions."
-        },
-        "coordinator": {
-            "label": "Coordinator",
-            "description": "Breaks down work, delegates to downstream roles, and consolidates results."
-        }
+    "promptPlaceholders": {
+      "persona": "Describe this role's personality, tone, long-term style, and expression.",
+      "rules": "Describe this role's behavior rules, collaboration style, and work boundaries.",
+      "identity": "Describe who this role is, what identity it carries, and what it is responsible for.",
+      "user": "Describe user preferences, communication habits, and long-term context."
     },
-    "deleteDialog": {
-        "title": "Delete Role",
-        "message": "Delete \"{{name}}\" from {{appName}}? This permanently deletes the role and its related sidebar chat history and session files.",
-        "confirmLabel": "Delete"
+    "promptLoading": "Loading prompt content...",
+    "promptUnavailable": "Prompt content is unavailable. Try again later.",
+    "skillsShortTitle": "Skills",
+    "channelsShortTitle": "Channels",
+    "channelConfigured": "Configured",
+    "channelsEmpty": "No configured channels",
+    "defaultModelOption": "Default",
+    "defaultModelOptionEmpty": "Default",
+    "defaultModelMissing": "No workspace default model configured",
+    "currentModelOptionDescription": "Current configured model",
+    "unsavedChangesTitle": "Discard unsaved changes?",
+    "unsavedChangesMessage": "This configuration has not been saved. You can save before closing, or discard this change.",
+    "confirmSaveAndClose": "Save and close",
+    "discardAndClose": "Discard and close",
+    "continueEditing": "Continue editing",
+    "conflictTitle": "Configuration changed",
+    "conflictMessage": "Fields you edited changed in the background. Saving now will overwrite those newer changes.",
+    "conflictOverwrite": "Save anyway",
+    "runtimePending": "Gateway is starting. Runtime information will refresh later. Configuration is still editable.",
+    "skillsLoading": "Loading this role's skill status.",
+    "skillsUnavailable": "Skill status is temporarily unavailable and will refresh with the Gateway state.",
+    "setAsDefaultRole": "Set as default role",
+    "skillsModeLabel": "Skill mode",
+    "skillsModes": {
+      "default": {
+        "label": "Default",
+        "description": "Inherit the OpenClaw default skills list when one exists."
+      },
+      "custom": {
+        "label": "Custom"
+      }
     },
-    "settingsDialog": {
-        "title": "{{name}} Settings",
-        "description": "Update the role name and manage which channels belong to this role.",
-        "tabs": {
-            "overview": "Overview",
-            "skills": "Skills",
-            "workflow": "Workflow",
-            "runtime": "Runtime",
-            "channels": "Channels"
-        },
-        "nameLabel": "Role Name",
-        "agentIdLabel": "Role ID",
-        "profileTypeLabel": "Role type",
-        "descriptionLabel": "Role Description",
-        "descriptionPlaceholder": "Describe what this role owns, who it serves, and what outcomes it should deliver.",
-        "objectiveLabel": "Business goal",
-        "objectivePlaceholder": "Describe the end result and deliverable this role is expected to achieve.",
-        "boundariesLabel": "Execution boundaries",
-        "boundariesPlaceholder": "Define when the role must clarify, hand off, or stop instead of guessing.",
-        "outputContractLabel": "Output contract",
-        "outputContractPlaceholder": "Define the expected format, structure, and quality bar of the final output.",
-        "modelLabel": "Model",
-        "modelOverrideLabel": "Model Override",
-        "modelProviderLabel": "Provider",
-        "modelProviderPlaceholder": "Select a provider",
-        "modelProviderEmpty": "No provider accounts configured. Add one in Settings → AI Providers.",
-        "modelIdLabel": "Model ID",
-        "modelIdPlaceholder": "model-id",
-        "modelPreview": "Preview",
-        "modelOverridePlaceholder": "provider/model (for example: openrouter/openai/gpt-5.4)",
-        "modelOverrideDescription": "Select provider and model ID for this role.",
-        "unsavedChangesTitle": "Unsaved changes",
-        "unsavedChangesMessage": "You have unsaved changes. If you close now, your changes will be discarded.",
-        "closeWithoutSaving": "Close without saving",
-        "saveModelOverride": "Save model",
-        "setAsDefaultRole": "Set as default role",
-        "useDefaultModel": "Use default model",
-        "channelsTitle": "Channels",
-        "channelsDescription": "This shows which channels currently route to the role. Configure account login, bindings, and routing rules in the Channels page.",
-        "openChannels": "Open channels",
-        "mainAccount": "Main account",
-        "channelsManagedInChannels": "This role is linked to channel types. Manage exact account bindings in the Channels page.",
-        "addChannel": "Add Channel",
-        "noChannels": "No channels are assigned to this role yet.",
-        "skillsTitle": "Skill Assembly",
-        "skillsDescription": "Choose which skills this role can call so it can do real work, not just chat.",
-        "skillsSearchLabel": "Filter skills",
-        "skillsSearchPlaceholder": "Search by name, description, or ID",
-        "skillsEmpty": "No skills are available yet. Install or enable skills in the Skills page first.",
-        "skillsNoMatch": "No matching skills found. Try a different keyword.",
-        "skillAssigned": "Assigned",
-        "skillDisabled": "Globally disabled",
-        "skillDisabledAssignedHint": "This skill will not run while globally disabled. You can remove it from this role.",
-        "skillAssignToggleLabel": "Assign {{skill}} to this role",
-        "workflowTitle": "Workflow",
-        "workflowDescription": "Use lightweight steps to define how this role receives input, invokes capabilities, and delivers output.",
-        "workflowTemplatesTitle": "Workflow templates",
-        "workflowTemplatesDescription": "Start from a common flow, then tailor the steps to your business.",
-        "workflowTemplates": {
-            "support": {
-                "label": "Support role",
-                "description": "Good for inbound support, presales, and human handoff.",
-                "steps": [
-                    "Receive the incoming message and identify the user's intent",
-                    "Use attached skills to look up customer or order details",
-                    "Generate a clear response with the current model",
-                    "Escalate to a human and keep the context when needed"
-                ]
-            },
-            "ops": {
-                "label": "Ops briefing",
-                "description": "Good for scheduled summaries, daily reports, and monitoring updates.",
-                "steps": [
-                    "Collect the key business data for the day",
-                    "Use data skills to produce a structured summary",
-                    "Turn the result into an operator-friendly briefing",
-                    "Send it to the target channel and archive the result"
-                ]
-            },
-            "research": {
-                "label": "Research analyst",
-                "description": "Good for synthesis, competitor scans, and recommendation output.",
-                "steps": [
-                    "Receive the research topic and break down the questions",
-                    "Use search or file skills to gather source material",
-                    "Summarize findings and evidence with the current model",
-                    "Output conclusions, risks, and recommended next steps"
-                ]
-            },
-            "multiAgent": {
-                "label": "Multi-role collaboration",
-                "description": "Good for a coordinator role delegating work to specialist roles and skills.",
-                "steps": [
-                    "Receive the business goal and turn it into a standard task brief",
-                    "Call a downstream role for specialist processing",
-                    "Use a skill to validate the intermediate result and enrich data",
-                    "Use the current model to consolidate the final business answer"
-                ]
-            }
-        },
-        "workflowEmpty": "No workflow steps yet",
-        "workflowStepPlaceholder": "Step {{index}}, for example: Read customer profile and extract key fields",
-        "workflowStepTypeLabel": "Step type",
-        "workflowStepTitleLabel": "Step description",
-        "workflowStepTargetLabel": "Execution target",
-        "workflowStepModelRefLabel": "Step model override",
-        "workflowStepModelRefDescription": "Optional. Use a different model for this step without changing the role default.",
-        "workflowFailureModeLabel": "Failure handling",
-        "workflowSuggestedModelsLabel": "Suggested models",
-        "workflowInputSpecLabel": "Standard input",
-        "workflowInputSpecPlaceholder": "Describe the input contract for this step and the expected fields.",
-        "workflowOutputSpecLabel": "Standard output",
-        "workflowOutputSpecPlaceholder": "Describe the output contract this step should return to the next step.",
-        "workflowCodeLabel": "Step code / instruction",
-        "workflowCodePlaceholder": "Optional. Add a script snippet, prompt template, or execution note.",
-        "workflowCodeDescription": "Useful for step-level prompts, templates, or code snippets.",
-        "workflowStepTypes": {
-            "instruction": {
-                "label": "Instruction",
-                "description": "Use this for prep work, routing logic, or general operating guidance."
-            },
-            "skill": {
-                "label": "Skill call",
-                "description": "Explicitly invoke an attached skill in this step."
-            },
-            "model": {
-                "label": "Model call",
-                "description": "Use a model here for generation, summarization, or reasoning."
-            },
-            "channel": {
-                "label": "Channel output",
-                "description": "Send the result to a bound channel or account."
-            },
-            "agent": {
-                "label": "Role call",
-                "description": "Hand the current context to another role so the workflow can collaborate across specialists."
-            }
-        },
-        "workflowTargetPlaceholders": {
-            "skill": "Select an attached skill",
-            "model": "Enter the model ID to use",
-            "channel": "Select a bound channel",
-            "agent": "Select a downstream role",
-            "modelRef": "Optional, enter provider/model"
-        },
-        "workflowFailureModes": {
-            "continue": {
-                "label": "Continue",
-                "description": "Proceed to the next step even if this one fails."
-            },
-            "retry": {
-                "label": "Retry",
-                "description": "Retry this step first when the model or integration is flaky."
-            },
-            "handoff": {
-                "label": "Handoff",
-                "description": "Stop the automated flow and hand off to a human or supervising role."
-            }
-        },
-        "addWorkflowStep": "Add step",
-        "runtimeTitle": "Runtime",
-        "runtimeDescription": "Define how this role is triggered and review its recent operating activity.",
-        "runtimeLoading": "Loading...",
-        "triggerModes": {
-            "manual": {
-                "label": "Manual",
-                "description": "Best for starting chats, testing, or launching one-off tasks from the console."
-            },
-            "channel": {
-                "label": "Channel message",
-                "description": "Triggers automatically when a new message arrives from a bound channel."
-            },
-            "schedule": {
-                "label": "Scheduled",
-                "description": "Runs from Cron or scheduled jobs on a fixed cadence."
-            },
-            "webhook": {
-                "label": "Webhook",
-                "description": "Starts from external callbacks or business events."
-            },
-            "unknown": {
-                "label": "Unknown source"
-            }
-        },
-        "runtimeCards": {
-            "lastActive": "Last active",
-            "sessionCount": "Sessions",
-            "latestModel": "Latest model"
-        },
-        "runtimeChecklistTitle": "Readiness checklist",
-        "runtimeChecklist": {
-            "skillsReady": "{{count}} skills attached",
-            "workflowReady": "{{count}} workflow steps configured",
-            "channelsReady": "{{count}} channels linked",
-            "triggersReady": "{{count}} trigger modes enabled"
-        },
-        "runtimeRecentTitle": "Recent activity",
-        "runtimeRecentDescription": "A quick view of the latest sessions for this role so you can tell whether it is actively working.",
-        "runtimeRecentEmpty": "No recent activity yet. Once this role starts taking work, the recent sessions will appear here.",
-        "runtimeRecentFields": {
-            "time": "Time",
-            "model": "Model"
-        },
-        "runtimeStatuses": {
-            "active": "Active",
-            "idle": "Idle"
-        },
-        "runtimeOpenSession": "Open session",
-        "saveStudio": "Save studio settings",
-        "pendingStudioChanges": "This role definition has unsaved changes. Save it before closing.",
-        "studioSavedHint": "Studio definitions sync to Deep AI Worker metadata and the role workspace.",
-        "rightRailTitle": "Studio Summary",
-        "overview": {
-            "skills": "Skills attached",
-            "workflow": "Workflow steps",
-            "channels": "Bound channels",
-            "triggers": "Trigger modes"
-        }
-    },
-    "removeChannelDialog": {
-        "title": "Remove Channel",
-        "message": "Remove {{name}} from {{appName}}? This deletes the current channel configuration."
-    },
-    "toast": {
-        "agentCreated": "Role created",
-        "agentCreateFailed": "Failed to create role: {{error}}",
-        "agentDeleted": "Role deleted",
-        "agentDeleteFailed": "Failed to delete role: {{error}}",
-        "agentUpdated": "Role updated",
-        "agentUpdateFailed": "Failed to update role: {{error}}",
-        "agentModelInvalid": "Model must be in provider/model format",
-        "agentModelProviderRequired": "Select a provider first",
-        "agentModelIdRequired": "Model ID is required",
-        "agentModelUpdated": "Role model updated",
-        "agentModelUpdateFailed": "Failed to update role model: {{error}}",
-        "agentModelReset": "Role model reset to default",
-        "agentModelResetFailed": "Failed to reset role model: {{error}}",
-        "agentModelSettingsUpdated": "Role model settings updated",
-        "agentModelSettingsUpdateFailed": "Failed to update role model settings: {{error}}",
-        "agentStudioUpdated": "Role studio updated",
-        "agentStudioUpdateFailed": "Failed to update role studio: {{error}}",
-        "channelAssigned": "{{channel}} assigned to role",
-        "channelAssignFailed": "Failed to assign channel: {{error}}",
-        "channelRemoved": "{{channel}} removed",
-        "channelRemoveFailed": "Failed to remove channel: {{error}}"
-    }
+    "skillNameColumn": "Name",
+    "skillVersionColumn": "Version",
+    "skillsSearchPlaceholder": "Search by name, description, or ID",
+    "skillsEmptyReadonly": "No skills",
+    "addSkillButton": "Add",
+    "addSkillPlaceholder": "Add skill",
+    "removeSkillLabel": "Remove {{skill}}",
+    "skillsNoMatch": "No matching skills found. Try a different keyword.",
+    "saveAndClose": "Save"
+  },
+  "toast": {
+    "agentCreated": "Role created",
+    "agentCreateFailed": "Failed to create role: {{error}}",
+    "agentDeleted": "Role deleted",
+    "agentDeleteFailed": "Failed to delete role: {{error}}",
+    "agentNameRequired": "Agent name is required",
+    "agentMissingDuringSave": "Save failed: this role no longer exists",
+    "agentDetailsUpdated": "Agent configuration saved",
+    "agentDetailsUpdateFailed": "Failed to save Agent configuration: {{error}}"
+  }
 }

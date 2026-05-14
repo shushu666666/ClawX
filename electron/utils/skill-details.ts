@@ -196,8 +196,9 @@ function mapSkillStatus(skill: GatewaySkillStatus): SkillListItem {
   };
 }
 
-async function getRuntimeSkills(gatewayManager: GatewayManager): Promise<GatewaySkillStatus[]> {
-  const result = await gatewayManager.rpc<GatewaySkillsStatusResult>('skills.status');
+async function getRuntimeSkills(gatewayManager: GatewayManager, agentId?: string): Promise<GatewaySkillStatus[]> {
+  const params = agentId ? { agentId } : undefined;
+  const result = await gatewayManager.rpc<GatewaySkillsStatusResult>('skills.status', params);
   return Array.isArray(result?.skills) ? result.skills : [];
 }
 
@@ -985,8 +986,8 @@ function buildResolvedConfiguration(
   };
 }
 
-export async function listSkills(gatewayManager: GatewayManager): Promise<SkillListItem[]> {
-  const skills = await getRuntimeSkills(gatewayManager);
+export async function listSkills(gatewayManager: GatewayManager, options: { agentId?: string } = {}): Promise<SkillListItem[]> {
+  const skills = await getRuntimeSkills(gatewayManager, options.agentId);
   const sources = await listSkillSources();
   return await Promise.all(skills.map(async (skill) => {
     const resolvedSlug = await resolveInstalledSkillSlug(skill);

@@ -35,6 +35,7 @@ import {
 
 const AUTH_STORE_VERSION = 1;
 const AUTH_PROFILE_FILENAME = 'auth-profiles.json';
+const REDACTION_SENTINEL = '__OPENCLAW_REDACTED__';
 
 function getOAuthPluginId(provider: string): string {
   return `${provider}-auth`;
@@ -74,6 +75,50 @@ async function readJsonFile<T>(filePath: string): Promise<T | null> {
 async function writeJsonFile(filePath: string, data: unknown): Promise<void> {
   await ensureDir(join(filePath, '..'));
   await writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
+}
+
+type StripRedactionResult = {
+  value?: unknown;
+  changed: boolean;
+  remove: boolean;
+};
+
+function stripRedactionSentinels(value: unknown): StripRedactionResult {
+  if (value === REDACTION_SENTINEL) {
+    return { changed: true, remove: true };
+  }
+
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next: unknown[] = [];
+    for (const item of value) {
+      const stripped = stripRedactionSentinels(item);
+      if (stripped.remove) {
+        changed = true;
+        continue;
+      }
+      changed = changed || stripped.changed;
+      next.push(stripped.value);
+    }
+    return { value: changed ? next : value, changed, remove: false };
+  }
+
+  if (value && typeof value === 'object') {
+    let changed = false;
+    const next: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const stripped = stripRedactionSentinels(item);
+      if (stripped.remove) {
+        changed = true;
+        continue;
+      }
+      changed = changed || stripped.changed;
+      next[key] = stripped.value;
+    }
+    return { value: changed ? next : value, changed, remove: false };
+  }
+
+  return { value, changed: false, remove: false };
 }
 
 // ── Types ────────────────────────────────────────────────────────
@@ -1412,8 +1457,19 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
       console.log('[sanitize] openclaw.json could not be parsed, skipping sanitization to preserve data');
       return;
     }
-    const config: Record<string, unknown> = rawConfig;
+    let config: Record<string, unknown> = rawConfig;
     let modified = false;
+
+    const redactionCleanup = stripRedactionSentinels(config);
+    if (redactionCleanup.changed) {
+      config = (
+        redactionCleanup.value && typeof redactionCleanup.value === 'object' && !Array.isArray(redactionCleanup.value)
+          ? redactionCleanup.value
+          : {}
+      ) as Record<string, unknown>;
+      modified = true;
+      console.log('[sanitize] Removed reserved OpenClaw redaction sentinel values from openclaw.json');
+    }
 
     // ── skills section ──────────────────────────────────────────────
     // OpenClaw's Zod schema uses .strict() on the skills object, accepting

@@ -186,7 +186,7 @@ describe('ProviderConfigPanel', () => {
     expect(screen.getByText('还没有模型配置')).toBeInTheDocument();
   });
 
-  it('prefills built-in provider base urls and leaves only custom editable', async () => {
+  it('prefills built-in provider base urls and keeps them editable', async () => {
     providerStore.vendors = [
       {
         id: 'openai',
@@ -233,17 +233,23 @@ describe('ProviderConfigPanel', () => {
     expect(screen.getByText('先选择模型服务提供商，协议、接口地址和推荐模型会随厂商自动联动。')).toBeInTheDocument();
     expect(labelInput).toHaveValue('OpenAI');
     expect(baseUrlInput).toHaveValue('https://api.openai.com/v1');
-    expect(baseUrlInput).toHaveAttribute('readonly');
+    expect(baseUrlInput).not.toHaveAttribute('readonly');
     expect(protocolSelect).toHaveValue('openai-responses');
     expect(protocolSelect).toBeDisabled();
+
+    fireEvent.change(baseUrlInput, { target: { value: 'https://proxy.example.com/openai/v1' } });
+    expect(baseUrlInput).toHaveValue('https://proxy.example.com/openai/v1');
 
     fireEvent.change(screen.getByTestId('models-config-sheet-vendor-select'), { target: { value: 'deepseek' } });
 
     expect(labelInput).toHaveValue('DeepSeek');
     expect(baseUrlInput).toHaveValue('https://api.deepseek.com');
-    expect(baseUrlInput).toHaveAttribute('readonly');
+    expect(baseUrlInput).not.toHaveAttribute('readonly');
     expect(protocolSelect).toHaveValue('openai-completions');
     expect(protocolSelect).toBeDisabled();
+
+    fireEvent.change(baseUrlInput, { target: { value: 'https://proxy.example.com/deepseek' } });
+    expect(baseUrlInput).toHaveValue('https://proxy.example.com/deepseek');
 
     fireEvent.change(screen.getByTestId('models-config-sheet-vendor-select'), { target: { value: 'custom' } });
 

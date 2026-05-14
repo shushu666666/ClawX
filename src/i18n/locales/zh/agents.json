@@ -1,299 +1,99 @@
 {
-    "title": "岗位",
-    "subtitle": "定义岗位、装配技能、组织流程，并管理它在业务中的运行方式。",
-    "refresh": "刷新",
-    "addAgent": "添加 Role",
-    "gatewayWarning": "Gateway 服务未运行。Role 或通道变更可能需要一点时间生效。",
-    "defaultBadge": "默认",
-    "inherited": "继承",
-    "none": "无",
-    "modelLine": "Model: {{model}}{{suffix}}",
-    "profileLine": "类型: {{profile}}",
-    "channelsLine": "通道: {{channels}}",
-    "skillCount": "{{count}} 个技能",
-    "workflowCount": "{{count}} 个流程步骤",
-    "triggerCount": "{{count}} 种触发方式",
-    "deleteAgent": "删除 Role",
-    "startChat": "立即对话",
-    "startChatWithAgent": "使用 {{name}} 发起新对话",
-    "settings": "设置",
-    "creating": "创建中...",
-    "createDialog": {
-        "title": "添加 Role",
-        "description": "先定义岗位类型、业务目标和岗位说明，再决定是否继承主 Role 的工作区引导文件。",
-        "nameLabel": "Role 名称",
-        "namePlaceholder": "Coding Helper",
-        "profileTypeLabel": "岗位类型",
-        "objectiveLabel": "业务目标",
-        "objectivePlaceholder": "说明这个岗位最终要完成什么业务结果，例如：产出正式公文草稿、完成客服分流、生成日报。",
-        "roleLabel": "岗位说明",
-        "rolePlaceholder": "说明它是谁、服务谁、擅长什么，形成清晰岗位定位。",
-        "inheritWorkspaceLabel": "继承主 Role 工作区",
-        "inheritWorkspaceDescription": "从主 Role 复制 SOUL.md、AGENTS.md 等引导文件"
+  "title": "岗位",
+  "subtitle": "定义岗位、装配技能、管理模型和通道，并查看运行信息。",
+  "refresh": "刷新",
+  "addAgent": "添加岗位",
+  "gatewayWarning": "Gateway 服务未运行。岗位或通道变更可能需要一点时间生效。",
+  "defaultBadge": "默认",
+  "none": "无",
+  "deleteAgent": "删除岗位",
+  "startChatWithAgent": "使用 {{name}} 发起新对话",
+  "settings": "设置",
+  "creating": "创建中...",
+  "createDialog": {
+    "title": "添加岗位",
+    "description": "创建一个具名 OpenClaw 岗位，并为它准备独立工作区。模型和技能可在创建后配置。",
+    "nameLabel": "岗位名称",
+    "namePlaceholder": "Coding Helper"
+  },
+  "deleteDialog": {
+    "title": "删除岗位",
+    "message": "确认从 {{appName}} 删除 “{{name}}”？这会永久删除该岗位、侧边栏中的相关聊天记录及其会话文件。",
+    "confirmLabel": "删除"
+  },
+  "settingsDialog": {
+    "nameLabel": "岗位名称",
+    "draftTag": "草稿",
+    "close": "关闭",
+    "modelLabel": "模型",
+    "modelProviderPlaceholder": "选择 Provider",
+    "modelProviderEmpty": "尚未配置 Provider 账号。请先前往 设置 → AI Providers 添加。",
+    "modelSearchPlaceholder": "搜索 Provider 或模型",
+    "defaultShortTitle": "默认",
+    "promptTitle": "提示词",
+    "promptModeLabel": "提示词类型",
+    "promptModes": {
+      "persona": "人设",
+      "rules": "规则",
+      "identity": "身份",
+      "user": "用户偏好"
     },
-    "profileTypes": {
-        "specialist": {
-            "label": "专家型",
-            "description": "聚焦单一领域，负责高质量完成专业内容或分析任务。"
-        },
-        "executor": {
-            "label": "执行型",
-            "description": "以调用技能和系统动作见长，适合执行明确流程。"
-        },
-        "coordinator": {
-            "label": "协调型",
-            "description": "负责拆解任务、调度下游岗位和整合最终结果。"
-        }
+    "promptPlaceholders": {
+      "persona": "描述这个岗位的人格、语气、长期风格和表达方式。",
+      "rules": "描述这个岗位的通用行为规则、协作方式和工作边界。",
+      "identity": "描述这个岗位是谁、承担什么身份和职责。",
+      "user": "描述用户偏好、沟通习惯和长期上下文。"
     },
-    "deleteDialog": {
-        "title": "删除 Role",
-        "message": "确认从 {{appName}} 删除 “{{name}}”？这会永久删除该 Role、侧边栏中的相关聊天记录及其会话文件。",
-        "confirmLabel": "删除"
+    "promptLoading": "正在读取提示词内容...",
+    "promptUnavailable": "提示词内容暂不可用，稍后重试。",
+    "skillsShortTitle": "技能",
+    "channelsShortTitle": "通道",
+    "channelConfigured": "已配置",
+    "channelsEmpty": "暂无已配置的通道",
+    "defaultModelOption": "默认",
+    "defaultModelOptionEmpty": "默认",
+    "defaultModelMissing": "工作空间尚未配置默认模型",
+    "currentModelOptionDescription": "当前已配置模型",
+    "unsavedChangesTitle": "放弃未保存的修改？",
+    "unsavedChangesMessage": "当前配置还没有保存。你可以保存后关闭，或放弃本次修改。",
+    "confirmSaveAndClose": "保存并关闭",
+    "discardAndClose": "放弃并关闭",
+    "continueEditing": "继续编辑",
+    "conflictTitle": "配置已被更新",
+    "conflictMessage": "你正在修改的字段在后台已经变化。继续保存会覆盖这些新变化。",
+    "conflictOverwrite": "继续保存",
+    "runtimePending": "Gateway 启动中，运行时信息稍后刷新。当前配置仍可编辑。",
+    "skillsLoading": "正在读取该岗位的技能状态。",
+    "skillsUnavailable": "技能状态暂不可用，稍后会随 Gateway 状态刷新。",
+    "setAsDefaultRole": "设置为默认岗位",
+    "skillsModeLabel": "技能模式",
+    "skillsModes": {
+      "default": {
+        "label": "默认",
+        "description": "继承 OpenClaw 配置中的默认技能列表。"
+      },
+      "custom": {
+        "label": "自定义"
+      }
     },
-    "settingsDialog": {
-        "title": "{{name}} 设置",
-        "description": "更新 Role 名称，并管理哪些通道归属于这个 Role。",
-        "tabs": {
-            "overview": "概览",
-            "skills": "技能",
-            "workflow": "流程",
-            "runtime": "运行",
-            "channels": "通道"
-        },
-        "nameLabel": "Role 名称",
-        "agentIdLabel": "Role ID",
-        "profileTypeLabel": "岗位类型",
-        "descriptionLabel": "岗位说明",
-        "descriptionPlaceholder": "说明这个岗位负责什么工作、面向谁服务、输出什么结果。",
-        "objectiveLabel": "业务目标",
-        "objectivePlaceholder": "写清楚这个岗位最终要达成什么业务目标和交付物。",
-        "boundariesLabel": "执行边界",
-        "boundariesPlaceholder": "写清楚哪些情况必须澄清、转交、停止，不能自行编造或越权处理。",
-        "outputContractLabel": "输出要求",
-        "outputContractPlaceholder": "写清楚输出格式、结构、质量标准，以及必须包含哪些字段或结论。",
-        "modelLabel": "Model",
-        "modelOverrideLabel": "模型覆盖",
-        "modelProviderLabel": "Provider",
-        "modelProviderPlaceholder": "选择 Provider",
-        "modelProviderEmpty": "尚未配置 Provider 账号。请先前往 设置 → AI Providers 添加。",
-        "modelIdLabel": "模型 ID",
-        "modelIdPlaceholder": "model-id",
-        "modelPreview": "预览",
-        "modelOverridePlaceholder": "provider/model（例如：openrouter/openai/gpt-5.4）",
-        "modelOverrideDescription": "为该 Role 选择 Provider 和模型 ID。",
-        "unsavedChangesTitle": "未保存的修改",
-        "unsavedChangesMessage": "你有未保存的修改。关闭后这些修改将被丢弃。",
-        "closeWithoutSaving": "不保存并关闭",
-        "saveModelOverride": "保存模型",
-        "setAsDefaultRole": "设置为默认岗位",
-        "useDefaultModel": "使用默认模型",
-        "channelsTitle": "通道",
-        "channelsDescription": "这里展示当前岗位承接的通道关系。账号登录、绑定和路由规则请在通道页面配置。",
-        "openChannels": "前往通道配置",
-        "mainAccount": "主账号",
-        "channelsManagedInChannels": "该 Role 绑定了通道类型，但具体账号绑定请在通道页面查看。",
-        "addChannel": "添加通道",
-        "noChannels": "这个 Role 还没有分配任何通道。",
-        "skillsTitle": "技能装配",
-        "skillsDescription": "为这个岗位选择可调用的技能，让它具备真实的执行能力。",
-        "skillsSearchLabel": "筛选技能",
-        "skillsSearchPlaceholder": "按名称、说明或 ID 搜索技能",
-        "skillsEmpty": "还没有可用技能。请先到 Skills 页面安装或启用技能。",
-        "skillsNoMatch": "没有找到匹配的技能，换个关键词试试。",
-        "skillAssigned": "已分配",
-        "skillDisabled": "全局禁用",
-        "skillDisabledAssignedHint": "全局禁用后不会运行，可取消分配。",
-        "skillAssignToggleLabel": "为当前岗位分配 {{skill}}",
-        "workflowTitle": "业务流程",
-        "workflowDescription": "先用轻量步骤定义这个岗位如何接收输入、调用能力并产出结果。",
-        "workflowTemplatesTitle": "常用流程模板",
-        "workflowTemplatesDescription": "先套用一个常见工作流，再按你的业务场景调整步骤。",
-        "workflowTemplates": {
-            "support": {
-                "label": "客服接待",
-                "description": "适合通道问答、售前咨询和人工接力。",
-                "steps": [
-                    "接收通道消息并识别用户意图",
-                    "调用已挂载技能查询用户或订单信息",
-                    "使用当前模型生成清晰答复",
-                    "无法处理时转人工并记录上下文"
-                ]
-            },
-            "ops": {
-                "label": "运营播报",
-                "description": "适合定时摘要、日报、监控结果播报。",
-                "steps": [
-                    "收集当天关键业务数据",
-                    "调用数据技能生成结构化摘要",
-                    "使用当前模型整理成运营播报",
-                    "发送到指定通道并归档结果"
-                ]
-            },
-            "research": {
-                "label": "研究分析",
-                "description": "适合资料汇总、竞品分析和结论输出。",
-                "steps": [
-                    "接收研究主题并拆解问题",
-                    "调用检索或文件技能收集材料",
-                    "使用当前模型归纳观点和证据",
-                    "输出结论、风险和下一步建议"
-                ]
-            },
-            "multiAgent": {
-                "label": "多岗位协作",
-                "description": "适合主控岗位拆解任务，再把子任务交给专家岗位和技能协同处理。",
-                "steps": [
-                    "接收业务目标并拆成标准任务说明",
-                    "调用下游岗位完成专项处理",
-                    "使用技能校验中间结果并补齐数据",
-                    "用当前模型汇总为最终业务输出"
-                ]
-            }
-        },
-        "workflowEmpty": "尚未定义流程步骤",
-        "workflowStepPlaceholder": "第 {{index}} 步，例如：读取客户资料并提取关键字段",
-        "workflowStepTypeLabel": "步骤类型",
-        "workflowStepTitleLabel": "步骤说明",
-        "workflowStepTargetLabel": "执行目标",
-        "workflowStepModelRefLabel": "步骤模型覆盖",
-        "workflowStepModelRefDescription": "可选。为当前步骤指定不同模型，不影响整个岗位的默认模型。",
-        "workflowFailureModeLabel": "失败处理",
-        "workflowSuggestedModelsLabel": "建议模型",
-        "workflowInputSpecLabel": "标准输入",
-        "workflowInputSpecPlaceholder": "说明这个步骤接收什么输入，字段如何组织。",
-        "workflowOutputSpecLabel": "标准输出",
-        "workflowOutputSpecPlaceholder": "说明这个步骤输出什么结果，给下一个步骤什么结构。",
-        "workflowCodeLabel": "步骤代码 / 指令",
-        "workflowCodePlaceholder": "可选。填写脚本片段、提示词模板或执行说明。",
-        "workflowCodeDescription": "适合保存步骤级别的执行模板、提示词或代码片段。",
-        "workflowStepTypes": {
-            "instruction": {
-                "label": "说明步骤",
-                "description": "用于描述准备动作、判断逻辑或通用处理要求。"
-            },
-            "skill": {
-                "label": "调用技能",
-                "description": "明确指定这个步骤调用哪个技能来完成工作。"
-            },
-            "model": {
-                "label": "调用模型",
-                "description": "在这个步骤里使用指定模型生成、总结或判断。"
-            },
-            "channel": {
-                "label": "输出到通道",
-                "description": "将结果发送到指定通道或账号。"
-            },
-            "agent": {
-                "label": "调用岗位",
-                "description": "把当前上下文交给另一个岗位继续处理，适合多人协作式流程。"
-            }
-        },
-        "workflowTargetPlaceholders": {
-            "skill": "选择一个已装配技能",
-            "model": "填写要使用的模型 ID",
-            "channel": "选择一个已绑定通道",
-            "agent": "选择一个下游岗位",
-            "modelRef": "可选，填写 provider/model"
-        },
-        "workflowFailureModes": {
-            "continue": {
-                "label": "继续下一步",
-                "description": "即使当前步骤失败，也让流程继续往后执行。"
-            },
-            "retry": {
-                "label": "自动重试",
-                "description": "当前步骤失败后优先再试一次，适合不稳定的模型或接口。"
-            },
-            "handoff": {
-                "label": "转人工处理",
-                "description": "当前步骤失败后停止自动流程，并交给人工或主控岗位接管。"
-            }
-        },
-        "addWorkflowStep": "添加步骤",
-        "runtimeTitle": "运行",
-        "runtimeDescription": "定义这个岗位如何被触发，并查看最近的运行活跃度。",
-        "runtimeLoading": "加载中...",
-        "triggerModes": {
-            "manual": {
-                "label": "手动触发",
-                "description": "适合在工作台中手动发起对话、调试或临时执行。"
-            },
-            "channel": {
-                "label": "通道消息",
-                "description": "接收来自企业微信、Telegram 等通道的新消息时自动触发。"
-            },
-            "schedule": {
-                "label": "定时任务",
-                "description": "由 Cron 或计划任务按固定时间驱动执行。"
-            },
-            "webhook": {
-                "label": "Webhook",
-                "description": "由外部系统回调或业务事件推送时触发。"
-            },
-            "unknown": {
-                "label": "未知来源"
-            }
-        },
-        "runtimeCards": {
-            "lastActive": "最近活跃",
-            "sessionCount": "会话数",
-            "latestModel": "最近模型"
-        },
-        "runtimeChecklistTitle": "运行准备检查",
-        "runtimeChecklist": {
-            "skillsReady": "已装配 {{count}} 个技能",
-            "workflowReady": "已配置 {{count}} 个流程步骤",
-            "channelsReady": "已绑定 {{count}} 个通道",
-            "triggersReady": "已启用 {{count}} 种触发方式"
-        },
-        "runtimeRecentTitle": "最近运行记录",
-        "runtimeRecentDescription": "基于最近会话整理这个岗位的活跃记录，方便快速判断是否在持续工作。",
-        "runtimeRecentEmpty": "还没有找到最近运行记录。等这个岗位开始接单后，这里会逐步出现。",
-        "runtimeRecentFields": {
-            "time": "时间",
-            "model": "模型"
-        },
-        "runtimeStatuses": {
-            "active": "活跃",
-            "idle": "待机"
-        },
-        "runtimeOpenSession": "进入对话",
-        "saveStudio": "保存工作台配置",
-        "pendingStudioChanges": "当前岗位定义有未保存修改，请先保存再关闭。",
-        "studioSavedHint": "工作台定义会同步到 Deep AI Worker 元数据和对应工作区。",
-        "rightRailTitle": "工作台摘要",
-        "overview": {
-            "skills": "已装配技能",
-            "workflow": "流程步骤",
-            "channels": "绑定通道",
-            "triggers": "触发方式"
-        }
-    },
-    "removeChannelDialog": {
-        "title": "移除通道",
-        "message": "确认移除 {{name}}？这会删除当前的通道配置。"
-    },
-    "toast": {
-        "agentCreated": "Role 已创建",
-        "agentCreateFailed": "创建 Role 失败：{{error}}",
-        "agentDeleted": "Role 已删除",
-        "agentDeleteFailed": "删除 Role 失败：{{error}}",
-        "agentUpdated": "Role 已更新",
-        "agentUpdateFailed": "更新 Role 失败：{{error}}",
-        "agentModelInvalid": "模型格式必须为 provider/model",
-        "agentModelProviderRequired": "请先选择 Provider",
-        "agentModelIdRequired": "模型 ID 不能为空",
-        "agentModelUpdated": "Role 模型已更新",
-        "agentModelUpdateFailed": "更新 Role 模型失败：{{error}}",
-        "agentModelReset": "Role 模型已恢复为默认",
-        "agentModelResetFailed": "恢复 Role 默认模型失败：{{error}}",
-        "agentModelSettingsUpdated": "Role 模型设置已更新",
-        "agentModelSettingsUpdateFailed": "更新 Role 模型设置失败：{{error}}",
-        "agentStudioUpdated": "岗位工作台已更新",
-        "agentStudioUpdateFailed": "更新岗位工作台失败：{{error}}",
-        "channelAssigned": "{{channel}} 已分配给 Role",
-        "channelAssignFailed": "分配通道失败：{{error}}",
-        "channelRemoved": "{{channel}} 已移除",
-        "channelRemoveFailed": "移除通道失败：{{error}}"
-    }
+    "skillNameColumn": "名称",
+    "skillVersionColumn": "版本",
+    "skillsSearchPlaceholder": "按名称、说明或 ID 搜索技能",
+    "skillsEmptyReadonly": "暂无技能",
+    "addSkillButton": "添加",
+    "addSkillPlaceholder": "添加技能",
+    "removeSkillLabel": "移除 {{skill}}",
+    "skillsNoMatch": "没有找到匹配的技能，换个关键词试试。",
+    "saveAndClose": "保存"
+  },
+  "toast": {
+    "agentCreated": "岗位已创建",
+    "agentCreateFailed": "创建岗位失败：{{error}}",
+    "agentDeleted": "岗位已删除",
+    "agentDeleteFailed": "删除岗位失败：{{error}}",
+    "agentNameRequired": "岗位名称不能为空",
+    "agentMissingDuringSave": "保存失败：该岗位已不存在",
+    "agentDetailsUpdated": "岗位配置已保存",
+    "agentDetailsUpdateFailed": "保存岗位配置失败：{{error}}"
+  }
 }

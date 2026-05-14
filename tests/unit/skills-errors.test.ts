@@ -5,6 +5,7 @@ vi.mock('@/lib/host-api', () => ({
   hostApiFetch: (...args: unknown[]) => hostApiFetchMock(...args),
 }));
 vi.mock('@/stores/gateway', () => ({
+  guardGatewayTransitioning: vi.fn(() => false),
   useGatewayStore: {
     getState: () => ({
       status: { state: 'running' },

@@ -41,11 +41,15 @@ describe('chat target routing', () => {
         name: 'Main',
         isDefault: true,
         modelDisplay: 'MiniMax',
+        modelRef: 'custom-custombc/gpt-5.4',
+        modelSource: 'default',
         inheritedModel: true,
         workspace: '~/.openclaw/workspace',
         agentDir: '~/.openclaw/agents/main/agent',
         mainSessionKey: 'agent:main:main',
         channelTypes: [],
+        skills: [],
+        skillsSource: 'none',
         skillIds: [],
         workflowSteps: [],
         triggerModes: [],
@@ -62,6 +66,9 @@ describe('chat target routing', () => {
         mainSessionKey: 'agent:research:desk',
         channelTypes: [],
         modelRef: 'claude/sonnet',
+        modelSource: 'agent',
+        skills: ['web-search', 'doc-reader'],
+        skillsSource: 'agent',
         profileType: 'coordinator',
         skillIds: ['web-search', 'doc-reader'],
         workflowSteps: ['检索资料', '总结输出'],
@@ -160,19 +167,13 @@ describe('chat target routing', () => {
       sessionKey: 'agent:research:desk',
       deliver: false,
     });
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('Conversation info (untrusted metadata):');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('"description": "负责研究分析与资料整理"');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('"profileType": "coordinator"');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('"objective": "协调多步骤研究流程并输出最终结论"');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('"inputSpec": "topic"');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('"target": "summarizer"');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('"executionPlan"');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('"downstreamAgents": [');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('"playbook": [');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('Execution playbook:');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('智能体类型：coordinator。');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('委派给智能体 "summarizer"');
-    expect(String((sendCall?.[1] as { message?: unknown })?.message)).toContain('Hello direct agent');
+    const sentMessage = String((sendCall?.[1] as { message?: unknown })?.message);
+    expect(sentMessage).toBe('Hello direct agent');
+    expect(sentMessage).not.toContain('Conversation info (untrusted metadata):');
+    expect(sentMessage).not.toContain('"preferredModel"');
+    expect(sentMessage).not.toContain('"allowedSkills"');
+    expect(sentMessage).not.toContain('"profileType"');
+    expect(sentMessage).not.toContain('"executionPlan"');
     expect(typeof (sendCall?.[1] as { idempotencyKey?: unknown })?.idempotencyKey).toBe('string');
   });
 
@@ -235,12 +236,12 @@ describe('chat target routing', () => {
     };
 
     expect(payload.sessionKey).toBe('agent:research:desk');
-    expect(payload.message).toContain('Conversation info (untrusted metadata):');
+    expect(payload.message).not.toContain('Conversation info (untrusted metadata):');
     expect(payload.message).toContain('Process the attached file(s).');
     expect(payload.media[0]?.filePath).toBe('/tmp/design.png');
   });
 
-  it('injects the current session model metadata for a default main-session send', async () => {
+  it('sends plain user text without model metadata for a default main-session send', async () => {
     const { useChatStore } = await import('@/stores/chat');
 
     useChatStore.setState({
@@ -269,9 +270,9 @@ describe('chat target routing', () => {
 
     const sendCall = gatewayRpcMock.mock.calls.find(([method]) => method === 'chat.send');
     const sendMessagePayload = String((sendCall?.[1] as { message?: unknown })?.message);
-    expect(sendMessagePayload).toContain('Conversation info (untrusted metadata):');
-    expect(sendMessagePayload).toContain('"preferredModel": "custom-custombc/gpt-5.4"');
-    expect(sendMessagePayload).toContain('你现在是什么模型');
+    expect(sendMessagePayload).toBe('你现在是什么模型');
+    expect(sendMessagePayload).not.toContain('Conversation info (untrusted metadata):');
+    expect(sendMessagePayload).not.toContain('"preferredModel"');
   });
   it('syncs the selected session model to runtime before sending', async () => {
     const { useChatStore } = await import('@/stores/chat');
@@ -329,8 +330,8 @@ describe('chat target routing', () => {
 
     const sendCall = gatewayRpcMock.mock.calls.find(([method]) => method === 'chat.send');
     const sendMessagePayload = String((sendCall?.[1] as { message?: unknown })?.message);
-    expect(sendMessagePayload).toContain('"preferredModel": "custom-custombc/qwen3.5-plus"');
-    expect(sendMessagePayload).toContain('Current runtime model?');
+    expect(sendMessagePayload).toBe('Current runtime model?');
+    expect(sendMessagePayload).not.toContain('"preferredModel"');
 
     const runtimeModelOrder = hostApiFetchMock.mock.invocationCallOrder.at(0) ?? Number.POSITIVE_INFINITY;
     const chatSendOrder = gatewayRpcMock.mock.calls
@@ -393,7 +394,8 @@ describe('chat target routing', () => {
     });
     const sendCall = gatewayRpcMock.mock.calls.find(([method]) => method === 'chat.send');
     const sendMessagePayload = String((sendCall?.[1] as { message?: unknown })?.message);
-    expect(sendMessagePayload).toContain('"preferredModel": "custom-custombc/gpt-5.4"');
+    expect(sendMessagePayload).toBe('模型校验');
+    expect(sendMessagePayload).not.toContain('"preferredModel"');
   });
 
   it('flushes queued messages with their queued model snapshot without overwriting the current session model', async () => {
@@ -442,8 +444,8 @@ describe('chat target routing', () => {
 
     const sendCall = gatewayRpcMock.mock.calls.find(([method]) => method === 'chat.send');
     const sendMessagePayload = String((sendCall?.[1] as { message?: unknown })?.message);
-    expect(sendMessagePayload).toContain('"preferredModel": "custom-custombc/qwen3.5-plus"');
-    expect(sendMessagePayload).toContain('Use the queued model');
+    expect(sendMessagePayload).toBe('Use the queued model');
+    expect(sendMessagePayload).not.toContain('"preferredModel"');
 
     const state = useChatStore.getState();
     expect(state.sessionModels['agent:main:main']).toBe('custom-custombc/gpt-5.4');

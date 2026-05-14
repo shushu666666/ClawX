@@ -40,6 +40,7 @@ describe('skill-details utilities', () => {
 
     const skills = await listSkills(gatewayManager as never);
 
+    expect(gatewayManager.rpc).toHaveBeenCalledWith('skills.status', undefined);
     expect(skills).toEqual([
       expect.objectContaining({
         id: 'weather',
@@ -49,6 +50,17 @@ describe('skill-details utilities', () => {
         version: '2.0.0',
       }),
     ]);
+  });
+
+  it('requests agent scoped skill status when an agent id is provided', async () => {
+    const { listSkills } = await import('@electron/utils/skill-details');
+    const gatewayManager = {
+      rpc: vi.fn().mockResolvedValue({ skills: [] }),
+    };
+
+    await listSkills(gatewayManager as never, { agentId: 'role-a' });
+
+    expect(gatewayManager.rpc).toHaveBeenCalledWith('skills.status', { agentId: 'role-a' });
   });
 
   it('builds skill detail from runtime, managed config, and SKILL.md', async () => {

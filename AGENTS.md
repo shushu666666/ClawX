@@ -62,14 +62,34 @@
 
 ### 测试策略
 - 修改 `electron/` 逻辑必须补对应 `tests/unit/` 测试
-- 修改 UI 页面或组件必须补 `tests/e2e/` 测试
 - 新增 API 路由必须补单元测试覆盖正常+异常路径
+
+### UI 测试原则
+
+UI 变更不默认新增测试。
+
+只有影响关键流程、数据提交/删除/保存、跨页面交互，
+或修复已知回归时，才补充 E2E 测试。
+
+低风险的样式、文案、布局调整，以及移除非关键入口，
+优先不加测试。
+
+确有必要时，优先更新已有测试或补轻量单测，
+避免重复覆盖。
+
+UI 行为变更后，应同步清理或更新已失效测试，
+避免测试套件维护无效路径。
 
 ## Git 工作流
 
 详见 [GIT_WORKFLOW.md](./GIT_WORKFLOW.md)
 
 ## 架构约束
+
+### OpenClaw Gateway 接口
+- Gateway RPC、HTTP、事件接口索引见 [docs/openclaw-gateway-interfaces.md](./docs/openclaw-gateway-interfaces.md)
+- 有领域接口时优先使用领域接口；没有领域接口时再使用 `config.patch`
+- 不要把 `config.get` 返回的脱敏配置直接传给 `config.apply`
 
 ### 双进程隔离
 - **Renderer 不直接访问 Gateway**：所有后端调用必须经 Main 进程的 Host API Server（port 13210）代理
@@ -110,7 +130,7 @@
 16. **OpenClaw Doctor 调用** — Settings > Advanced > Developer 中的 `Run Doctor` / `Run Doctor Fix` 通过 host-api 暴露，Renderer 须调用 host 路由，不可直接 spawn CLI 进程
 17. **传输策略由 Main 控制** — 传输协议为 `WS → HTTP → IPC` 三层 fallback，策略由 Main 进程管理，Renderer 不应实现协议切换逻辑
 18. **通信路径变更 checklist** — 改动涉及 gateway events、runtime send/receive、delivery 或 fallback 时，推送前必须运行 `pnpm run comms:replay` 和 `pnpm run comms:compare`
-19. **UI 变更须补 E2E 测试** — 任何用户可见的 UI 变更必须在同 PR 中补充或更新 Playwright E2E spec
+19. **UI 测试按风险补充** — 详见「UI 测试原则」，避免默认新增 E2E 和保留失效测试
 20. **文档同步规则** — 功能或架构变更后，须检查 `README.md` 和 `README.zh-CN.md` 是否需要更新；若行为/流程/接口有变，须在同 PR/commit 中更新文档
 
 ## CHANGELOG 格式规范

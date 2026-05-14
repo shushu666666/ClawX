@@ -393,7 +393,7 @@ test.describe('Chat composer actions', () => {
         return (globalThis as E2EState).__clawxE2eGatewayRpcCalls ?? [];
       });
       return calls.find((call) => call.method === 'chat.send')?.params.message ?? '';
-    }).toContain('"preferredModel": "openai/gpt-5.4"');
+    }).toBe('send with repaired model');
     } finally {
       await closeElectronApp(electronApp);
     }

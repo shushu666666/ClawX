@@ -228,10 +228,10 @@ export function useChatScrollController({
       setActiveTurnUserInterruptVersion((value) => value + 1);
     }
   }, [activeTurnScrollKey, activeTurnAutoScrollModeRef, activeTurnTrackedTurnKeyRef, pinScrollToBottom, resumeFollowingLatest, sending, setActiveTurnUserInterruptVersion, suppressedAutoFollowTurnKeyRef]);
-  const shouldPinFollowingBottom = useCallback((allowActiveTurn = false) => (
+  const shouldPinFollowingBottom = useCallback((allowActiveTurn = false, allowSessionEntry = false) => (
     isFollowingLatest()
     && isAtBottomRef.current
-    && !pendingSessionEntryBottomRef.current
+    && (allowSessionEntry || !pendingSessionEntryBottomRef.current)
     && (allowActiveTurn || !(sending && activeTurnScrollKey))
   ), [activeTurnScrollKey, isFollowingLatest, sending]);
   const getDebugSnapshot = useCallback((): ChatScrollDebugSnapshot => {
@@ -333,13 +333,9 @@ export function useChatScrollController({
         const now = performance.now();
         if (
           preserveFollowingBottom
-          && shouldPinFollowingBottom()
+          && shouldPinFollowingBottom(false, true)
         ) {
-          if (now < bottomStateProgrammaticGuardUntilRef.current) {
-            syncBottomState(0);
-          } else {
-            pinScrollToBottom();
-          }
+          pinScrollToBottom();
           return;
         }
         if (
@@ -381,6 +377,10 @@ export function useChatScrollController({
           entry.target === scrollElement
           || (entry.target instanceof HTMLElement && entry.target.dataset.testid === 'chat-content-column')
         ));
+        if (observedTranscriptResize && shouldPinFollowingBottom(false, true)) {
+          pinScrollToBottom();
+          return;
+        }
         scheduleSync(false, observedTranscriptResize);
       });
       resizeObserver.observe(scrollElement);
@@ -430,6 +430,7 @@ export function useChatScrollController({
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let resizeObserver: ResizeObserver | null = null;
     let lastResizePinAt = 0;
+    let lastResizePinSize = '';
 
     const cancelFrames = () => {
       cancelAnimationFrame(frame1);
@@ -493,8 +494,15 @@ export function useChatScrollController({
         ));
         if (!observedTranscriptResize) return;
         const now = performance.now();
-        if (now - lastResizePinAt < ACTIVE_TURN_PROGRAMMATIC_SCROLL_GUARD_MS) return;
+        const sizeSignature = `${scrollElement.scrollHeight}:${scrollElement.clientHeight}`;
+        if (
+          sizeSignature === lastResizePinSize
+          && now - lastResizePinAt < ACTIVE_TURN_PROGRAMMATIC_SCROLL_GUARD_MS
+        ) {
+          return;
+        }
         lastResizePinAt = now;
+        lastResizePinSize = sizeSignature;
         applySessionEntryBottom();
       });
       resizeObserver.observe(scrollElement);

@@ -44,6 +44,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { pagePrimaryControlClasses } from '@/components/layout/page-tokens';
 import { hostApiFetch } from '@/lib/host-api';
 import { useBranding } from '@/lib/branding';
 import { cn } from '@/lib/utils';
@@ -1449,14 +1450,14 @@ export function Cron() {
                   void fetchConfiguredChannels();
                 }}
                 disabled={!isGatewayRunning && loading}
-                className="h-10 rounded-lg px-4 text-[13px] font-medium"
+                className={pagePrimaryControlClasses}
               >
                 <RefreshCw className="mr-2 h-3.5 w-3.5" />
                 {t('refresh')}
               </Button>
               <Button
                 onClick={() => openEditor()}
-                className="h-10 rounded-lg px-4 text-[13px] font-medium"
+                className={pagePrimaryControlClasses}
               >
                 <Plus className="mr-2 h-3.5 w-3.5" />
                 {t('newTask')}

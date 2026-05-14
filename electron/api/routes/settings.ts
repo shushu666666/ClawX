@@ -24,7 +24,7 @@ async function handleProxySettingsChange(ctx: HostApiContext): Promise<void> {
   await syncProxyConfigToOpenClaw(settings, { preserveExistingWhenDisabled: false });
   await applyProxySettings(settings);
   if (ctx.gatewayManager.getStatus().state === 'running') {
-    await ctx.gatewayManager.restart();
+    await ctx.gatewayManager.restart('代理设置变更');
   }
 }
 
@@ -83,7 +83,7 @@ async function syncDreamModeAndRestartIfNeeded(
 ): Promise<void> {
   await syncDreamModeToOpenClawConfig(enabled, normalizeDreamMemoryPromotionSpeed(promotionSpeed));
   if (ctx.gatewayManager.getStatus().state === 'running') {
-    await ctx.gatewayManager.restart();
+    await ctx.gatewayManager.restart('梦境模式设置变更');
   }
 }
 
@@ -93,7 +93,7 @@ async function syncControlUiDevModeAndRestartIfNeeded(
 ): Promise<void> {
   await syncControlUiDevModeToOpenClawConfig(devModeUnlocked);
   if (ctx.gatewayManager.getStatus().state === 'running') {
-    await ctx.gatewayManager.restart();
+    await ctx.gatewayManager.restart('控制台开发模式变更');
   }
 }
 
@@ -121,7 +121,7 @@ export async function handleSettingsRoutes(
       const body = await parseJsonBody<{ value?: string }>(req);
       const value = typeof body.value === 'string' ? body.value : '';
       const nextValue = await setOpenClawGeneratedOutputRoot(value);
-      ctx.gatewayManager.debouncedReload();
+      ctx.gatewayManager.debouncedReload(undefined, '输出目录设置变更');
       emitMutationAudit(req, ctx, {
         startedAt,
         action: 'settings.update',
@@ -158,7 +158,7 @@ export async function handleSettingsRoutes(
     const startedAt = Date.now();
     try {
       await unsetOpenClawGeneratedOutputRoot();
-      ctx.gatewayManager.debouncedReload();
+      ctx.gatewayManager.debouncedReload(undefined, '输出目录设置清除');
       emitMutationAudit(req, ctx, {
         startedAt,
         action: 'settings.update',

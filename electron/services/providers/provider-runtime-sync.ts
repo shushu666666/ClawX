@@ -296,10 +296,10 @@ function scheduleGatewayRefresh(
       `[provider-runtime] Applying batched gateway ${request.mode}: ${request.message}`,
     );
     if (request.mode === 'restart') {
-      request.gatewayManager.debouncedRestart();
+      request.gatewayManager.debouncedRestart(undefined, `Provider 配置同步：${request.message}`);
       return;
     }
-    request.gatewayManager.debouncedReload();
+    request.gatewayManager.debouncedReload(undefined, `Provider 配置同步：${request.message}`);
   }, effectiveDelayMs);
 }
 
@@ -815,7 +815,7 @@ export async function syncDeletedProviderToRuntime(
 
   scheduleGatewayRefresh(
     gatewayManager,
-    `Scheduling Gateway restart after deleting provider "${ock}"`,
+    `删除 Provider：${ock}`,
     { mode: 'restart' },
   );
 }

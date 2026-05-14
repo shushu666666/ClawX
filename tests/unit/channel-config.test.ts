@@ -102,6 +102,21 @@ describe('channel credential normalization and duplicate checks', () => {
       expect.objectContaining({ channelType: 'feishu', accountId: 'agent-a', key: 'appId' }),
     );
   });
+
+  it('refuses to write reserved OpenClaw redaction sentinels', async () => {
+    const { writeOpenClawConfig } = await import('@electron/utils/channel-config');
+
+    await expect(writeOpenClawConfig({
+      skills: {
+        entries: {
+          search: {
+            apiKey: '__OPENCLAW_REDACTED__',
+          },
+        },
+      },
+    })).rejects.toThrow('reserved redaction sentinel');
+  });
+
 });
 
 describe('parseDoctorValidationOutput', () => {

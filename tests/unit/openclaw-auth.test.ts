@@ -430,6 +430,31 @@ describe('sanitizeOpenClawConfig', () => {
     logSpy.mockRestore();
   });
 
+  it('removes reserved OpenClaw redaction sentinels during sanitize', async () => {
+    await writeOpenClawJson({
+      skills: {
+        entries: {
+          search: {
+            enabled: true,
+            apiKey: '__OPENCLAW_REDACTED__',
+          },
+        },
+      },
+    });
+
+    const { sanitizeOpenClawConfig } = await import('@electron/utils/openclaw-auth');
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await sanitizeOpenClawConfig();
+
+    const result = await readOpenClawJson();
+    const skillEntry = ((result.skills as Record<string, unknown>).entries as Record<string, Record<string, unknown>>).search;
+    expect(skillEntry.enabled).toBe(true);
+    expect(skillEntry.apiKey).toBeUndefined();
+
+    logSpy.mockRestore();
+  });
+
   it('preserves user config (memory, agents, channels) when enforcing tools settings', async () => {
     await writeOpenClawJson({
       agents: { defaults: { model: { primary: 'openai/gpt-4' } } },
