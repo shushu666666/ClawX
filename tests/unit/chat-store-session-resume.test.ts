@@ -2438,7 +2438,7 @@ describe('chat store session resume', () => {
     expect(useChatStore.getState().sessions[0]?.label).toBe('Recovered session');
   });
 
-  it('creates a new draft session under the configured default role instead of the previous role', async () => {
+  it('creates a new draft session under the current role instead of resetting to the configured default role', async () => {
     gatewayRpcMock.mockReset();
     gatewayRpcMock.mockImplementation((method: string) => {
       if (method === 'sessions.list') return Promise.resolve({ sessions: [] });
@@ -2476,8 +2476,8 @@ describe('chat store session resume', () => {
     useChatStore.getState().newSession();
     const expectedTimestamp = new Date('2026-04-15T10:00:00.000Z').valueOf();
 
-    expect(useChatStore.getState().currentSessionKey).toBe(`agent:main:session-${expectedTimestamp}`);
-    expect(useChatStore.getState().currentAgentId).toBe('main');
+    expect(useChatStore.getState().currentSessionKey).toBe(`agent:other:session-${expectedTimestamp}`);
+    expect(useChatStore.getState().currentAgentId).toBe('other');
     expect(useChatStore.getState().messages).toEqual([]);
   });
 

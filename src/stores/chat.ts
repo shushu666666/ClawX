@@ -3100,9 +3100,9 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       : null;
     const prefix = explicitAgentId
       ? `agent:${explicitAgentId}`
-      : resolveDefaultCanonicalPrefix()
-        || getCanonicalPrefixFromSessionKey(currentSessionKey)
+      : getCanonicalPrefixFromSessionKey(currentSessionKey)
         || getCanonicalPrefixFromSessions(sessions)
+        || resolveDefaultCanonicalPrefix()
         || DEFAULT_CANONICAL_PREFIX;
     const newKey = `${prefix}:session-${Date.now()}`;
     const newAgentId = getAgentIdFromSessionKey(newKey);

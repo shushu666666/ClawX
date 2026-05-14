@@ -162,7 +162,7 @@ describe('chat session actions', () => {
     expect(h.read().loadHistory).not.toHaveBeenCalled();
   });
 
-  it('newSession creates a draft session for the configured default role without adding it to history yet', async () => {
+  it('newSession creates a draft session for the current session role without adding it to history yet', async () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1711111111111);
     defaultAgentStoreState.defaultAgentId = 'ops';
     const { createSessionActions } = await import('@/stores/chat/session-actions');
@@ -180,9 +180,9 @@ describe('chat session actions', () => {
 
     actions.newSession();
     const next = h.read();
-    expect(next.currentSessionKey).toBe('agent:ops:session-1711111111111');
-    expect(next.currentAgentId).toBe('ops');
-    expect(next.sessions.some((s) => s.key === 'agent:ops:session-1711111111111')).toBe(false);
+    expect(next.currentSessionKey).toBe('agent:foo:session-1711111111111');
+    expect(next.currentAgentId).toBe('foo');
+    expect(next.sessions.some((s) => s.key === 'agent:foo:session-1711111111111')).toBe(false);
     expect(next.messages).toEqual([]);
     expect(next.loading).toBe(false);
     expect(next.streamingText).toBe('');

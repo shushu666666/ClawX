@@ -20,6 +20,13 @@ function getAgentIdFromSessionKey(sessionKey: string): string {
   return agentId || 'main';
 }
 
+function getCanonicalPrefixFromSessionKey(sessionKey: string): string | null {
+  if (!sessionKey.startsWith('agent:')) return null;
+  const parts = sessionKey.split(':');
+  if (parts.length < 2 || !parts[1]) return null;
+  return `${parts[0]}:${parts[1]}`;
+}
+
 function normalizeAgentId(value: string | undefined | null): string {
   return (value ?? '').trim().toLowerCase() || 'main';
 }
@@ -444,7 +451,10 @@ export function createSessionActions(
         : null;
       const prefix = explicitAgentId
         ? `agent:${explicitAgentId}`
-        : resolveDefaultCanonicalPrefix() || getCanonicalPrefixFromSessions(get().sessions) || DEFAULT_CANONICAL_PREFIX;
+        : getCanonicalPrefixFromSessionKey(currentSessionKey)
+          || getCanonicalPrefixFromSessions(get().sessions)
+          || resolveDefaultCanonicalPrefix()
+          || DEFAULT_CANONICAL_PREFIX;
       const newKey = `${prefix}:session-${Date.now()}`;
       set((s) => ({
         currentSessionKey: newKey,
