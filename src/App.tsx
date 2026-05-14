@@ -370,10 +370,24 @@ function App() {
 
   // Redirect to setup wizard if not complete
   useEffect(() => {
-    if (!setupComplete && !skipSetupForE2E && !isFilePreviewWindow && !isStartupSecurityWindow && !location.pathname.startsWith('/setup')) {
-      navigate('/setup');
+    if (skipSetupForE2E || isFilePreviewWindow || isStartupSecurityWindow) {
+      return;
     }
-  }, [isFilePreviewWindow, isStartupSecurityWindow, setupComplete, skipSetupForE2E, location.pathname, navigate]);
+    if (setupComplete && location.pathname.startsWith('/setup')) {
+      navigate('/', { replace: true });
+      return;
+    }
+    if (!setupComplete && !location.pathname.startsWith('/setup')) {
+      navigate('/setup', { replace: true });
+    }
+  }, [
+    isFilePreviewWindow,
+    isStartupSecurityWindow,
+    location.pathname,
+    navigate,
+    setupComplete,
+    skipSetupForE2E,
+  ]);
 
   // Listen for navigation events from main process
   useEffect(() => {

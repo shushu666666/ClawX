@@ -9,6 +9,7 @@ import { getAllSettings, getSetting, resetSettings, setSetting, type AppSettings
 import { syncDreamModeToOpenClawConfig } from '../../utils/dream-mode';
 import { normalizeDreamMemoryPromotionSpeed } from '../../../shared/dream-memory';
 import { applyRuntimeLoggingSettings, patchTouchesLoggingSettings } from '../../utils/logging-config';
+import { getProviderService } from '../../services/providers/provider-service';
 import {
   getGeneratedOutputRootConfigKey,
   getOpenClawGeneratedOutputRoot,
@@ -189,7 +190,12 @@ export async function handleSettingsRoutes(
   }
 
   if (url.pathname === '/api/settings' && req.method === 'GET') {
-    sendJson(res, 200, await getAllSettings());
+    const settings = await getAllSettings();
+    if (!settings.setupComplete && await getProviderService().getDefaultAccountId()) {
+      settings.setupComplete = true;
+      await setSetting('setupComplete', true);
+    }
+    sendJson(res, 200, settings);
     return true;
   }
 
