@@ -2480,6 +2480,84 @@ describe('chat store session resume', () => {
     expect(useChatStore.getState().messages).toEqual([]);
   });
 
+  it('keeps a new draft session idle when an older run continues without sessionKey metadata', async () => {
+    gatewayRpcMock.mockReset();
+    gatewayRpcMock.mockImplementation((method: string) => {
+      if (method === 'sessions.list') return Promise.resolve({ sessions: [] });
+      throw new Error(`Unexpected gateway RPC: ${method}`);
+    });
+    vi.setSystemTime(new Date('2026-04-15T10:00:00.000Z'));
+
+    const { useChatStore } = await import('@/stores/chat');
+
+    useChatStore.setState({
+      currentSessionKey: 'agent:other:session-existing',
+      currentAgentId: 'other',
+      sessions: [{ key: 'agent:other:session-existing' }],
+      messages: [{ id: 'user-1', role: 'user', content: 'Long running task' }],
+      sessionLabels: {},
+      sessionLastActivity: {},
+      sessionModels: {},
+      sessionRuntimeState: {
+        'agent:other:session-existing': {
+          sending: true,
+          activeRunId: 'run-legacy',
+          streamingText: '',
+          streamingMessage: { role: 'assistant', content: 'still working' },
+          streamingTools: [],
+          sendStage: 'running',
+          pendingFinal: false,
+          lastUserMessageAt: Date.now(),
+          pendingToolImages: [],
+          activeTurnBuffer: undefined,
+          error: null,
+          sessionNotice: null,
+        },
+      },
+      runSessionIndex: {
+        'run-legacy': 'agent:other:session-existing',
+      },
+      sending: true,
+      activeRunId: 'run-legacy',
+      streamingText: '',
+      streamingMessage: { role: 'assistant', content: 'still working' },
+      streamingTools: [],
+      pendingFinal: false,
+      lastUserMessageAt: Date.now(),
+      pendingToolImages: [],
+      error: null,
+      loading: false,
+      thinkingLevel: null,
+      showThinking: true,
+      sessionRunningState: { 'agent:other:session-existing': true },
+      sendStage: 'running',
+      sessionNotice: null,
+    });
+
+    useChatStore.getState().newSession();
+    const newSessionKey = useChatStore.getState().currentSessionKey;
+    expect(newSessionKey).toBe(`agent:other:session-${new Date('2026-04-15T10:00:00.000Z').valueOf()}`);
+    expect(useChatStore.getState().sending).toBe(false);
+
+    useChatStore.getState().handleChatEvent({
+      runId: 'run-legacy',
+      state: 'delta',
+      message: {
+        role: 'assistant',
+        content: 'continuing old session',
+      },
+    });
+
+    const next = useChatStore.getState();
+    expect(next.currentSessionKey).toBe(newSessionKey);
+    expect(next.sending).toBe(false);
+    expect(next.activeRunId).toBeNull();
+    expect(next.streamingMessage).toBeNull();
+    expect(next.sessionRunningState?.['agent:other:session-existing']).toBe(true);
+    expect(next.sessionRuntimeState?.['agent:other:session-existing']?.activeRunId).toBe('run-legacy');
+    expect(next.sessionRuntimeState?.['agent:other:session-existing']?.sending).toBe(true);
+  });
+
   it('skips history loading for a brand new empty draft session', async () => {
     gatewayRpcMock.mockReset();
     gatewayRpcMock.mockImplementation((method: string) => {

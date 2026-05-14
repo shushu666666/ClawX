@@ -152,6 +152,21 @@ export interface ActiveTurnBuffer {
   isStreamingDuplicateOfPersistedAssistant: boolean;
 }
 
+export interface SessionRuntimeState {
+  sending: boolean;
+  activeRunId: string | null;
+  streamingText: string;
+  streamingMessage: unknown | null;
+  streamingTools: ToolStatus[];
+  sendStage: ChatSendStage | null;
+  pendingFinal: boolean;
+  lastUserMessageAt: number | null;
+  pendingToolImages: AttachedFileMeta[];
+  activeTurnBuffer?: ActiveTurnBuffer;
+  error: string | null;
+  sessionNotice: ChatSessionNotice | null;
+}
+
 export interface ChatState {
   // Messages
   messages: RawMessage[];
@@ -187,6 +202,10 @@ export interface ChatState {
   sessionLabels: Record<string, string>;
   /** Last message timestamp (ms) per session key, used for sorting */
   sessionLastActivity: Record<string, number>;
+  /** Session-scoped runtime state backing multi-session concurrent runs */
+  sessionRuntimeState?: Record<string, SessionRuntimeState>;
+  /** Best-effort binding for runtime events that only carry runId */
+  runSessionIndex?: Record<string, string>;
   /** Sidebar-only running state for sessions that still have work in flight */
   sessionRunningState?: Record<string, boolean>;
   queuedMessages: Record<string, QueuedChatMessage[]>;

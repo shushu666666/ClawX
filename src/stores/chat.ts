@@ -65,6 +65,7 @@ import {
   type ChatMessageDispatchOptions,
   type ChatSessionNotice,
   type ChatSession,
+  type SessionRuntimeState,
   type ChatState,
   type ComposerFileAttachment,
   type ContentBlock,
@@ -179,6 +180,164 @@ const EMPTY_SESSION_VIEW_SNAPSHOT: SessionViewSnapshot = {
   pendingToolImages: [],
   thinkingLevel: null,
 };
+
+const SESSION_RUNTIME_PATCH_KEYS = [
+  'sending',
+  'activeRunId',
+  'streamingText',
+  'streamingMessage',
+  'streamingTools',
+  'sendStage',
+  'pendingFinal',
+  'lastUserMessageAt',
+  'pendingToolImages',
+  'activeTurnBuffer',
+  'error',
+  'sessionNotice',
+] as const satisfies ReadonlyArray<keyof SessionRuntimeState>;
+
+type SessionRuntimePatch = Partial<Pick<ChatState, (typeof SESSION_RUNTIME_PATCH_KEYS)[number]>>;
+
+function createEmptySessionRuntimeState(): SessionRuntimeState {
+  return {
+    sending: false,
+    activeRunId: null,
+    streamingText: '',
+    streamingMessage: null,
+    streamingTools: [],
+    sendStage: null,
+    pendingFinal: false,
+    lastUserMessageAt: null,
+    pendingToolImages: [],
+    activeTurnBuffer: undefined,
+    error: null,
+    sessionNotice: null,
+  };
+}
+
+function extractSessionRuntimePatch(patch: Partial<ChatState>): SessionRuntimePatch {
+  const runtimePatch: SessionRuntimePatch = {};
+  for (const key of SESSION_RUNTIME_PATCH_KEYS) {
+    if (key in patch) {
+      runtimePatch[key] = patch[key] as SessionRuntimePatch[typeof key];
+    }
+  }
+  return runtimePatch;
+}
+
+function hasSessionRuntimePatch(patch: SessionRuntimePatch): boolean {
+  return SESSION_RUNTIME_PATCH_KEYS.some((key) => key in patch);
+}
+
+function getSessionRuntimeStateValue(
+  state: Pick<
+    ChatState,
+    | 'currentSessionKey'
+    | 'sending'
+    | 'activeRunId'
+    | 'streamingText'
+    | 'streamingMessage'
+    | 'streamingTools'
+    | 'sendStage'
+    | 'pendingFinal'
+    | 'lastUserMessageAt'
+    | 'pendingToolImages'
+    | 'activeTurnBuffer'
+    | 'error'
+    | 'sessionNotice'
+    | 'sessionRuntimeState'
+  >,
+  sessionKey: string,
+): SessionRuntimeState {
+  const entry = state.sessionRuntimeState?.[sessionKey];
+  if (entry) {
+    return {
+      ...createEmptySessionRuntimeState(),
+      ...entry,
+      streamingTools: Array.isArray(entry.streamingTools) ? entry.streamingTools : [],
+      pendingToolImages: Array.isArray(entry.pendingToolImages) ? entry.pendingToolImages : [],
+    };
+  }
+  if (sessionKey === state.currentSessionKey) {
+    return {
+      sending: state.sending,
+      activeRunId: state.activeRunId,
+      streamingText: state.streamingText,
+      streamingMessage: state.streamingMessage,
+      streamingTools: Array.isArray(state.streamingTools) ? state.streamingTools : [],
+      sendStage: state.sendStage,
+      pendingFinal: state.pendingFinal,
+      lastUserMessageAt: state.lastUserMessageAt,
+      pendingToolImages: Array.isArray(state.pendingToolImages) ? state.pendingToolImages : [],
+      activeTurnBuffer: state.activeTurnBuffer,
+      error: state.error,
+      sessionNotice: state.sessionNotice,
+    };
+  }
+  return createEmptySessionRuntimeState();
+}
+
+function buildChatRuntimeMirror(runtime: SessionRuntimeState): Pick<
+  ChatState,
+  | 'sending'
+  | 'activeRunId'
+  | 'streamingText'
+  | 'streamingMessage'
+  | 'streamingTools'
+  | 'sendStage'
+  | 'pendingFinal'
+  | 'lastUserMessageAt'
+  | 'pendingToolImages'
+  | 'activeTurnBuffer'
+  | 'error'
+  | 'sessionNotice'
+> {
+  return {
+    sending: runtime.sending,
+    activeRunId: runtime.activeRunId,
+    streamingText: runtime.streamingText,
+    streamingMessage: runtime.streamingMessage,
+    streamingTools: runtime.streamingTools,
+    sendStage: runtime.sendStage,
+    pendingFinal: runtime.pendingFinal,
+    lastUserMessageAt: runtime.lastUserMessageAt,
+    pendingToolImages: runtime.pendingToolImages,
+    activeTurnBuffer: runtime.activeTurnBuffer,
+    error: runtime.error,
+    sessionNotice: runtime.sessionNotice,
+  };
+}
+
+function updateSessionRuntimeStateEntry(
+  state: Pick<
+    ChatState,
+    | 'currentSessionKey'
+    | 'sending'
+    | 'activeRunId'
+    | 'streamingText'
+    | 'streamingMessage'
+    | 'streamingTools'
+    | 'sendStage'
+    | 'pendingFinal'
+    | 'lastUserMessageAt'
+    | 'pendingToolImages'
+    | 'activeTurnBuffer'
+    | 'error'
+    | 'sessionNotice'
+    | 'sessionRuntimeState'
+  >,
+  sessionKey: string,
+  patch: Partial<SessionRuntimeState>,
+): Record<string, SessionRuntimeState> {
+  const current = getSessionRuntimeStateValue(state, sessionKey);
+  return {
+    ...(state.sessionRuntimeState ?? {}),
+    [sessionKey]: {
+      ...current,
+      ...patch,
+    },
+  };
+}
 
 type PersistedSessionViewSnapshotV2 = {
   savedAt: number;
@@ -2000,6 +2159,139 @@ function getCanonicalPrefixFromSessionKey(sessionKey: string): string | null {
   return `${parts[0]}:${parts[1]}`;
 }
 
+function bindRunToSession(
+  set: ChatStoreSet,
+  get: () => Pick<ChatState, 'runSessionIndex'>,
+  runId: string | null | undefined,
+  sessionKey: string | null | undefined,
+): void {
+  const normalizedRunId = (runId || '').trim();
+  const normalizedSessionKey = (sessionKey || '').trim();
+  if (!normalizedRunId || !normalizedSessionKey) return;
+  if (get().runSessionIndex?.[normalizedRunId] === normalizedSessionKey) return;
+  set((state) => ({
+    runSessionIndex: {
+      ...(state.runSessionIndex ?? {}),
+      [normalizedRunId]: normalizedSessionKey,
+    },
+  }));
+}
+
+function clearRunBinding(set: ChatStoreSet, runId: string | null | undefined): void {
+  const normalizedRunId = (runId || '').trim();
+  if (!normalizedRunId) return;
+  set((state) => {
+    if (!state.runSessionIndex?.[normalizedRunId]) return {};
+    const nextRunSessionIndex = { ...(state.runSessionIndex ?? {}) };
+    delete nextRunSessionIndex[normalizedRunId];
+    return { runSessionIndex: nextRunSessionIndex };
+  });
+}
+
+function applyDetachedSessionRuntimeEvent(
+  set: ChatStoreSet,
+  sessionKey: string,
+  params: {
+    event: Record<string, unknown>;
+    resolvedState: string;
+    runId: string;
+  },
+): void {
+  const { event, resolvedState, runId } = params;
+  const eventMessage = event.message && typeof event.message === 'object'
+    ? event.message as RawMessage
+    : null;
+  const toolUpdates = collectToolUpdates(event.message, resolvedState);
+
+  switch (resolvedState) {
+    case 'started':
+      set((state) => ({
+        sessionRuntimeState: updateSessionRuntimeStateEntry(state, sessionKey, {
+          sending: true,
+          activeRunId: runId || getSessionRuntimeStateValue(state, sessionKey).activeRunId,
+          error: null,
+          sessionNotice: null,
+          sendStage: 'awaiting_runtime',
+        }),
+        sessionRunningState: updateSessionRunningState(state.sessionRunningState, sessionKey, true),
+      }));
+      break;
+    case 'delta':
+      set((state) => ({
+        sessionRuntimeState: updateSessionRuntimeStateEntry(state, sessionKey, {
+          sending: true,
+          activeRunId: runId || getSessionRuntimeStateValue(state, sessionKey).activeRunId,
+          error: null,
+          sessionNotice: null,
+          sendStage: 'running',
+          streamingMessage: eventMessage ?? getSessionRuntimeStateValue(state, sessionKey).streamingMessage,
+          streamingTools: toolUpdates.length > 0
+            ? upsertToolStatuses(getSessionRuntimeStateValue(state, sessionKey).streamingTools, toolUpdates)
+            : getSessionRuntimeStateValue(state, sessionKey).streamingTools,
+          pendingFinal: false,
+        }),
+        sessionRunningState: updateSessionRunningState(state.sessionRunningState, sessionKey, true),
+      }));
+      break;
+    case 'final':
+      if (eventMessage && isToolResultRole(eventMessage.role)) {
+        set((state) => ({
+          sessionRuntimeState: updateSessionRuntimeStateEntry(state, sessionKey, {
+            sending: true,
+            activeRunId: runId || getSessionRuntimeStateValue(state, sessionKey).activeRunId,
+            sendStage: 'finalizing',
+            pendingFinal: true,
+            streamingMessage: null,
+            streamingTools: toolUpdates.length > 0
+              ? upsertToolStatuses(getSessionRuntimeStateValue(state, sessionKey).streamingTools, toolUpdates)
+              : getSessionRuntimeStateValue(state, sessionKey).streamingTools,
+          }),
+          sessionRunningState: updateSessionRunningState(state.sessionRunningState, sessionKey, true),
+        }));
+        break;
+      }
+
+      set((state) => ({
+        sessionRuntimeState: updateSessionRuntimeStateEntry(state, sessionKey, {
+          sending: false,
+          activeRunId: null,
+          streamingText: '',
+          streamingMessage: null,
+          streamingTools: [],
+          sendStage: null,
+          pendingFinal: false,
+          lastUserMessageAt: null,
+          pendingToolImages: [],
+          error: null,
+          sessionNotice: null,
+        }),
+        sessionRunningState: updateSessionRunningState(state.sessionRunningState, sessionKey, false),
+      }));
+      break;
+    case 'error':
+    case 'aborted':
+      set((state) => ({
+        sessionRuntimeState: updateSessionRuntimeStateEntry(state, sessionKey, {
+          sending: false,
+          activeRunId: null,
+          streamingText: '',
+          streamingMessage: null,
+          streamingTools: [],
+          sendStage: null,
+          pendingFinal: false,
+          lastUserMessageAt: null,
+          pendingToolImages: [],
+          error: null,
+          sessionNotice: null,
+        }),
+        sessionRunningState: updateSessionRunningState(state.sessionRunningState, sessionKey, false),
+      }));
+      break;
+    default:
+      break;
+  }
+}
+
 function summarizeToolOutput(text: string): string | undefined {
   const trimmed = text.trim();
   if (!trimmed) return undefined;
@@ -2429,13 +2721,57 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
   const set: ChatStoreSet = (partial, replace = false) => {
     baseSet((state) => {
       const patch = typeof partial === 'function' ? partial(state) : partial;
-      const nextState = { ...state, ...patch } as ChatState;
-      cacheSessionView(nextState);
+      const nextCurrentSessionKey = typeof patch.currentSessionKey === 'string'
+        ? patch.currentSessionKey
+        : state.currentSessionKey;
+      let nextSessionRuntimeState = patch.sessionRuntimeState ?? state.sessionRuntimeState ?? {};
+      const runtimePatch = extractSessionRuntimePatch(patch);
+      if (hasSessionRuntimePatch(runtimePatch)) {
+        nextSessionRuntimeState = updateSessionRuntimeStateEntry(state, nextCurrentSessionKey, runtimePatch);
+      } else if (nextCurrentSessionKey && !(nextCurrentSessionKey in nextSessionRuntimeState)) {
+        nextSessionRuntimeState = updateSessionRuntimeStateEntry(state, nextCurrentSessionKey, {});
+      }
+      const nextRunSessionIndex = patch.runSessionIndex ?? state.runSessionIndex ?? {};
+      const nextState = {
+        ...state,
+        ...patch,
+        sessionRuntimeState: nextSessionRuntimeState,
+        runSessionIndex: nextRunSessionIndex,
+      } as ChatState;
+      const mirroredRuntime = buildChatRuntimeMirror(
+        getSessionRuntimeStateValue(nextState, nextCurrentSessionKey),
+      );
+      const patchedNextState = {
+        ...nextState,
+        ...mirroredRuntime,
+      } as ChatState;
+      const derivedActiveTurnBuffer = shouldRecomputeActiveTurnBuffer(state, patchedNextState)
+        ? deriveActiveTurnBuffer(patchedNextState)
+        : patchedNextState.activeTurnBuffer;
+      const finalizedSessionRuntimeState = updateSessionRuntimeStateEntry(
+        patchedNextState,
+        nextCurrentSessionKey,
+        { ...mirroredRuntime, activeTurnBuffer: derivedActiveTurnBuffer },
+      );
+      const finalizedMirroredRuntime = buildChatRuntimeMirror(
+        getSessionRuntimeStateValue(
+          { ...patchedNextState, sessionRuntimeState: finalizedSessionRuntimeState },
+          nextCurrentSessionKey,
+        ),
+      );
+      const finalizedNextState = {
+        ...patchedNextState,
+        sessionRuntimeState: finalizedSessionRuntimeState,
+        ...finalizedMirroredRuntime,
+        activeTurnBuffer: derivedActiveTurnBuffer,
+      } as ChatState;
+      cacheSessionView(finalizedNextState);
       return {
         ...patch,
-        activeTurnBuffer: shouldRecomputeActiveTurnBuffer(state, nextState)
-          ? deriveActiveTurnBuffer(nextState)
-          : state.activeTurnBuffer,
+        sessionRuntimeState: finalizedSessionRuntimeState,
+        runSessionIndex: nextRunSessionIndex,
+        ...finalizedMirroredRuntime,
+        activeTurnBuffer: derivedActiveTurnBuffer,
       };
     }, replace);
   };
@@ -2498,6 +2834,10 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     composerDrafts: {},
     sessionLabels: {},
     sessionLastActivity: {},
+    sessionRuntimeState: {
+      [DEFAULT_SESSION_KEY]: createEmptySessionRuntimeState(),
+    },
+    runSessionIndex: {},
     sessionRunningState: {},
     queuedMessages: {},
 
@@ -4267,6 +4607,9 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           }));
         }
       } else {
+        if (result.result?.runId) {
+          bindRunToSession(set, get, result.result.runId, currentSessionKey);
+        }
         if (autoSessionLabel) {
           queueAutoSessionLabelPersistence(set, currentSessionKey, autoSessionLabel);
           if (result.result?.runId) {
@@ -4321,7 +4664,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     clearHistoryPoll();
     clearErrorRecoveryTimer();
     clearNoResponseRecovery(get().currentSessionKey);
-    const { currentSessionKey } = get();
+    const { currentSessionKey, activeRunId } = get();
     set((s) => ({
       sending: false,
       streamingText: '',
@@ -4342,6 +4685,8 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       );
     } catch (err) {
       set({ error: localizeChatErrorDetail(String(err)) || String(err), sessionNotice: null });
+    } finally {
+      clearRunBinding(set, activeRunId);
     }
   },
 
@@ -4357,13 +4702,46 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     const runId = String(event.runId || '');
     const eventState = String(event.state || '');
     const eventSessionKey = event.sessionKey != null ? String(event.sessionKey) : null;
-    const { activeRunId, currentSessionKey, sessions } = get();
+    const { activeRunId, currentSessionKey, sessions, runSessionIndex, sending } = get();
     const resolvedEventSessionKey = eventSessionKey != null
       ? resolveSessionKeyAlias(eventSessionKey, [currentSessionKey, ...sessions.map((session) => session.key)])
       : null;
+    const mappedRunSessionKey = runId && runSessionIndex?.[runId]
+      ? resolveSessionKeyAlias(runSessionIndex[runId], [currentSessionKey, ...sessions.map((session) => session.key)])
+      : null;
+    const canAdoptUnnamedCurrentRun = !resolvedEventSessionKey
+      && !mappedRunSessionKey
+      && !activeRunId
+      && !!runId
+      && sending;
+    const targetSessionKey = resolvedEventSessionKey
+      || mappedRunSessionKey
+      || (activeRunId && runId && runId === activeRunId ? currentSessionKey : null)
+      || (canAdoptUnnamedCurrentRun ? currentSessionKey : null);
 
-    // Only process events for the current session (when sessionKey is present)
-    if (resolvedEventSessionKey != null && !sessionKeysMatch(resolvedEventSessionKey, currentSessionKey)) return;
+    if (targetSessionKey && runId) {
+      bindRunToSession(set, get, runId, targetSessionKey);
+    }
+    if (!targetSessionKey && !resolvedEventSessionKey && !!runId) {
+      return;
+    }
+    if (targetSessionKey && !sessionKeysMatch(targetSessionKey, currentSessionKey)) {
+      let resolvedState = eventState;
+      if (!resolvedState && event.message && typeof event.message === 'object') {
+        const msg = event.message as Record<string, unknown>;
+        const stopReason = msg.stopReason ?? msg.stop_reason;
+        if (stopReason) {
+          resolvedState = 'final';
+        } else if (msg.role || msg.content) {
+          resolvedState = 'delta';
+        }
+      }
+      applyDetachedSessionRuntimeEvent(set, targetSessionKey, { event, resolvedState, runId });
+      if (resolvedState === 'final' || resolvedState === 'error' || resolvedState === 'aborted') {
+        clearRunBinding(set, runId);
+      }
+      return;
+    }
 
     if (isDuplicateChatEvent(eventState, event)) return;
 
@@ -4419,6 +4797,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           clearHistoryIncompleteRetry(currentSessionKey);
           clearNoResponseRecovery(currentSessionKey);
           clearPendingFinalRecoveryTimer();
+          clearRunBinding(set, runId);
         }
         return;
       }
@@ -4701,6 +5080,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
             };
           });
           if (internalAssistantControlMessage) {
+            clearRunBinding(set, runId);
             clearHistoryPoll();
             clearHistoryIncompleteRetry(currentSessionKey);
             void get().loadHistory(true);
@@ -4712,9 +5092,11 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           // After the final response, quietly reload history to surface all intermediate
           // tool-use turns (thinking + tool blocks) from the Gateway's authoritative record.
           if (hasOutput && !toolOnly) {
+            clearRunBinding(set, runId);
             clearHistoryPoll();
             clearHistoryIncompleteRetry(currentSessionKey);
           } else if (emptyAssistantResponse) {
+            clearRunBinding(set, runId);
             clearHistoryPoll();
             clearHistoryIncompleteRetry(currentSessionKey);
           }
@@ -4830,6 +5212,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
             sessionNotice: null,
             sessionRunningState: updateSessionRunningState(s.sessionRunningState, currentSessionKey, false),
           }));
+        clearRunBinding(set, runId);
         break;
       }
       default: {
