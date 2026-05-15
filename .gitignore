@@ -72,6 +72,7 @@ artifacts/
 .pnpm-store/
 package-lock.json
 scratch/
+.tmp/
 tmp-playwright-*/
 tmp_origin_wubin_chat_index.tsx
 .win-agent/

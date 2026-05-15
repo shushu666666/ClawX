@@ -65,11 +65,15 @@ export function requireJsonContentType(req: IncomingMessage): boolean {
   return ct.includes('application/json');
 }
 
-export function setCorsHeaders(res: ServerResponse, origin?: string): void {
+export function setCorsHeaders(
+  res: ServerResponse,
+  origin?: string,
+  options: { allowExternalOrigin?: boolean } = {},
+): void {
   // Only reflect the Origin header back if it is in the allow-list.
   // Omitting the header for unknown origins causes the browser to block
   // the response — this is the intended behavior for untrusted callers.
-  if (origin && getAllowedOrigins().has(origin)) {
+  if (origin && (getAllowedOrigins().has(origin) || options.allowExternalOrigin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }

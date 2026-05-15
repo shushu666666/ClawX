@@ -8,6 +8,8 @@ export interface HostApiContext {
   clawHubService: ClawHubService;
   eventBus: HostEventBus;
   mainWindow: BrowserWindow | null;
+  hostApiBindHost?: string;
+  restartHostApiServer?: () => Promise<void>;
   requestId?: string;
   requestOrigin?: string | null;
 }

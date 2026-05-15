@@ -41,7 +41,8 @@ import { acquireProcessInstanceFileLock } from './process-instance-lock';
 import { getSetting } from '../utils/store';
 import { ensureBuiltinSkillsInstalled, ensurePreinstalledSkillsInstalled } from '../utils/skill-config';
 import { startHostApiServer } from '../api/server';
-import { HOST_API_BIND_HOST, getHostApiToken } from '../api/host-api-auth';
+import { HOST_API_BIND_HOST, getHostApiToken, resolveHostApiBindHost } from '../api/host-api-auth';
+import type { HostApiContext } from '../api/context';
 import { HostEventBus } from '../api/event-bus';
 import { deviceOAuthManager } from '../utils/device-oauth';
 import { browserOAuthManager } from '../utils/browser-oauth';
@@ -143,8 +144,55 @@ let gatewayManager!: GatewayManager;
 let clawHubService!: ClawHubService;
 let hostEventBus!: HostEventBus;
 let hostApiServer: Server | null = null;
+let hostApiBindHost = HOST_API_BIND_HOST;
 const mainWindowFocusState = createMainWindowFocusState();
 const quitLifecycleState = createQuitLifecycleState();
+
+function buildHostApiContext(): HostApiContext {
+  return {
+    gatewayManager,
+    clawHubService,
+    eventBus: hostEventBus,
+    mainWindow,
+    hostApiBindHost,
+    restartHostApiServer: restartHostApiServerForCurrentSettings,
+  };
+}
+
+function closeHostApiServer(): Promise<void> {
+  const server = hostApiServer;
+  hostApiServer = null;
+  if (!server) return Promise.resolve();
+
+  return new Promise((resolve) => {
+    try {
+      server.close((error) => {
+        if (error) {
+          logger.warn('Failed to close Host API server:', error);
+        }
+        resolve();
+      });
+    } catch (error) {
+      logger.warn('Failed to close Host API server:', error);
+      resolve();
+    }
+  });
+}
+
+async function restartHostApiServerForCurrentSettings(): Promise<void> {
+  const nextBindHost = await resolveHostApiBindHost();
+  if (hostApiServer?.listening && hostApiBindHost === nextBindHost) {
+    return;
+  }
+
+  hostEventBus?.closeAll();
+  await closeHostApiServer();
+  hostApiBindHost = nextBindHost;
+  hostApiServer = startHostApiServer(buildHostApiContext(), {
+    port: getPort('CLAWX_HOST_API'),
+    bindHost: hostApiBindHost,
+  });
+}
 
 /**
  * Resolve the icons directory path (works in both dev and packaged mode)
@@ -602,26 +650,24 @@ async function initialize(): Promise<void> {
   // Register IPC handlers
   registerIpcHandlers(gatewayManager, clawHubService, window, createFilePreviewWindow);
 
-  hostApiServer = startHostApiServer({
-    gatewayManager,
-    clawHubService,
-    eventBus: hostEventBus,
-    mainWindow: window,
-  });
+  await restartHostApiServerForCurrentSettings();
 
+  const devModeUnlockedForHostApi = await getSetting('devModeUnlocked');
   logStartupSecuritySelfCheck(runStartupSecuritySelfCheck({
-    hostApiBindHost: HOST_API_BIND_HOST,
+    hostApiBindHost,
     hostApiPort: getPort('CLAWX_HOST_API'),
+    allowExternalHostApiBind: devModeUnlockedForHostApi,
     hostApiToken: getHostApiToken(),
     gatewayBindHost: '127.0.0.1',
     gatewayPort: getPort('OPENCLAW_GATEWAY'),
     mainWindowWebPreferences: SECURE_RENDERER_WEB_PREFERENCES,
   }));
 
-  if (hostApiServer.listening) {
+  const currentHostApiServer = hostApiServer;
+  if (currentHostApiServer?.listening) {
     createStartupSecurityWindow();
   } else {
-    hostApiServer.once('listening', () => {
+    currentHostApiServer?.once('listening', () => {
       createStartupSecurityWindow();
     });
   }

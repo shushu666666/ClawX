@@ -26,6 +26,7 @@ import {
   normalizeDreamMemoryPromotionSpeed,
   type DreamMemoryPromotionSpeed,
 } from '../../shared/dream-memory';
+import { normalizeDeepAiExternalToken } from '../../shared/deep-ai-external-token';
 
 type Theme = 'light' | 'dark' | 'system';
 type UpdateChannel = 'stable' | 'beta' | 'dev';
@@ -77,6 +78,7 @@ interface SettingsState {
   sidebarWidth: number;
   devModeUnlocked: boolean;
   devModeSaving: boolean;
+  deepAiExternalToken: string;
   guideSeenVersions: GuideSeenVersions;
 
   // Setup
@@ -119,6 +121,7 @@ interface SettingsState {
   setSidebarCollapsed: (value: boolean) => void;
   setSidebarWidth: (value: number) => void;
   setDevModeUnlocked: (value: boolean) => void;
+  setDeepAiExternalToken: (value: string) => Promise<boolean>;
   markGuideSeen: (guideId: string, version: number) => void;
   markSetupComplete: () => void;
   resetSettings: () => void;
@@ -159,6 +162,7 @@ const defaultSettings = {
   sidebarWidth: 256,
   devModeUnlocked: false,
   devModeSaving: false,
+  deepAiExternalToken: '',
   guideSeenVersions: {} as GuideSeenVersions,
   setupComplete: false,
 };
@@ -407,6 +411,15 @@ export const useSettingsStore = create<SettingsState>()(
               }, remainingMs);
             });
         }, 0);
+      },
+      setDeepAiExternalToken: async (value) => {
+        const deepAiExternalToken = normalizeDeepAiExternalToken(value);
+        await hostApiFetch('/api/settings/deepAiExternalToken', {
+          method: 'PUT',
+          body: JSON.stringify({ value: deepAiExternalToken }),
+        });
+        set({ deepAiExternalToken });
+        return true;
       },
       markGuideSeen: (guideId, version) => {
         const normalizedGuideId = guideId.trim();

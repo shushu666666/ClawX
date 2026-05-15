@@ -219,9 +219,10 @@ function createEmptySessionRuntimeState(): SessionRuntimeState {
 
 function extractSessionRuntimePatch(patch: Partial<ChatState>): SessionRuntimePatch {
   const runtimePatch: SessionRuntimePatch = {};
+  const writableRuntimePatch = runtimePatch as Record<(typeof SESSION_RUNTIME_PATCH_KEYS)[number], unknown>;
   for (const key of SESSION_RUNTIME_PATCH_KEYS) {
     if (key in patch) {
-      runtimePatch[key] = patch[key] as SessionRuntimePatch[typeof key];
+      writableRuntimePatch[key] = patch[key];
     }
   }
   return runtimePatch;

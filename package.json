@@ -56,7 +56,7 @@
         "fresh": "node scripts/fresh.mjs",
         "lint": "eslint . --fix",
         "typecheck": "tsc -p tsconfig.typecheck.json && tsc -p tsconfig.node.typecheck.json",
-        "test": "vitest run",
+        "test": "node scripts/run-vitest.mjs",
         "test:e2e": "pnpm run build:vite && playwright test",
         "test:e2e:headed": "pnpm run build:vite && playwright test --headed",
         "test:e2e:setup-preview": "pnpm run build:vite && CLAWX_E2E_HOLD_MS=60000 playwright test tests/e2e/setup-preinstalled-skills-last-step.spec.ts --headed --workers=1",

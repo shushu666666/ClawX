@@ -38,6 +38,10 @@ import { cn } from '@/lib/utils';
 import { useBranding } from '@/lib/branding';
 import { AppLogo } from '@/components/branding/AppLogo';
 import { PageHeader } from '@/components/layout/PageHeader';
+import {
+  normalizeDeepAiExternalToken,
+  validateDeepAiExternalToken,
+} from '../../../shared/deep-ai-external-token';
 
 type ControlUiInfo = {
   url: string;
@@ -80,6 +84,8 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
     devModeUnlocked,
     devModeSaving,
     setDevModeUnlocked,
+    deepAiExternalToken,
+    setDeepAiExternalToken,
     telemetryEnabled,
     setTelemetryEnabled,
     chatProcessDisplayMode,
@@ -108,6 +114,8 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
   const [wsDiagnosticEnabled, setWsDiagnosticEnabled] = useState(false);
   const [showTelemetryViewer, setShowTelemetryViewer] = useState(false);
   const [telemetryEntries, setTelemetryEntries] = useState<UiTelemetryEntry[]>([]);
+  const [externalTokenDraft, setExternalTokenDraft] = useState('');
+  const [savingExternalToken, setSavingExternalToken] = useState(false);
 
   const isWindows = window.electron.platform === 'win32';
   const showCliTools = true;
@@ -231,6 +239,43 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
     try {
       await navigator.clipboard.writeText(controlUiInfo.token);
       toast.success(t('developer.tokenCopied'));
+    } catch (error) {
+      toast.error(`Failed to copy token: ${String(error)}`);
+    }
+  };
+
+  const handleGenerateExternalToken = () => {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    setExternalTokenDraft(token);
+  };
+
+  const handleSaveExternalToken = async () => {
+    const normalized = normalizeDeepAiExternalToken(externalTokenDraft);
+    if (validateDeepAiExternalToken(normalized)) {
+      toast.error(t('developer.externalTokenTooShort'));
+      return;
+    }
+
+    setSavingExternalToken(true);
+    try {
+      await setDeepAiExternalToken(normalized);
+      setExternalTokenDraft(normalized);
+      toast.success(normalized ? t('developer.externalTokenSaved') : t('developer.externalTokenCleared'));
+    } catch (error) {
+      toast.error(`${t('developer.externalTokenSaveFailed')}: ${toUserMessage(error)}`);
+    } finally {
+      setSavingExternalToken(false);
+    }
+  };
+
+  const handleCopyExternalToken = async () => {
+    const normalized = normalizeDeepAiExternalToken(externalTokenDraft);
+    if (!normalized) return;
+    try {
+      await navigator.clipboard.writeText(normalized);
+      toast.success(t('developer.externalTokenCopied'));
     } catch (error) {
       toast.error(`Failed to copy token: ${String(error)}`);
     }
@@ -362,6 +407,14 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
   useEffect(() => {
     setProxyBypassRulesDraft(proxyBypassRules);
   }, [proxyBypassRules]);
+
+  useEffect(() => {
+    setExternalTokenDraft(deepAiExternalToken);
+  }, [deepAiExternalToken]);
+
+  const externalTokenNormalized = normalizeDeepAiExternalToken(externalTokenDraft);
+  const externalTokenDirty = externalTokenNormalized !== deepAiExternalToken;
+  const externalTokenValid = !validateDeepAiExternalToken(externalTokenNormalized);
 
   const proxySettingsDirty = useMemo(() => {
     return (
@@ -943,6 +996,66 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
                         </div>
                       </div>
                     )}
+                  </div>
+
+                  <div className="space-y-4 pt-4">
+                    <div>
+                      <Label className="text-[14px] font-medium text-foreground/80">{t('developer.externalToken')}</Label>
+                      <p className="text-[13px] text-muted-foreground mt-1">
+                        {t('developer.externalTokenDesc')}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Input
+                        data-testid="settings-developer-external-token"
+                        value={externalTokenDraft}
+                        onChange={(event) => setExternalTokenDraft(event.target.value)}
+                        placeholder={t('developer.externalTokenPlaceholder')}
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="font-mono text-[13px] h-10 rounded-xl bg-black/5 dark:bg-white/5 border-transparent flex-1 min-w-[220px]"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={handleGenerateExternalToken}
+                        className="rounded-xl h-10 px-4 bg-transparent border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5"
+                      >
+                        <RefreshCw className="h-4 w-4 mr-2" />
+                        {t('developer.externalTokenGenerate')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={handleCopyExternalToken}
+                        disabled={!externalTokenNormalized}
+                        className="rounded-xl h-10 px-4 bg-transparent border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5"
+                      >
+                        <Copy className="h-4 w-4 mr-2" />
+                        {t('common:actions.copy')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void handleSaveExternalToken()}
+                        disabled={savingExternalToken || !externalTokenDirty || !externalTokenValid}
+                        data-testid="settings-developer-external-token-save"
+                        className="rounded-xl h-10 px-4 bg-transparent border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5"
+                      >
+                        {savingExternalToken ? (
+                          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        ) : null}
+                        {savingExternalToken ? t('common:status.saving') : t('common:actions.save')}
+                      </Button>
+                    </div>
+                    {!externalTokenValid && (
+                      <p className="text-[12px] text-red-500">{t('developer.externalTokenTooShort')}</p>
+                    )}
+                    <p className="text-[12px] text-muted-foreground">
+                      {devModeUnlocked
+                        ? t('developer.externalTokenEnabledHint')
+                        : t('developer.externalTokenDisabledHint')}
+                    </p>
                   </div>
 
                   <div className="space-y-4 pt-4">

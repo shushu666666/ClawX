@@ -7,6 +7,7 @@ import { parseJsonBody, sendJson } from '../route-utils';
 import { runOpenClawDoctor, runOpenClawDoctorFix } from '../../utils/openclaw-doctor';
 import { HOST_API_BIND_HOST, getHostApiToken } from '../host-api-auth';
 import { getPort } from '../../utils/config';
+import { getSetting } from '../../utils/store';
 import {
   buildStartupSecurityDisplayChecks,
   logStartupSecuritySelfCheck,
@@ -61,6 +62,8 @@ export async function handleAppRoutes(
   if (url.pathname === '/api/app/startup-security-check' && req.method === 'GET') {
     const hostApiPort = getPort('CLAWX_HOST_API');
     const gatewayPort = getPort('OPENCLAW_GATEWAY');
+    const hostApiBindHost = ctx.hostApiBindHost || HOST_API_BIND_HOST;
+    const devModeUnlocked = await getSetting('devModeUnlocked');
     const simulatePartialFailure = !app.isPackaged && process.env.CLAWX_STARTUP_SECURITY_SIMULATE === 'partial-fail';
     const fileAccessPaths = await Promise.all([
       app.getPath('userData'),
@@ -69,8 +72,9 @@ export async function handleAppRoutes(
     ].map(async (pathValue) => (await pathExists(pathValue)) ? pathValue : null));
 
     const result = buildStartupSecurityDisplayChecks({
-      hostApiBindHost: HOST_API_BIND_HOST,
+      hostApiBindHost,
       hostApiPort,
+      allowExternalHostApiBind: devModeUnlocked,
       hostApiToken: getHostApiToken(),
       gatewayBindHost: '127.0.0.1',
       gatewayPort,

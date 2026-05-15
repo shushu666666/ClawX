@@ -73,4 +73,50 @@ describe('handleSettingsRoutes Developer Mode sync', () => {
     expect(restart).toHaveBeenCalledTimes(1);
     expect(sendJsonMock).toHaveBeenCalledWith(expect.anything(), 200, { success: true });
   });
+
+  it('rejects DEEP_AI_EXTERNAL_TOKEN values shorter than twelve characters', async () => {
+    parseJsonBodyMock.mockResolvedValueOnce({ value: 'short' });
+    const { handleSettingsRoutes } = await import('@electron/api/routes/settings');
+
+    const handled = await handleSettingsRoutes(
+      { method: 'PUT' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/settings/deepAiExternalToken'),
+      {
+        gatewayManager: {
+          getStatus: () => ({ state: 'running' }),
+          restart: vi.fn(),
+        },
+      } as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(setSettingMock).not.toHaveBeenCalledWith('deepAiExternalToken', expect.anything());
+    expect(sendJsonMock).toHaveBeenCalledWith(
+      expect.anything(),
+      400,
+      { success: false, error: 'DEEP_AI_EXTERNAL_TOKEN must be at least 12 characters' },
+    );
+  });
+
+  it('trims DEEP_AI_EXTERNAL_TOKEN values before saving', async () => {
+    parseJsonBodyMock.mockResolvedValueOnce({ value: '  external-token-123  ' });
+    const { handleSettingsRoutes } = await import('@electron/api/routes/settings');
+
+    const handled = await handleSettingsRoutes(
+      { method: 'PUT' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/settings/deepAiExternalToken'),
+      {
+        gatewayManager: {
+          getStatus: () => ({ state: 'running' }),
+          restart: vi.fn(),
+        },
+      } as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(setSettingMock).toHaveBeenCalledWith('deepAiExternalToken', 'external-token-123');
+    expect(sendJsonMock).toHaveBeenCalledWith(expect.anything(), 200, { success: true });
+  });
 });

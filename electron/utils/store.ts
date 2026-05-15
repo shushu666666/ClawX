@@ -83,6 +83,8 @@ export interface AppSettings {
   // UI State
   sidebarCollapsed: boolean;
   devModeUnlocked: boolean;
+  deepAiExternalToken: string;
+  setupComplete: boolean;
 
   // Presets
   selectedBundles: string[];
@@ -147,6 +149,8 @@ function createDefaultSettings(): AppSettings {
     // UI State
     sidebarCollapsed: false,
     devModeUnlocked: false,
+    deepAiExternalToken: '',
+    setupComplete: false,
 
     // Presets
     selectedBundles: ['productivity', 'developer'],

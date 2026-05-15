@@ -8,6 +8,10 @@ import { syncControlUiDevModeToOpenClawConfig } from '../../utils/openclaw-auth'
 import { getAllSettings, getSetting, resetSettings, setSetting, type AppSettings } from '../../utils/store';
 import { syncDreamModeToOpenClawConfig } from '../../utils/dream-mode';
 import { normalizeDreamMemoryPromotionSpeed } from '../../../shared/dream-memory';
+import {
+  normalizeDeepAiExternalToken,
+  validateDeepAiExternalToken,
+} from '../../../shared/deep-ai-external-token';
 import { applyRuntimeLoggingSettings, patchTouchesLoggingSettings } from '../../utils/logging-config';
 import { getProviderService } from '../../services/providers/provider-service';
 import {
@@ -70,6 +74,26 @@ function settingTouchesGatewayConfig(key: keyof AppSettings): boolean {
     || key === 'proxyHttpsServer'
     || key === 'proxyAllServer'
     || key === 'proxyBypassRules';
+}
+
+function normalizeSettingsPatch(patch: Partial<AppSettings>): Partial<AppSettings> {
+  if (!Object.prototype.hasOwnProperty.call(patch, 'deepAiExternalToken')) {
+    return patch;
+  }
+  return {
+    ...patch,
+    deepAiExternalToken: normalizeDeepAiExternalToken(patch.deepAiExternalToken),
+  };
+}
+
+function scheduleHostApiRebind(ctx: HostApiContext): void {
+  const restartHostApiServer = ctx.restartHostApiServer;
+  if (!restartHostApiServer) return;
+  setTimeout(() => {
+    void restartHostApiServer().catch((error) => {
+      console.warn('Failed to rebind Host API server after settings change:', error);
+    });
+  }, 0);
 }
 
 async function refreshNativeMenus(ctx: HostApiContext): Promise<void> {
@@ -202,7 +226,16 @@ export async function handleSettingsRoutes(
   if (url.pathname === '/api/settings' && req.method === 'PUT') {
     const startedAt = Date.now();
     try {
-      const patch = await parseJsonBody<Partial<AppSettings>>(req);
+      const rawPatch = await parseJsonBody<Partial<AppSettings>>(req);
+      const tokenError = Object.prototype.hasOwnProperty.call(rawPatch, 'deepAiExternalToken')
+        ? validateDeepAiExternalToken(rawPatch.deepAiExternalToken)
+        : null;
+      if (tokenError) {
+        sendJson(res, 400, { success: false, error: tokenError });
+        return true;
+      }
+      const patch = normalizeSettingsPatch(rawPatch);
+      const shouldRebindHostApi = Object.prototype.hasOwnProperty.call(patch, 'devModeUnlocked');
       if (patchTouchesGatewayConfig(patch) && isGatewayTransitioning(ctx)) {
         sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
         return true;
@@ -245,6 +278,9 @@ export async function handleSettingsRoutes(
         force: patchTouchesLoggingSettings(patch),
       });
       sendJson(res, 200, { success: true });
+      if (shouldRebindHostApi) {
+        scheduleHostApiRebind(ctx);
+      }
     } catch (error) {
       emitMutationAudit(req, ctx, {
         startedAt,
@@ -278,7 +314,17 @@ export async function handleSettingsRoutes(
     const startedAt = Date.now();
     try {
       const body = await parseJsonBody<{ value: AppSettings[keyof AppSettings] }>(req);
-      await setSetting(key, body.value);
+      const tokenError = key === 'deepAiExternalToken'
+        ? validateDeepAiExternalToken(body.value)
+        : null;
+      if (tokenError) {
+        sendJson(res, 400, { success: false, error: tokenError });
+        return true;
+      }
+      const value = key === 'deepAiExternalToken'
+        ? normalizeDeepAiExternalToken(body.value)
+        : body.value;
+      await setSetting(key, value as AppSettings[keyof AppSettings]);
       if (
         key === 'logLevel'
         || key === 'auditEnabled'
@@ -287,7 +333,7 @@ export async function handleSettingsRoutes(
         || key === 'auditLogRetentionDays'
         || key === 'logFileMaxSizeMb'
       ) {
-        applyRuntimeLoggingSettings({ [key]: body.value } as Partial<AppSettings>);
+        applyRuntimeLoggingSettings({ [key]: value } as Partial<AppSettings>);
       }
       if (
         key === 'proxyEnabled' ||
@@ -331,6 +377,9 @@ export async function handleSettingsRoutes(
           || key === 'logFileMaxSizeMb',
       });
       sendJson(res, 200, { success: true });
+      if (key === 'devModeUnlocked') {
+        scheduleHostApiRebind(ctx);
+      }
     } catch (error) {
       emitMutationAudit(req, ctx, {
         startedAt,
@@ -381,6 +430,7 @@ export async function handleSettingsRoutes(
         force: true,
       });
       sendJson(res, 200, { success: true, settings });
+      scheduleHostApiRebind(ctx);
     } catch (error) {
       emitMutationAudit(req, ctx, {
         startedAt,

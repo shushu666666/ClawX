@@ -17,6 +17,7 @@ export type StartupSecuritySelfCheckResult = {
 export type StartupSecuritySelfCheckOptions = {
   hostApiBindHost: string;
   hostApiPort: number;
+  allowExternalHostApiBind?: boolean;
   hostApiToken: string;
   gatewayBindHost: string;
   gatewayPort: number;
@@ -55,17 +56,30 @@ export function runStartupSecuritySelfCheck(
   const env = options.env ?? process.env;
   const checks: StartupSecurityCheck[] = [];
 
-  checks.push(isLoopbackHost(options.hostApiBindHost)
-    ? {
+  const hostApiLoopbackBindCheck: StartupSecurityCheck = (() => {
+    if (isLoopbackHost(options.hostApiBindHost)) {
+      return {
         id: 'host-api-loopback-bind',
         status: 'pass',
         message: `Host API is bound to loopback (${options.hostApiBindHost}:${options.hostApiPort})`,
-      }
-    : {
+      };
+    }
+
+    if (options.allowExternalHostApiBind) {
+      return {
         id: 'host-api-loopback-bind',
-        status: 'fail',
-        message: `Host API must not listen on a public interface (${options.hostApiBindHost}:${options.hostApiPort})`,
-      });
+        status: 'pass',
+        message: `Host API external bind is allowed by Developer Mode (${options.hostApiBindHost}:${options.hostApiPort})`,
+      };
+    }
+
+    return {
+      id: 'host-api-loopback-bind',
+      status: 'fail',
+      message: `Host API must not listen on a public interface (${options.hostApiBindHost}:${options.hostApiPort})`,
+    };
+  })();
+  checks.push(hostApiLoopbackBindCheck);
 
   checks.push(hasStrongSessionToken(options.hostApiToken)
     ? {
@@ -198,9 +212,13 @@ export function buildStartupSecurityDisplayChecks(
       status: localConnectionFailed ? 'fail' : 'pass',
       message: localConnectionFailed
         ? '本地连接异常'
-        : '本地连接受保护',
+        : options.allowExternalHostApiBind
+          ? '开发者模式局域网访问已启用'
+          : '本地连接受保护',
       detail: localConnectionFailed
         ? 'Host API 必须仅监听本机地址，并拒绝未授权请求'
+        : options.allowExternalHostApiBind
+          ? 'Host API 正在按开发者模式设置监听局域网地址'
         : undefined,
     },
     {

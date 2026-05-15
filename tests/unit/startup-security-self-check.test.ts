@@ -56,6 +56,57 @@ describe('startup security self-check', () => {
     expect(findCheck(result.checks, 'renderer-web-security').status).toBe('fail');
   });
 
+  it('allows Host API public binding when Developer Mode explicitly enables LAN access', () => {
+    const result = runStartupSecuritySelfCheck({
+      hostApiBindHost: '0.0.0.0',
+      hostApiPort: 13210,
+      allowExternalHostApiBind: true,
+      hostApiToken: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      gatewayBindHost: '127.0.0.1',
+      gatewayPort: 18789,
+      mainWindowWebPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        webSecurity: true,
+      },
+      env: {},
+    });
+
+    expect(result.ok).toBe(true);
+    expect(findCheck(result.checks, 'host-api-loopback-bind')).toMatchObject({
+      status: 'pass',
+      message: expect.stringContaining('allowed by Developer Mode'),
+    });
+  });
+
+  it('shows Developer Mode LAN access as normal in the startup overlay', () => {
+    const result = buildStartupSecurityDisplayChecks({
+      hostApiBindHost: '0.0.0.0',
+      hostApiPort: 13210,
+      allowExternalHostApiBind: true,
+      hostApiToken: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      gatewayBindHost: '127.0.0.1',
+      gatewayPort: 18789,
+      mainWindowWebPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        webSecurity: true,
+      },
+      preloadApiWhitelistEnforced: true,
+      externalLinkPolicyEnabled: true,
+      fileAccessPaths: ['C:/Users/test/AppData/Roaming/clawx'],
+      logProtectionEnabled: true,
+      unauthorizedHostApiRejected: true,
+      env: {},
+    });
+
+    expect(result.ok).toBe(true);
+    expect(findCheck(result.checks, 'local-connection')).toMatchObject({
+      status: 'pass',
+      message: '开发者模式局域网访问已启用',
+    });
+  });
+
   it('warns for environment variables that weaken security posture', () => {
     const result = runStartupSecuritySelfCheck({
       hostApiBindHost: '::1',
