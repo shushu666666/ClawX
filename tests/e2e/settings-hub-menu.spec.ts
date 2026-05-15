@@ -111,7 +111,21 @@ test.describe('Settings hub menu', () => {
       const dialog = page.getByTestId('settings-changelog-dialog');
       await expect(dialog).toBeVisible();
       await expect(dialog).toContainText(/Changelog|更新日志/);
-      await expect(dialog).toContainText('v0.7.1');
+      const version = dialog.getByTestId('settings-changelog-version').first();
+      const releaseDate = dialog.getByTestId('settings-changelog-version-date').first();
+      await expect(version).toContainText(/v\d+\.\d+\.\d+/);
+      await expect(releaseDate).toContainText(/\d{4}-\d{2}-\d{2}/);
+      const versionStyles = await version.evaluate((node) => {
+        const styles = window.getComputedStyle(node as HTMLElement);
+        return { color: styles.color, fontSize: styles.fontSize, fontWeight: styles.fontWeight };
+      });
+      const releaseDateStyles = await releaseDate.evaluate((node) => {
+        const styles = window.getComputedStyle(node as HTMLElement);
+        return { color: styles.color, fontSize: styles.fontSize, fontWeight: styles.fontWeight };
+      });
+      expect(releaseDateStyles.color).not.toBe(versionStyles.color);
+      expect(Number.parseFloat(releaseDateStyles.fontSize)).toBeLessThan(Number.parseFloat(versionStyles.fontSize));
+      expect(Number.parseInt(releaseDateStyles.fontWeight, 10)).toBeLessThan(Number.parseInt(versionStyles.fontWeight, 10));
 
       await page.getByTestId('settings-changelog-close').click();
       await expect(dialog).toHaveCount(0);

@@ -1,3 +1,4 @@
+import { Children, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
@@ -5,9 +6,47 @@ import { modalOverlayClasses, modalCardClasses } from '@/components/ui/modal';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import changelogRaw from '../../../CHANGELOG.md?raw';
 
+const changelogVersionHeadingPattern = /^(v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?) \((\d{4}-\d{2}-\d{2})\)$/;
+
 interface ChangelogDialogProps {
   open: boolean;
   onClose: () => void;
+}
+
+function readPlainText(children: ReactNode) {
+  return Children.toArray(children)
+    .filter((child) => typeof child === 'string' || typeof child === 'number')
+    .join('')
+    .trim();
+}
+
+function ChangelogVersionHeading({ children }: { children: ReactNode }) {
+  const headingText = readPlainText(children);
+  const match = changelogVersionHeadingPattern.exec(headingText);
+
+  if (!match) {
+    return (
+      <h2 className="text-base font-semibold text-foreground mt-4 mb-2 first:mt-0">
+        {children}
+      </h2>
+    );
+  }
+
+  const [, version, releaseDate] = match;
+
+  return (
+    <h2 className="mt-4 mb-2 first:mt-0 flex items-baseline gap-2 text-base text-foreground">
+      <span data-testid="settings-changelog-version" className="font-semibold">
+        {version}
+      </span>
+      <span
+        data-testid="settings-changelog-version-date"
+        className="text-[13px] font-normal leading-none text-muted-foreground/70"
+      >
+        {releaseDate}
+      </span>
+    </h2>
+  );
 }
 
 export function ChangelogDialog({ open, onClose }: ChangelogDialogProps) {
@@ -53,11 +92,7 @@ export function ChangelogDialog({ open, onClose }: ChangelogDialogProps) {
             <MarkdownRenderer
               content={changelogRaw}
               components={{
-                h2: ({ children }) => (
-                  <h2 className="text-base font-semibold text-foreground mt-4 mb-2 first:mt-0">
-                    {children}
-                  </h2>
-                ),
+                h2: ({ children }) => <ChangelogVersionHeading>{children}</ChangelogVersionHeading>,
                 h3: ({ children }) => (
                   <h3 className="text-sm font-medium text-foreground mt-3 mb-1.5">
                     {children}

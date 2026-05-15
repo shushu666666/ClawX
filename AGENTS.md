@@ -118,7 +118,7 @@
 每次发版前，在 `CHANGELOG.md` 顶部添加新版本块，格式如下：
 
 ```markdown
-## v{x.y.z}
+## v{x.y.z} (YYYY-MM-DD)
 
 [此版本的核心价值，一句话]
 
@@ -134,5 +134,6 @@
 - 每个条目只需一句话描述，简洁明了
 - 描述必须是完整的一句话，末尾不加句号
 - 新功能按影响力排序，问题修复按严重程度排序
+- 版本标题必须包含发布日期，格式为 `## v{x.y.z} (YYYY-MM-DD)`
 - 发版前执行 `pnpm run release-notes` 自动将最新版本段提取为 `release-notes.md`，供 electron-builder 写入 yml 的 `releaseNotes` 字段
 - `release-notes.md` 由脚本自动生成，勿手动编辑（已在 `.gitignore` 中）

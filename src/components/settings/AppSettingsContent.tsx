@@ -1277,6 +1277,7 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
                     {t('about.faq')}
                   </Button>
                   <Button
+                    data-testid="settings-changelog-button"
                     variant="link"
                     className="h-auto p-0 text-[14px] text-blue-500 hover:text-blue-600 font-medium"
                     onClick={() => setChangelogOpen(true)}
