@@ -86,8 +86,6 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
     setChatProcessDisplayMode,
     hideInternalRoutineProcesses,
     setHideInternalRoutineProcesses,
-    assistantMessageStyle,
-    setAssistantMessageStyle,
     chatFontScale,
     setChatFontScale,
     dreamModeEnabled,
@@ -788,31 +786,7 @@ export function AppSettingsContent({ embedded = false }: AppSettingsContentProps
                 </div>
               </div>
 
-              <div className="space-y-3">
-                <div>
-                  <Label className="text-[15px] font-medium text-foreground">{t('advanced.assistantMessageStyle')}</Label>
-                  <p className="text-[13px] text-muted-foreground mt-1">
-                    {t('advanced.assistantMessageStyleDesc')}
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {(['bubble', 'stream'] as const).map((style) => (
-                    <Button
-                      key={style}
-                      type="button"
-                      variant={assistantMessageStyle === style ? 'default' : 'outline'}
-                      onClick={() => setAssistantMessageStyle(style)}
-                      data-testid={`settings-assistant-message-style-${style}`}
-                      className={cn(
-                        'rounded-full px-4 h-9',
-                        assistantMessageStyle !== style && 'bg-transparent border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5',
-                      )}
-                    >
-                      {t(`advanced.assistantMessageStyleOptions.${style}`)}
-                    </Button>
-                  ))}
-                </div>
-              </div>
+              {/* 暂时隐藏助手输出样式配置；会话页已强制使用事件流，避免用户切回气泡流。 */}
 
               <div className="flex items-center justify-between rounded-2xl border border-black/6 bg-black/[0.02] px-4 py-3 dark:border-white/8 dark:bg-white/[0.02]">
                 <div className="pr-4">

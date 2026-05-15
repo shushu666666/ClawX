@@ -13,6 +13,7 @@ import {
   buildHistoryCursor,
   parseHistoryCursor,
   normalizeChatHistoryLimit,
+  normalizeChatHistoryTurnLimit,
   trimHistoryPageToPayload,
 } from '../../utils/chat-history-payload';
 import type { HostApiContext } from '../context';
@@ -79,6 +80,7 @@ type HistoryTailCacheEntry = {
   transcriptPath: string;
   transcriptMtimeMs: number | null;
   limit: number;
+  turnLimit: number | null;
   initialThinkingLevel: string | null;
   expiresAt: number;
   result: { messages: Array<Record<string, unknown>>; thinkingLevel: string | null; cursor: string | null; hasMore: boolean };
@@ -921,6 +923,7 @@ async function readSessionHistoryTailUncached(
   limit: number,
   initialThinkingLevel: string | null,
   cursor?: string | null,
+  turnLimit?: number | null,
 ): Promise<{ messages: Array<Record<string, unknown>>; thinkingLevel: string | null; cursor: string | null; hasMore: boolean }> {
   const fsP = await import('node:fs/promises');
   const handle = await fsP.open(filePath, 'r');
@@ -939,8 +942,10 @@ async function readSessionHistoryTailUncached(
     let thinkingLevel = initialThinkingLevel;
     let reachedCursor = false;
     let hasMoreInFile = false;
+    let userTurnCount = 0;
+    let reachedTurnLimit = false;
 
-    while (remainingPosition > 0 && (messages.length < limit || !thinkingLevel)) {
+    while (remainingPosition > 0 && !reachedTurnLimit && (messages.length < limit || !thinkingLevel)) {
       const readStart = Math.max(0, remainingPosition - TRANSCRIPT_TAIL_CHUNK_BYTES);
       const readLength = remainingPosition - readStart;
       const chunk = Buffer.alloc(readLength);
@@ -966,7 +971,9 @@ async function readSessionHistoryTailUncached(
         carry = combined.subarray(0, lineEnd);
       }
 
-      for (const lineBuffer of completeLines) {
+      for (let lineIndex = 0; lineIndex < completeLines.length; lineIndex += 1) {
+        const lineBuffer = completeLines[lineIndex];
+        if (!lineBuffer) continue;
         const line = lineBuffer.toString('utf8').trim();
         if (!line) continue;
 
@@ -993,6 +1000,14 @@ async function readSessionHistoryTailUncached(
             }
 
             messages.push(normalizedMessage);
+            if (turnLimit != null && normalizedMessage.role === 'user') {
+              userTurnCount += 1;
+              if (userTurnCount >= turnLimit) {
+                reachedTurnLimit = true;
+                hasMoreInFile = readStart > 0 || lineIndex < completeLines.length - 1;
+                break;
+              }
+            }
             continue;
           }
 
@@ -1020,7 +1035,7 @@ async function readSessionHistoryTailUncached(
     // compacted away), fall back to returning the default tail page so
     // the caller gets useful data instead of an empty result.
     if (cursorTarget && !reachedCursor && sortedMessages.length === 0) {
-      return readSessionHistoryTailUncached(filePath, limit, initialThinkingLevel, null);
+      return readSessionHistoryTailUncached(filePath, limit, initialThinkingLevel, null, turnLimit);
     }
 
     const nextCursor = sortedMessages.length > 0
@@ -1044,8 +1059,9 @@ async function readSessionHistoryTailCached(
   limit: number,
   initialThinkingLevel: string | null,
   cursor?: string | null,
+  turnLimit?: number | null,
 ): Promise<{ messages: Array<Record<string, unknown>>; thinkingLevel: string | null; cursor: string | null; hasMore: boolean }> {
-  const cacheKey = `${sessionKey}::${limit}::${initialThinkingLevel ?? 'null'}::${cursor ?? 'nocursor'}`;
+  const cacheKey = `${sessionKey}::${limit}::${turnLimit ?? 'messages'}::${initialThinkingLevel ?? 'null'}::${cursor ?? 'nocursor'}`;
   const transcriptMtimeMs = await getPathMtimeMs(filePath);
   const cached = SESSION_HISTORY_TAIL_CACHE.get(cacheKey);
 
@@ -1053,6 +1069,7 @@ async function readSessionHistoryTailCached(
     cached
     && cached.transcriptPath === filePath
     && cached.limit === limit
+    && cached.turnLimit === (turnLimit ?? null)
     && cached.initialThinkingLevel === initialThinkingLevel
     && cached.transcriptMtimeMs === transcriptMtimeMs
     && cached.expiresAt > Date.now()
@@ -1068,11 +1085,12 @@ async function readSessionHistoryTailCached(
 
   logCacheMiss('historyTail', cacheKey);
   const startedAt = Date.now();
-  const result = await readSessionHistoryTailUncached(filePath, limit, initialThinkingLevel, cursor);
+  const result = await readSessionHistoryTailUncached(filePath, limit, initialThinkingLevel, cursor, turnLimit);
   SESSION_HISTORY_TAIL_CACHE.set(cacheKey, {
     transcriptPath: filePath,
     transcriptMtimeMs,
     limit,
+    turnLimit: turnLimit ?? null,
     initialThinkingLevel,
     expiresAt: Date.now() + SESSION_HISTORY_TAIL_CACHE_TTL_MS,
     result,
@@ -1654,7 +1672,7 @@ export async function handleSessionRoutes(
 
   if (url.pathname === '/api/sessions/history' && req.method === 'POST') {
     try {
-      const body = await parseJsonBody<{ sessionKey?: string; limit?: number; cursor?: string; direction?: string }>(req);
+      const body = await parseJsonBody<{ sessionKey?: string; limit?: number; turnLimit?: number; cursor?: string; direction?: string }>(req);
       const sessionKey = typeof body.sessionKey === 'string' ? body.sessionKey : '';
       const resolved = getSessionPaths(sessionKey);
       if (!resolved) {
@@ -1663,6 +1681,7 @@ export async function handleSessionRoutes(
       }
 
       const limit = normalizeChatHistoryLimit(body.limit);
+      const turnLimit = normalizeChatHistoryTurnLimit(body.turnLimit);
       const cursor = typeof body.cursor === 'string' && body.cursor.length > 0 ? body.cursor : null;
 
       const fsP = await import('node:fs/promises');
@@ -1702,7 +1721,7 @@ export async function handleSessionRoutes(
       const initialThinkingLevel = typeof sessionEntry?.thinkingLevel === 'string'
         ? sessionEntry.thinkingLevel
         : null;
-      const history = await readSessionHistoryTailCached(sessionKey, transcriptPath, limit, initialThinkingLevel, cursor);
+      const history = await readSessionHistoryTailCached(sessionKey, transcriptPath, limit, initialThinkingLevel, cursor, turnLimit);
       const trimmedHistory = trimHistoryPageToPayload(history, {
         success: true,
         resolved: true,

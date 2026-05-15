@@ -166,6 +166,7 @@ async function handleGatewayChatHistoryRpc(
   const request: ChatHistoryRequest = {
     sessionKey: typeof requestParams.sessionKey === 'string' ? requestParams.sessionKey : undefined,
     limit: normalizeChatHistoryLimit(requestParams.limit),
+    turnLimit: typeof requestParams.turnLimit === 'number' ? requestParams.turnLimit : undefined,
     cursor: typeof requestParams.cursor === 'string' ? requestParams.cursor : null,
     direction: requestParams.direction === 'before' ? 'before' : (requestParams.cursor ? 'before' : 'tail'),
   };

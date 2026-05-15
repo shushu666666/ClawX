@@ -11,7 +11,8 @@ import type { AttachedFileMeta, ChatComposerDraft, ChatSession, ContentBlock, Ra
 
 export const CHAT_HISTORY_RPC_TIMEOUT_MS = 60_000;
 export const CHAT_HISTORY_LABEL_PREFETCH_LIMIT = 50;
-export const CHAT_HISTORY_DEFAULT_LIMIT = 30;
+export const CHAT_HISTORY_DEFAULT_LIMIT = 1_000;
+export const CHAT_HISTORY_DEFAULT_TURN_LIMIT = 5;
 export const STREAM_DELTA_FLUSH_FALLBACK_MS = 16;
 
 export type DeltaFlushScheduleState = {

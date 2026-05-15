@@ -113,10 +113,20 @@ const ChatVirtuosoScroller = forwardRef<HTMLDivElement, ScrollerProps & ContextP
 function ChatVirtuosoHeader({ context }: Partial<ContextProp<ChatVirtuosoContext>>) {
   return (
     <div
-      aria-hidden="true"
       data-testid="chat-scroll-top-inset"
-      style={{ height: `${context?.topInsetPx ?? CHAT_SCROLL_TOP_BREATHING_ROOM_PX}px`, flexShrink: 0 }}
-    />
+      style={{ minHeight: `${context?.topInsetPx ?? CHAT_SCROLL_TOP_BREATHING_ROOM_PX}px`, flexShrink: 0 }}
+      className="flex items-end justify-center pb-2"
+    >
+      {context?.loadingMoreHistory ? (
+        <div
+          data-testid="chat-history-top-loading"
+          className="mb-1 inline-flex items-center gap-2 rounded-full border border-black/5 bg-background/70 px-3 py-1 text-[12px] text-muted-foreground shadow-sm backdrop-blur-sm dark:border-white/8"
+        >
+          <LoadingSpinner size="sm" />
+          <span>{context.loadingMoreHistoryLabel}</span>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

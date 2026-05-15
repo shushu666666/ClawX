@@ -44,6 +44,7 @@ import { buildCronSessionHistoryPath, isCronSessionKey } from './chat/cron-sessi
 import {
   CHAT_HISTORY_LABEL_PREFETCH_LIMIT,
   CHAT_HISTORY_DEFAULT_LIMIT,
+  CHAT_HISTORY_DEFAULT_TURN_LIMIT,
   CHAT_HISTORY_RPC_TIMEOUT_MS,
   createAssistantDeltaSnapshot,
   createDeltaFlushScheduler,
@@ -144,7 +145,7 @@ const _historyLoadInFlight = new Map<string, { promise: Promise<void>; quiet: bo
 const _lastHistoryLoadAtBySession = new Map<string, number>();
 const SESSION_LOAD_MIN_INTERVAL_MS = 1_200;
 const HISTORY_LOAD_MIN_INTERVAL_MS = 800;
-const HISTORY_LOADING_INDICATOR_DELAY_MS = 180;
+const HISTORY_LOADING_INDICATOR_DELAY_MS = 500;
 const HISTORY_POLL_SILENCE_WINDOW_MS = 3_500;
 const HISTORY_POLL_START_DELAY_MS = 5_000;
 const HISTORY_POLL_INTERVAL_MS = 6_000;
@@ -1815,7 +1816,7 @@ async function loadLocalSessionHistory(
       hasMore?: boolean;
     }>('/api/sessions/history', {
       method: 'POST',
-      body: JSON.stringify({ sessionKey, limit, cursor: cursor ?? null }),
+      body: JSON.stringify({ sessionKey, limit, turnLimit: CHAT_HISTORY_DEFAULT_TURN_LIMIT, cursor: cursor ?? null }),
     });
 
     return {
@@ -4346,7 +4347,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
 
           const data = await useGatewayStore.getState().rpc<Record<string, unknown>>(
             'chat.history',
-            { sessionKey: currentSessionKey, limit: historyLimit, cursor, ...(cursor ? { direction: 'before' as const } : {}) },
+            { sessionKey: currentSessionKey, limit: historyLimit, turnLimit: CHAT_HISTORY_DEFAULT_TURN_LIMIT, cursor, ...(cursor ? { direction: 'before' as const } : {}) },
             CHAT_HISTORY_RPC_TIMEOUT_MS,
           );
           if (data) {

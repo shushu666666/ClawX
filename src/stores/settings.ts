@@ -31,6 +31,7 @@ type Theme = 'light' | 'dark' | 'system';
 type UpdateChannel = 'stable' | 'beta' | 'dev';
 export type ChatProcessDisplayMode = 'all' | 'files' | 'hidden';
 export type AssistantMessageStyle = 'bubble' | 'stream';
+export const FORCED_ASSISTANT_MESSAGE_STYLE: AssistantMessageStyle = 'stream';
 export type GuideSeenVersions = Record<string, number>;
 const DEV_MODE_SAVING_MIN_MS = 300;
 
@@ -138,7 +139,7 @@ const defaultSettings = {
   brandingOverrides: {},
   chatProcessDisplayMode: 'files' as ChatProcessDisplayMode,
   hideInternalRoutineProcesses: true,
-  assistantMessageStyle: 'bubble' as AssistantMessageStyle,
+  assistantMessageStyle: FORCED_ASSISTANT_MESSAGE_STYLE,
   chatFontScale: 100,
   dreamModeEnabled: false,
   dreamMemoryPromotionSpeed: DEFAULT_DREAM_MEMORY_PROMOTION_SPEED,
@@ -179,6 +180,7 @@ export const useSettingsStore = create<SettingsState>()(
           set((state) => ({
             ...state,
             ...settings,
+            assistantMessageStyle: FORCED_ASSISTANT_MESSAGE_STYLE,
             dreamMemoryPromotionSpeed: normalizeDreamMemoryPromotionSpeed(settings.dreamMemoryPromotionSpeed),
             generatedOutputRoot: typeof generatedOutputRoot?.value === 'string'
               ? generatedOutputRoot.value.trim()
@@ -283,11 +285,11 @@ export const useSettingsStore = create<SettingsState>()(
           body: JSON.stringify({ value: hideInternalRoutineProcesses }),
         }).catch(() => { });
       },
-      setAssistantMessageStyle: (assistantMessageStyle) => {
-        set({ assistantMessageStyle });
+      setAssistantMessageStyle: () => {
+        set({ assistantMessageStyle: FORCED_ASSISTANT_MESSAGE_STYLE });
         void hostApiFetch('/api/settings/assistantMessageStyle', {
           method: 'PUT',
-          body: JSON.stringify({ value: assistantMessageStyle }),
+          body: JSON.stringify({ value: FORCED_ASSISTANT_MESSAGE_STYLE }),
         }).catch(() => { });
       },
       setChatFontScale: (chatFontScale) => {
@@ -427,6 +429,7 @@ export const useSettingsStore = create<SettingsState>()(
       merge: (persistedState, currentState) => ({
         ...currentState,
         ...(persistedState as Partial<SettingsState> | undefined),
+        assistantMessageStyle: FORCED_ASSISTANT_MESSAGE_STYLE,
         devModeSaving: false,
       }),
     }

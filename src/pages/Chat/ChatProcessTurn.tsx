@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 import { useBranding } from '@/lib/branding';
 import { getLastChatEventAt } from '@/stores/chat/helpers';
 import type { AttachedFileMeta, RawMessage, ToolStatus } from '@/stores/chat';
-import { useSettingsStore, type AssistantMessageStyle, type ChatProcessDisplayMode } from '@/stores/settings';
+import { FORCED_ASSISTANT_MESSAGE_STYLE, useSettingsStore, type AssistantMessageStyle, type ChatProcessDisplayMode } from '@/stores/settings';
 import { ChatMessage } from './ChatMessage';
 import { splitFinalMessageForTurnDisplay } from './history-grouping';
 import { assistantMessageShowsInChat } from './message-utils';
@@ -95,12 +95,11 @@ function formatProcessStatus(
 
 function useEffectiveProcessDisplaySettings(settings: EffectiveProcessDisplaySettings): EffectiveProcessDisplaySettings {
   const liveChatProcessDisplayMode = useSettingsStore((state) => state.chatProcessDisplayMode);
-  const liveAssistantMessageStyle = useSettingsStore((state) => state.assistantMessageStyle);
   const liveHideInternalRoutineProcesses = useSettingsStore((state) => state.hideInternalRoutineProcesses);
 
   return {
     chatProcessDisplayMode: liveChatProcessDisplayMode ?? settings.chatProcessDisplayMode,
-    assistantMessageStyle: liveAssistantMessageStyle ?? settings.assistantMessageStyle,
+    assistantMessageStyle: FORCED_ASSISTANT_MESSAGE_STYLE,
     hideInternalRoutineProcesses: liveHideInternalRoutineProcesses ?? settings.hideInternalRoutineProcesses,
   };
 }
