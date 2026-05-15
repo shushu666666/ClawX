@@ -806,6 +806,7 @@ function CronJobsTab({
   }, [fetchJobs]);
 
   const visibleJobs = jobs;
+  const desktopGridClass = 'lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1.2fr)_minmax(96px,0.75fr)_minmax(112px,0.85fr)_112px]';
 
   if (loading && jobs.length === 0) {
     return <div className="py-16"><LoadingSpinner size="lg" /></div>;
@@ -814,9 +815,9 @@ function CronJobsTab({
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-black/8 dark:border-white/10">
-        <div className="grid grid-cols-[minmax(260px,1.5fr)_minmax(170px,1fr)_120px_130px_120px] gap-4 border-b border-black/8 px-4 py-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground dark:border-white/10 max-lg:hidden">
+        <div className={`grid gap-4 border-b border-black/8 px-4 py-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground dark:border-white/10 max-lg:hidden ${desktopGridClass}`}>
           <div>{t('dialog.taskName', 'Task')}</div>
-          <div>{t('dialog.schedule', 'Schedule')}</div>
+          <div className="min-w-0">{t('dialog.schedule', 'Schedule')}</div>
           <div>{t('card.next', 'Next')}</div>
           <div>{t('card.last', 'Last')}</div>
           <div className="text-right">{t('common:actions.actions', 'Actions')}</div>
@@ -831,7 +832,7 @@ function CronJobsTab({
           return (
             <div
               key={job.id}
-              className="grid cursor-pointer grid-cols-1 gap-3 border-b border-black/5 px-4 py-4 transition-colors last:border-b-0 hover:bg-black/[0.025] dark:border-white/8 dark:hover:bg-white/[0.035] lg:grid-cols-[minmax(260px,1.5fr)_minmax(170px,1fr)_120px_130px_120px] lg:items-center"
+              className={`grid cursor-pointer grid-cols-1 gap-3 border-b border-black/5 px-4 py-4 transition-colors last:border-b-0 hover:bg-black/[0.025] dark:border-white/8 dark:hover:bg-white/[0.035] ${desktopGridClass} lg:items-center`}
               onClick={() => onDetails(job)}
             >
               <div className="min-w-0">
@@ -853,10 +854,10 @@ function CronJobsTab({
                   {channel ? <span>{getChannelDisplayName(channel)}</span> : null}
                 </div>
               </div>
-              <div className="text-[13px] text-foreground/80">{formatSchedule(job.schedule, t, { showTimezone: false })}</div>
+              <div className="min-w-0 truncate text-[13px] text-foreground/80">{formatSchedule(job.schedule, t, { showTimezone: false })}</div>
               <NextRunCell job={job} />
               <LastRunCell job={job} />
-              <div className="flex justify-end gap-1" onClick={(event) => event.stopPropagation()}>
+              <div className="flex shrink-0 justify-end gap-1" onClick={(event) => event.stopPropagation()}>
                 <Button size="icon" variant="ghost" title={t('card.runNow')} onClick={() => void triggerJob(job.id).then(() => toast.success(t('toast.triggered'))).catch((error) => toast.error(t('toast.failedTrigger', { error: error instanceof Error ? error.message : String(error) })))}>
                   <Play className="h-4 w-4" />
                 </Button>
