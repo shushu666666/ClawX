@@ -120,7 +120,7 @@ function createDefaultSettings(): AppSettings {
     brandingOverrides: {},
     chatProcessDisplayMode: 'files',
     hideInternalRoutineProcesses: true,
-    assistantMessageStyle: 'bubble',
+    assistantMessageStyle: 'stream',
     chatFontScale: 100,
     dreamModeEnabled: false,
     dreamMemoryPromotionSpeed: DEFAULT_DREAM_MEMORY_PROMOTION_SPEED,

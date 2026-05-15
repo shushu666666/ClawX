@@ -9,6 +9,25 @@ const makeMessages = (count: number) => Array.from({ length: count }, (_, index)
   timestamp: index + 1,
 }));
 
+const makeUnevenTurns = () => [
+  { id: 'u-1', role: 'user', content: 'user 1', timestamp: 1 },
+  { id: 'a-1-1', role: 'assistant', content: 'process 1', timestamp: 2 },
+  { id: 'a-1-2', role: 'assistant', content: 'final 1', timestamp: 3 },
+  { id: 'u-2', role: 'user', content: 'user 2', timestamp: 4 },
+  { id: 'a-2-1', role: 'assistant', content: 'process 2', timestamp: 5 },
+  { id: 'u-3', role: 'user', content: 'user 3', timestamp: 6 },
+  { id: 'a-3-1', role: 'assistant', content: 'process 3', timestamp: 7 },
+  { id: 'a-3-2', role: 'assistant', content: 'process 3b', timestamp: 8 },
+  { id: 'a-3-3', role: 'assistant', content: 'final 3', timestamp: 9 },
+  { id: 'u-4', role: 'user', content: 'user 4', timestamp: 10 },
+  { id: 'a-4-1', role: 'assistant', content: 'final 4', timestamp: 11 },
+  { id: 'u-5', role: 'user', content: 'user 5', timestamp: 12 },
+  { id: 'a-5-1', role: 'assistant', content: 'final 5', timestamp: 13 },
+  { id: 'u-6', role: 'user', content: 'user 6', timestamp: 14 },
+  { id: 'a-6-1', role: 'assistant', content: 'process 6', timestamp: 15 },
+  { id: 'a-6-2', role: 'assistant', content: 'final 6', timestamp: 16 },
+];
+
 describe('chat history pagination', () => {
   it('loads the latest 30 messages first when gateway returns full history', () => {
     const page = normalizeGatewayHistoryResult(
@@ -35,6 +54,54 @@ describe('chat history pagination', () => {
     expect(previousPage.messages.map((message) => message.id)).toEqual(
       Array.from({ length: 30 }, (_, index) => `m-${index + 61}`),
     );
+    expect(previousPage.hasMore).toBe(true);
+  });
+
+  it('loads complete turns when turnLimit is provided', () => {
+    const page = normalizeGatewayHistoryResult(
+      { messages: makeUnevenTurns() },
+      { sessionKey: 'agent:main:main', limit: 1000, turnLimit: 5 },
+    );
+
+    expect(page.messages.map((message) => message.id)).toEqual([
+      'u-2',
+      'a-2-1',
+      'u-3',
+      'a-3-1',
+      'a-3-2',
+      'a-3-3',
+      'u-4',
+      'a-4-1',
+      'u-5',
+      'a-5-1',
+      'u-6',
+      'a-6-1',
+      'a-6-2',
+    ]);
+    expect(page.cursor).toBe('4:u-2');
+    expect(page.hasMore).toBe(true);
+  });
+
+  it('loads complete turns before a turn cursor', () => {
+    const firstPage = normalizeGatewayHistoryResult(
+      { messages: makeUnevenTurns() },
+      { sessionKey: 'agent:main:main', limit: 1000, turnLimit: 3 },
+    );
+    const previousPage = normalizeGatewayHistoryResult(
+      { messages: makeUnevenTurns() },
+      { sessionKey: 'agent:main:main', limit: 1000, turnLimit: 2, cursor: firstPage.cursor, direction: 'before' },
+    );
+
+    expect(firstPage.messages[0]?.id).toBe('u-4');
+    expect(previousPage.messages.map((message) => message.id)).toEqual([
+      'u-2',
+      'a-2-1',
+      'u-3',
+      'a-3-1',
+      'a-3-2',
+      'a-3-3',
+    ]);
+    expect(previousPage.cursor).toBe('4:u-2');
     expect(previousPage.hasMore).toBe(true);
   });
 

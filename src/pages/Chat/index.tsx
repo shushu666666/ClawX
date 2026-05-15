@@ -10,7 +10,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useChatStore, type AttachedFileMeta, type ChatMessageDispatchOptions, type RawMessage } from '@/stores/chat';
 import { useGatewayStore } from '@/stores/gateway';
 import { useAgentsStore } from '@/stores/agents';
-import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { ChatMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
 import { ChatToolbarV2 } from './ChatToolbarV2';
@@ -19,8 +18,7 @@ import { ChatTranscriptList } from './ChatTranscriptList';
 import { useTranslation } from 'react-i18next';
 import { hostApiFetch } from '@/lib/host-api';
 import { cn } from '@/lib/utils';
-import { useMinLoading } from '@/hooks/use-min-loading';
-import { useSettingsStore } from '@/stores/settings';
+import { FORCED_ASSISTANT_MESSAGE_STYLE, useSettingsStore } from '@/stores/settings';
 import { isSessionRunning } from '@/stores/chat/session-running';
 import { LibreOfficeDownloadDialog, type LibreOfficeRuntimeStatusPayload } from './LibreOfficeDownloadDialog';
 import { toast } from 'sonner';
@@ -108,7 +106,7 @@ export function Chat() {
   const showThinking = useChatStore((s) => s.showThinking);
   const chatProcessDisplayMode = useSettingsStore((s) => s.chatProcessDisplayMode);
   const hideInternalRoutineProcesses = useSettingsStore((s) => s.hideInternalRoutineProcesses);
-  const assistantMessageStyle = useSettingsStore((s) => s.assistantMessageStyle);
+  const assistantMessageStyle = FORCED_ASSISTANT_MESSAGE_STYLE;
   const sidebarCollapsed = useSettingsStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useSettingsStore((s) => s.setSidebarCollapsed);
   const sessionRunningState = useChatStore((s) => s.sessionRunningState);
@@ -181,7 +179,6 @@ export function Chat() {
   const sessionBannerIsWarning = sessionBanner?.tone !== 'info';
   const showQueuedMessageCard = queuedMessageCount > 0 && (!isGatewayRunning || sending);
   const canSendQueuedDraftNow = isGatewayRunning && !sending;
-  const minLoading = useMinLoading(loading && safeMessages.length > 0);
   const restoreAutoCollapsedSidebar = useCallback(() => {
     if (!previewAutoCollapsedSidebarRef.current) {
       return;
@@ -375,11 +372,13 @@ export function Chat() {
     // after the user detaches from the latest output to read older content.
     disableOverflowAnchor,
     horizontalOffsetPx: contentColumnHorizontalOffsetPx,
+    loadingMoreHistory,
+    loadingMoreHistoryLabel: isZh ? '正在加载更早的会话' : 'Loading earlier messages',
     scrollbarGutter: 'stable both-edges',
     setScrollElement: setScrollContainerNode,
     topInsetPx: chatToolbarTopInsetPx,
     contentColumnMeasureRef: chatContentColumnRef,
-  }), [chatToolbarTopInsetPx, contentColumnHorizontalOffsetPx, disableOverflowAnchor, setScrollContainerNode]);
+  }), [chatToolbarTopInsetPx, contentColumnHorizontalOffsetPx, disableOverflowAnchor, isZh, loadingMoreHistory, setScrollContainerNode]);
 
   // 根据顶栏中间留白与正文列相对宽度，切换是否绘制顶栏「框」样式（缩放/分栏时自动更新）
   useLayoutEffect(() => {
@@ -957,15 +956,6 @@ export function Chat() {
         shellPaddingLeftPx={composerShellPadding.left}
         shellPaddingRightPx={composerShellPadding.right}
       />
-
-      {/* Transparent loading overlay */}
-      {minLoading && !sending && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/20 backdrop-blur-[1px] rounded-xl pointer-events-auto">
-          <div className="bg-background shadow-lg rounded-full p-2.5 border border-border">
-            <LoadingSpinner size="md" />
-          </div>
-        </div>
-      )}
 
         </div>
 

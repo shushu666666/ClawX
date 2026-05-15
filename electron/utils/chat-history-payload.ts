@@ -4,6 +4,7 @@ const LARGE_INLINE_STRING_CHARS = 32 * 1024;
 
 export const CHAT_HISTORY_DEFAULT_LIMIT = 30;
 export const CHAT_HISTORY_MAX_LIMIT = 1_000;
+export const CHAT_HISTORY_DEFAULT_TURN_LIMIT = 5;
 export const CHAT_HISTORY_PAYLOAD_MAX_BYTES = HISTORY_PAYLOAD_MAX_BYTES;
 
 export type ChatHistoryDirection = 'tail' | 'before';
@@ -18,6 +19,7 @@ export type ChatHistoryPage = {
 export type ChatHistoryRequest = {
   sessionKey?: string;
   limit?: number;
+  turnLimit?: number;
   cursor?: string | null;
   direction?: ChatHistoryDirection;
 };
@@ -27,6 +29,14 @@ export function normalizeChatHistoryLimit(value: unknown): number {
     ? Math.trunc(value)
     : CHAT_HISTORY_DEFAULT_LIMIT;
   return Math.min(Math.max(requested, 1), CHAT_HISTORY_MAX_LIMIT);
+}
+
+export function normalizeChatHistoryTurnLimit(value: unknown): number | null {
+  if (value == null) return null;
+  const requested = typeof value === 'number' && Number.isFinite(value)
+    ? Math.trunc(value)
+    : CHAT_HISTORY_DEFAULT_TURN_LIMIT;
+  return Math.min(Math.max(requested, 1), 50);
 }
 
 export function buildHistoryCursor(message: Record<string, unknown>): string {
@@ -225,6 +235,59 @@ export function paginateHistoryMessages(
   };
 }
 
+function isUserHistoryMessage(message: Record<string, unknown> | undefined): boolean {
+  return message?.role === 'user';
+}
+
+export function paginateHistoryTurns(
+  allMessages: Array<Record<string, unknown>>,
+  request: ChatHistoryRequest,
+  thinkingLevel: string | null,
+): ChatHistoryPage {
+  const turnLimit = normalizeChatHistoryTurnLimit(request.turnLimit);
+  if (turnLimit == null) {
+    return paginateHistoryMessages(allMessages, request, thinkingLevel);
+  }
+
+  const cursor = typeof request.cursor === 'string' && request.cursor.length > 0 ? request.cursor : null;
+  const direction = request.direction === 'before' ? 'before' : 'tail';
+  const cursorTarget = cursor ? parseHistoryCursor(cursor) : null;
+
+  let endExclusive = allMessages.length;
+  if (cursorTarget && direction === 'before') {
+    const cursorIndex = allMessages.findIndex((message) => {
+      const ts = typeof message.timestamp === 'number' ? message.timestamp : 0;
+      const id = typeof message.id === 'string' ? message.id : '';
+      return ts === cursorTarget.timestamp && id === cursorTarget.id;
+    });
+    if (cursorIndex >= 0) {
+      endExclusive = cursorIndex;
+    }
+  }
+
+  const userIndexes: number[] = [];
+  for (let index = 0; index < endExclusive; index += 1) {
+    if (isUserHistoryMessage(allMessages[index])) {
+      userIndexes.push(index);
+    }
+  }
+
+  if (userIndexes.length === 0) {
+    return paginateHistoryMessages(allMessages.slice(0, endExclusive), { ...request, cursor: null }, thinkingLevel);
+  }
+
+  const startUserCursor = Math.max(0, userIndexes.length - turnLimit);
+  const start = userIndexes[startUserCursor];
+  const messages = allMessages.slice(start, endExclusive);
+
+  return {
+    messages,
+    thinkingLevel,
+    cursor: messages.length > 0 ? buildHistoryCursor(messages[0]) : null,
+    hasMore: start > 0,
+  };
+}
+
 export function normalizeGatewayHistoryResult(
   result: unknown,
   request: ChatHistoryRequest,
@@ -243,6 +306,13 @@ export function normalizeGatewayHistoryResult(
   const gatewayProvidedPaging = 'cursor' in data || 'hasMore' in data;
 
   if (gatewayProvidedPaging) {
+    if (request.turnLimit != null) {
+      const page = paginateHistoryTurns(rawMessages, { ...request, cursor: null }, thinkingLevel);
+      return {
+        ...page,
+        hasMore: gatewayHasMore || page.hasMore,
+      };
+    }
     return {
       messages: rawMessages,
       thinkingLevel,
@@ -251,5 +321,7 @@ export function normalizeGatewayHistoryResult(
     };
   }
 
-  return paginateHistoryMessages(rawMessages, request, thinkingLevel);
+  return request.turnLimit != null
+    ? paginateHistoryTurns(rawMessages, request, thinkingLevel)
+    : paginateHistoryMessages(rawMessages, request, thinkingLevel);
 }
