@@ -2,9 +2,9 @@
  * Auto-Updater Module
  * Handles automatic application updates using electron-updater
  *
- * Update providers are configured in electron-builder.yml (OSS primary, GitHub fallback).
- * For prerelease channels (alpha, beta), the feed URL is overridden at runtime
- * to point at the channel-specific OSS directory (e.g. /alpha/, /beta/).
+ * Update providers are configured in electron-builder.yml.
+ * We also override the feed URL at runtime so packaged apps always use the
+ * same COS base path as the build config.
  */
 import type { UpdateInfo, ProgressInfo, UpdateDownloadedEvent } from 'electron-updater';
 import { BrowserWindow, app, ipcMain } from 'electron';
@@ -12,8 +12,8 @@ import { logger } from '../utils/logger';
 import { EventEmitter } from 'events';
 import { setQuitting } from './app-state';
 
-/** Base CDN URL (without trailing channel path) */
-const OSS_BASE_URL = 'https://deep-ai-worker-1253696187.cos.ap-guangzhou.myqcloud.com/deepclaw';
+/** Base CDN URL for updater manifests and artifacts. */
+const OSS_BASE_URL = 'https://deep-ai-worker-1253696187.cos.ap-guangzhou.myqcloud.com/latest';
 const DEV_UPDATE_CHECK_MESSAGE = 'Update check skipped (dev mode - app is not packaged)';
 
 type ElectronUpdaterModule = typeof import('electron-updater');
@@ -118,8 +118,8 @@ export class AppUpdater extends EventEmitter {
       return;
     }
 
-    // Override feed URL for prerelease channels so that
-    // alpha -> /alpha/alpha-mac.yml, beta -> /beta/beta-mac.yml, etc.
+    // Keep the runtime updater feed aligned with electron-builder.yml while
+    // still letting electron-updater choose channel-specific manifest names.
     const version = app.getVersion();
     const channel = detectChannel(version);
     const feedUrl = OSS_BASE_URL;
