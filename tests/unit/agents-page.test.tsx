@@ -5,11 +5,11 @@ import { Agents } from '../../src/pages/Agents/index';
 
 const navigateMock = vi.fn();
 const hostApiFetchMock = vi.fn();
-const subscribeHostEventMock = vi.fn();
 const fetchAgentsMock = vi.fn();
 const updateAgentMock = vi.fn();
 const updateAgentModelMock = vi.fn();
-const updateAgentStudioMock = vi.fn();
+const updateAgentSkillsMock = vi.fn();
+const updateAgentDetailsMock = vi.fn();
 const deleteAgentMock = vi.fn();
 const refreshProviderSnapshotMock = vi.fn();
 const fetchSkillsMock = vi.fn();
@@ -24,6 +24,7 @@ const { gatewayState, agentsState, providersState, skillsState } = vi.hoisted(()
     defaultModelRef: null as string | null,
     loading: false,
     error: null as string | null,
+    configuredChannelTypes: [] as string[],
   },
   providersState: {
     accounts: [] as Array<Record<string, unknown>>,
@@ -61,7 +62,8 @@ vi.mock('@/stores/agents', () => ({
     fetchAgents: typeof fetchAgentsMock;
     updateAgent: typeof updateAgentMock;
     updateAgentModel: typeof updateAgentModelMock;
-    updateAgentStudio: typeof updateAgentStudioMock;
+    updateAgentSkills: typeof updateAgentSkillsMock;
+    updateAgentDetails: typeof updateAgentDetailsMock;
     createAgent: ReturnType<typeof vi.fn>;
     deleteAgent: typeof deleteAgentMock;
   }) => unknown) => {
@@ -70,7 +72,8 @@ vi.mock('@/stores/agents', () => ({
       fetchAgents: fetchAgentsMock,
       updateAgent: updateAgentMock,
       updateAgentModel: updateAgentModelMock,
-      updateAgentStudio: updateAgentStudioMock,
+      updateAgentSkills: updateAgentSkillsMock,
+      updateAgentDetails: updateAgentDetailsMock,
       createAgent: vi.fn(),
       deleteAgent: deleteAgentMock,
     };
@@ -92,10 +95,6 @@ vi.mock('@/stores/providers', () => ({
 
 vi.mock('@/lib/host-api', () => ({
   hostApiFetch: (...args: unknown[]) => hostApiFetchMock(...args),
-}));
-
-vi.mock('@/lib/host-events', () => ({
-  subscribeHostEvent: (...args: unknown[]) => subscribeHostEventMock(...args),
 }));
 
 vi.mock('react-i18next', async (importOriginal) => {
@@ -126,7 +125,13 @@ vi.mock('sonner', () => ({
   },
 }));
 
-describe('Agents page status refresh', () => {
+function selectDialogTab(dialog: HTMLElement, name: string) {
+  const tab = within(dialog).getByRole('tab', { name });
+  fireEvent.mouseDown(tab);
+  fireEvent.click(tab);
+}
+
+describe('Agents page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     gatewayState.status = { state: 'running', port: 18789 };
@@ -140,80 +145,65 @@ describe('Agents page status refresh', () => {
     fetchAgentsMock.mockResolvedValue(undefined);
     updateAgentMock.mockResolvedValue(undefined);
     updateAgentModelMock.mockResolvedValue(undefined);
-    updateAgentStudioMock.mockResolvedValue(undefined);
+    updateAgentSkillsMock.mockResolvedValue(undefined);
+    updateAgentDetailsMock.mockResolvedValue(undefined);
     deleteAgentMock.mockResolvedValue(undefined);
     refreshProviderSnapshotMock.mockResolvedValue(undefined);
     fetchSkillsMock.mockResolvedValue(undefined);
     gatewayRpcMock.mockResolvedValue({ sessions: [] });
     navigateMock.mockReset();
-    hostApiFetchMock.mockResolvedValue({
-      success: true,
-      channels: [],
-    });
-  });
-
-  it('refetches channel accounts when gateway channel-status events arrive', async () => {
-    let channelStatusHandler: (() => void) | undefined;
-    subscribeHostEventMock.mockImplementation((eventName: string, handler: () => void) => {
-      if (eventName === 'gateway:channel-status') {
-        channelStatusHandler = handler;
+    hostApiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/skills?agentId=')) {
+        return skillsState.skills;
       }
-      return vi.fn();
-    });
-
-    render(<Agents />);
-
-    await waitFor(() => {
-      expect(fetchAgentsMock).toHaveBeenCalledTimes(1);
-      expect(hostApiFetchMock).toHaveBeenCalledWith('/api/channels/accounts');
-    });
-    expect(subscribeHostEventMock).toHaveBeenCalledWith('gateway:channel-status', expect.any(Function));
-
-    await act(async () => {
-      channelStatusHandler?.();
-    });
-
-    await waitFor(() => {
-      const channelFetchCalls = hostApiFetchMock.mock.calls.filter(([path]) => path === '/api/channels/accounts');
-      expect(channelFetchCalls).toHaveLength(2);
-    });
-  });
-
-  it('refetches channel accounts when the gateway transitions to running after mount', async () => {
-    gatewayState.status = { state: 'starting', port: 18789 };
-
-    const { rerender } = render(<Agents />);
-
-    await waitFor(() => {
-      expect(fetchAgentsMock).toHaveBeenCalledTimes(1);
-      expect(hostApiFetchMock).toHaveBeenCalledWith('/api/channels/accounts');
-    });
-
-    gatewayState.status = { state: 'running', port: 18789 };
-    await act(async () => {
-      rerender(<Agents />);
-    });
-
-    await waitFor(() => {
-      const channelFetchCalls = hostApiFetchMock.mock.calls.filter(([path]) => path === '/api/channels/accounts');
-      expect(channelFetchCalls).toHaveLength(2);
+      if (path.startsWith('/api/agents/') && path.includes('/prompt-files/')) {
+        return { content: 'prompt file content' };
+      }
+      if (path === '/api/sessions/list') {
+        return {
+          success: true,
+          sessions: [
+            {
+              key: 'agent:main:desk',
+              label: 'Desk session',
+              preview: 'Last reply preview',
+              updatedAt: '2026-05-15T10:00:00.000Z',
+              model: 'openai/gpt-5',
+            },
+            {
+              key: 'agent:other:desk',
+              label: 'Other session',
+            },
+          ],
+        };
+      }
+      if (path === '/api/agents') {
+        return {
+          agents: agentsState.agents,
+          defaultAgentId: agentsState.agents.find((agent) => agent.isDefault)?.id || 'main',
+          defaultModelRef: agentsState.defaultModelRef,
+          configuredChannelTypes: agentsState.configuredChannelTypes,
+          channelOwners: {},
+          channelAccountOwners: {},
+        };
+      }
+      throw new Error(`Unexpected host API call: ${path}`);
     });
   });
 
-  it('uses "Use default model" as form fill only and disables it when already default', async () => {
+  it('shows default model as a selectable model option in the detail dialog', async () => {
     agentsState.agents = [
       {
         id: 'main',
         name: 'Main',
         isDefault: true,
-        modelDisplay: 'claude-opus-4.6',
         modelRef: 'openrouter/anthropic/claude-opus-4.6',
-        overrideModelRef: null,
-        inheritedModel: true,
+        modelSource: 'default',
         workspace: '~/.openclaw/workspace',
-        agentDir: '~/.openclaw/agents/main/agent',
         mainSessionKey: 'agent:main:desk',
         channelTypes: [],
+        skills: null,
+        skillsSource: 'none',
       },
     ];
     agentsState.defaultModelRef = 'openrouter/anthropic/claude-opus-4.6';
@@ -242,23 +232,24 @@ describe('Agents page status refresh', () => {
     });
 
     fireEvent.click(screen.getByTitle('settings'));
-    fireEvent.click(screen.getByTestId('agent-model-summary-card'));
 
-    const useDefaultButton = await screen.findByRole('button', { name: 'settingsDialog.useDefaultModel' });
-    const modelIdInput = screen.getByLabelText('settingsDialog.modelIdLabel');
-    const saveButton = screen.getAllByRole('button', { name: 'common:actions.save' }).at(-1);
+    const dialog = await screen.findByTestId('agent-detail-dialog');
+    expect(within(dialog).getByRole('tab', { name: 'settingsDialog.tabs.overview' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: 'settingsDialog.tabs.skills' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: 'settingsDialog.tabs.workflow' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: 'settingsDialog.tabs.runtime' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: 'settingsDialog.tabs.channels' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('tab', { name: 'settingsDialog.tabs.settings' })).not.toBeInTheDocument();
+    expect(within(dialog).getByText('settingsDialog.agentIdLabel')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('settingsDialog.overview.skills').length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText('settingsDialog.overview.channels').length).toBeGreaterThan(0);
+    expect(within(dialog).getByTestId('agent-model-select')).toHaveTextContent('settingsDialog.defaultModelOption');
+    fireEvent.click(within(dialog).getByTestId('agent-detail-save-button'));
 
-    expect(useDefaultButton).toBeDisabled();
-
-    fireEvent.change(modelIdInput, { target: { value: 'anthropic/claude-sonnet-4.5' } });
-    expect(useDefaultButton).toBeEnabled();
-    expect(saveButton).toBeEnabled();
-
-    fireEvent.click(useDefaultButton);
-
-    expect(updateAgentModelMock).not.toHaveBeenCalled();
-    expect((modelIdInput as HTMLInputElement).value).toBe('anthropic/claude-opus-4.6');
-    expect(useDefaultButton).toBeDisabled();
+    await waitFor(() => {
+      expect(screen.queryByTestId('agent-detail-dialog')).not.toBeInTheDocument();
+    });
+    expect(updateAgentDetailsMock).not.toHaveBeenCalled();
   });
 
   it('allows deleting a non-default role from its card actions', async () => {
@@ -267,14 +258,13 @@ describe('Agents page status refresh', () => {
         id: 'writer',
         name: 'Writer',
         isDefault: false,
-        modelDisplay: 'gpt-5',
         modelRef: 'openai/gpt-5',
-        overrideModelRef: null,
-        inheritedModel: true,
+        modelSource: 'agent',
         workspace: '~/.openclaw/workspace-writer',
-        agentDir: '~/.openclaw/agents/writer/agent',
         mainSessionKey: 'agent:writer:main',
         channelTypes: [],
+        skills: null,
+        skillsSource: 'none',
       },
     ];
 
@@ -294,25 +284,23 @@ describe('Agents page status refresh', () => {
     fireEvent.click(within(dialog).getAllByRole('button')[1]);
 
     await waitFor(() => {
-      expect(deleteAgentMock).toHaveBeenCalledWith('writer');
+      expect(deleteAgentMock).toHaveBeenCalledWith('writer', { skipImpactConfirm: true });
     });
   });
 
-  it('keeps the agent skills search visible and lets assigned globally disabled skills be removed', async () => {
+  it('lets assigned globally disabled skills be removed from the detail dialog', async () => {
     agentsState.agents = [
       {
         id: 'main',
         name: 'Main',
         isDefault: true,
-        modelDisplay: 'gpt-5',
         modelRef: 'openai/gpt-5',
-        overrideModelRef: null,
-        inheritedModel: true,
+        modelSource: 'agent',
         workspace: '~/.openclaw/workspace',
-        agentDir: '~/.openclaw/agents/main/agent',
         mainSessionKey: 'agent:main:main',
         channelTypes: [],
-        skillIds: ['disabled-assigned'],
+        skills: ['disabled-assigned'],
+        skillsSource: 'agent',
       },
     ];
     skillsState.skills = [
@@ -349,40 +337,174 @@ describe('Agents page status refresh', () => {
     });
 
     fireEvent.click(screen.getByTitle('settings'));
-    const settingsDialog = await screen.findByTestId('agent-settings-dialog');
-    const skillsTab = within(settingsDialog).getByText('settingsDialog.tabs.skills');
-    fireEvent.mouseDown(skillsTab, { button: 0 });
-    fireEvent.click(skillsTab);
+    const settingsDialog = await screen.findByTestId('agent-detail-dialog');
+    selectDialogTab(settingsDialog, 'settingsDialog.tabs.skills');
+    expect(within(settingsDialog).queryByLabelText('settingsDialog.profileTypeLabel')).not.toBeInTheDocument();
+    expect(screen.queryByText('Disabled Unassigned')).not.toBeInTheDocument();
+    expect(screen.getByText('Disabled Assigned')).toBeInTheDocument();
+    expect(screen.getByText('settingsDialog.skillAssigned')).toBeInTheDocument();
+    expect(screen.getByText('settingsDialog.skillDisabled')).toBeInTheDocument();
 
-    expect(await screen.findByTestId('agent-skill-search-input')).toBeVisible();
-
-    const enabledCard = screen.getByTestId('agent-skill-list-item-enabled-skill');
-    const disabledAssignedCard = screen.getByTestId('agent-skill-list-item-disabled-assigned');
-    const disabledUnassignedCard = screen.getByTestId('agent-skill-list-item-disabled-unassigned');
-
-    expect(
-      enabledCard.compareDocumentPosition(disabledAssignedCard) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      disabledAssignedCard.compareDocumentPosition(disabledUnassignedCard) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    expect(within(disabledAssignedCard).getByText('settingsDialog.skillAssigned')).toBeInTheDocument();
-    expect(within(disabledAssignedCard).getByText('settingsDialog.skillDisabled')).toBeInTheDocument();
-    expect(within(disabledAssignedCard).getByText('settingsDialog.skillDisabledAssignedHint')).toBeInTheDocument();
-    expect(within(disabledUnassignedCard).getByRole('switch')).toBeDisabled();
-
-    fireEvent.click(within(disabledAssignedCard).getByRole('switch'));
-    fireEvent.click(screen.getByRole('button', { name: 'settingsDialog.saveStudio' }));
+    const disabledAssignedItem = within(settingsDialog).getByTestId('agent-skill-list-item-disabled-assigned');
+    fireEvent.click(within(disabledAssignedItem).getByRole('switch'));
+    fireEvent.click(within(settingsDialog).getByTestId('agent-detail-save-button'));
 
     await waitFor(() => {
-      expect(updateAgentStudioMock).toHaveBeenCalledWith('main', expect.objectContaining({
-        skillIds: [],
+      expect(updateAgentDetailsMock).toHaveBeenCalledWith('main', expect.objectContaining({
+        skills: [],
       }));
     });
+  });
+
+  it('saves custom skill assignments with OpenClaw runtime skill names', async () => {
+    agentsState.agents = [
+      {
+        id: 'main',
+        name: 'Main',
+        isDefault: true,
+        modelRef: 'openai/gpt-5',
+        modelSource: 'agent',
+        workspace: '~/.openclaw/workspace',
+        mainSessionKey: 'agent:main:main',
+        channelTypes: [],
+        skills: ['desearch-web-search'],
+        skillsSource: 'agent',
+      },
+    ];
+    skillsState.skills = [
+      {
+        id: 'desearch-web-search',
+        name: 'web-search',
+        description: 'Search the web',
+        enabled: true,
+        ready: true,
+        version: '1.0.0',
+      },
+    ];
+
+    render(<Agents />);
 
     await waitFor(() => {
-      expect(screen.queryByTestId('agent-settings-dialog')).not.toBeInTheDocument();
+      expect(fetchAgentsMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByTitle('settings'));
+    const settingsDialog = await screen.findByTestId('agent-detail-dialog');
+    selectDialogTab(settingsDialog, 'settingsDialog.tabs.skills');
+    expect(within(settingsDialog).getByText('web-search')).toBeInTheDocument();
+
+    fireEvent.click(within(settingsDialog).getByTestId('agent-detail-save-button'));
+
+    await waitFor(() => {
+      expect(updateAgentDetailsMock).toHaveBeenCalledWith('main', expect.objectContaining({
+        skills: ['web-search'],
+      }));
+    });
+  });
+
+  it('hides unavailable skills in the old skill list and shows old channel/runtime tabs', async () => {
+    agentsState.agents = [
+      {
+        id: 'main',
+        name: 'Main',
+        isDefault: true,
+        modelRef: 'openai/gpt-5',
+        modelSource: 'agent',
+        workspace: '~/.openclaw/workspace',
+        mainSessionKey: 'agent:main:main',
+        channelTypes: ['telegram'],
+        skills: [],
+        skillsSource: 'agent',
+      },
+    ];
+    skillsState.skills = [
+      {
+        id: 'enabled-skill',
+        name: 'Enabled Skill',
+        description: 'Available globally',
+        enabled: true,
+        ready: true,
+        version: '1.0.0',
+      },
+      {
+        id: 'disabled-unassigned',
+        name: 'Disabled Unassigned',
+        description: 'Unavailable globally',
+        enabled: false,
+        ready: true,
+        version: '1.0.0',
+      },
+    ];
+
+    render(<Agents />);
+
+    await waitFor(() => {
+      expect(fetchAgentsMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByTitle('settings'));
+    const settingsDialog = await screen.findByTestId('agent-detail-dialog');
+    selectDialogTab(settingsDialog, 'settingsDialog.tabs.skills');
+
+    expect(within(settingsDialog).getByText('Enabled Skill')).toBeInTheDocument();
+    expect(screen.queryByText('Disabled Unassigned')).not.toBeInTheDocument();
+
+    selectDialogTab(settingsDialog, 'settingsDialog.tabs.channels');
+    expect(within(settingsDialog).getByText('Telegram')).toBeInTheDocument();
+    expect(within(settingsDialog).getByText('telegram')).toBeInTheDocument();
+    selectDialogTab(settingsDialog, 'settingsDialog.tabs.runtime');
+    expect(within(settingsDialog).getByText('settingsDialog.runtimeTitle')).toBeInTheDocument();
+    expect(within(settingsDialog).getByText('Desk session')).toBeInTheDocument();
+    expect(within(settingsDialog).getByText('Last reply preview')).toBeInTheDocument();
+    expect(within(settingsDialog).queryByText('Other session')).not.toBeInTheDocument();
+  });
+
+  it('confirms before overwriting externally changed edited fields', async () => {
+    agentsState.agents = [
+      {
+        id: 'main',
+        name: 'Main',
+        isDefault: true,
+        modelRef: 'openai/gpt-5',
+        modelSource: 'agent',
+        workspace: '~/.openclaw/workspace',
+        mainSessionKey: 'agent:main:main',
+        channelTypes: [],
+        skills: null,
+        skillsSource: 'none',
+      },
+    ];
+
+    render(<Agents />);
+
+    await waitFor(() => {
+      expect(fetchAgentsMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByTitle('settings'));
+    const settingsDialog = await screen.findByTestId('agent-detail-dialog');
+    fireEvent.change(within(settingsDialog).getByTestId('agent-name-input'), {
+      target: { value: 'Local edit' },
+    });
+
+    agentsState.agents = [
+      {
+        ...agentsState.agents[0],
+        name: 'External edit',
+      },
+    ];
+
+    fireEvent.click(within(settingsDialog).getByTestId('agent-detail-save-button'));
+
+    expect(await screen.findByText('settingsDialog.conflictTitle')).toBeInTheDocument();
+    expect(updateAgentDetailsMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('settingsDialog.conflictOverwrite'));
+
+    await waitFor(() => {
+      expect(updateAgentDetailsMock).toHaveBeenCalledWith('main', expect.objectContaining({
+        name: 'Local edit',
+      }));
     });
   });
 
@@ -392,14 +514,13 @@ describe('Agents page status refresh', () => {
         id: 'main',
         name: 'Main',
         isDefault: true,
-        modelDisplay: 'gpt-5',
         modelRef: 'openai/gpt-5',
-        overrideModelRef: null,
-        inheritedModel: true,
+        modelSource: 'agent',
         workspace: '~/.openclaw/workspace',
-        agentDir: '~/.openclaw/agents/main/agent',
         mainSessionKey: 'agent:main:main',
         channelTypes: [],
+        skills: null,
+        skillsSource: 'none',
       },
     ];
 
@@ -420,7 +541,6 @@ describe('Agents page status refresh', () => {
     agentsState.loading = true;
     fetchAgentsMock.mockImplementation(() => new Promise(() => {}));
     refreshProviderSnapshotMock.mockImplementation(() => new Promise(() => {}));
-    hostApiFetchMock.mockImplementation(() => new Promise(() => {}));
 
     const { container } = render(<Agents />);
 

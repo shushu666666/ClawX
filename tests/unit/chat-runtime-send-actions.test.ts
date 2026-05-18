@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invokeIpcMock = vi.fn();
-const buildAgentExecutionMetadataMock = vi.fn(() => null);
 const appendAssistantMessage = vi.fn((messages, message) => [...messages, message]);
 const clearErrorRecoveryTimer = vi.fn();
 const clearHistoryPoll = vi.fn();
@@ -25,10 +24,6 @@ const upsertImageCacheEntry = vi.fn();
 
 vi.mock('@/lib/api-client', () => ({
   invokeIpc: (...args: unknown[]) => invokeIpcMock(...args),
-}));
-
-vi.mock('@/lib/agent-execution-context', () => ({
-  buildAgentExecutionMetadata: (...args: unknown[]) => buildAgentExecutionMetadataMock(...args),
 }));
 
 vi.mock('@/stores/agents', () => ({

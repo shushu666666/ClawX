@@ -1,13 +1,12 @@
-import { access, copyFile, mkdir, readFile, readdir, rm, writeFile } from 'fs/promises';
+import { access, copyFile, mkdir, readdir, readFile, rm, writeFile } from 'fs/promises';
 import { constants } from 'fs';
 import { join, normalize } from 'path';
+import { randomBytes } from 'crypto';
 import { deleteAgentChannelAccounts, listConfiguredChannels, readOpenClawConfig, writeOpenClawConfig } from './channel-config';
 import { withConfigLock } from './config-mutex';
-import { expandPath, getDataDir, getOpenClawConfigDir } from './paths';
+import { expandPath, getOpenClawConfigDir } from './paths';
 import * as logger from './logger';
 import { toUiChannelType } from './channel-alias';
-import { mergeClawXSection } from './openclaw-workspace';
-import { buildSharedExecutionPlaybook } from '../../shared/agent-execution';
 
 const MAIN_AGENT_ID = 'main';
 const MAIN_AGENT_NAME = 'Main Role';
@@ -22,12 +21,16 @@ const AGENT_BOOTSTRAP_FILES = [
   'HEARTBEAT.md',
   'BOOT.md',
 ];
+const AGENT_EDITABLE_PROMPT_FILES = [
+  'SOUL.md',
+  'AGENTS.md',
+  'IDENTITY.md',
+  'USER.md',
+] as const;
 const AGENT_RUNTIME_FILES = [
   'auth-profiles.json',
   'models.json',
 ];
-const AGENT_STUDIO_CONTEXT_TITLE = '## Deep AI Worker Agent Studio';
-const AGENT_STUDIO_METADATA_FILE = 'agent-studio.json';
 
 interface AgentModelConfig {
   primary?: string;
@@ -37,7 +40,14 @@ interface AgentModelConfig {
 interface AgentDefaultsConfig {
   workspace?: string;
   model?: string | AgentModelConfig;
+  skills?: string[];
   [key: string]: unknown;
+}
+
+interface AgentIdentitySummary {
+  name?: string | null;
+  emoji?: string | null;
+  avatar?: string | null;
 }
 
 interface AgentListEntry extends Record<string, unknown> {
@@ -47,36 +57,13 @@ interface AgentListEntry extends Record<string, unknown> {
   workspace?: string;
   agentDir?: string;
   model?: string | AgentModelConfig;
-  studio?: AgentStudioConfig;
+  skills?: string[];
+  identity?: AgentIdentitySummary;
 }
 
 interface AgentsConfig extends Record<string, unknown> {
   defaults?: AgentDefaultsConfig;
   list?: AgentListEntry[];
-}
-
-interface AgentStudioConfig extends Record<string, unknown> {
-  profileType?: string;
-  description?: string;
-  objective?: string;
-  boundaries?: string;
-  outputContract?: string;
-  skillIds?: string[];
-  workflowSteps?: string[];
-  workflowNodes?: AgentWorkflowNode[];
-  triggerModes?: string[];
-}
-
-interface AgentWorkflowNodeConfig extends Record<string, unknown> {
-  id?: string;
-  type?: string;
-  title?: string;
-  target?: string | null;
-  onFailure?: string;
-  inputSpec?: string | null;
-  outputSpec?: string | null;
-  modelRef?: string | null;
-  code?: string | null;
 }
 
 interface BindingMatch extends Record<string, unknown> {
@@ -112,43 +99,18 @@ interface AgentConfigDocument extends Record<string, unknown> {
   };
 }
 
-interface AgentStudioMetadataDocument extends Record<string, unknown> {
-  agents?: Record<string, AgentStudioConfig>;
-}
-
 export interface AgentSummary {
   id: string;
   name: string;
-  profileType?: 'specialist' | 'executor' | 'coordinator' | null;
   isDefault: boolean;
-  modelDisplay: string;
   modelRef: string | null;
-  overrideModelRef: string | null;
-  inheritedModel: boolean;
+  modelSource: 'agent' | 'default';
   workspace: string;
-  agentDir: string;
   mainSessionKey: string;
   channelTypes: string[];
-  skillIds: string[];
-  workflowSteps: string[];
-  workflowNodes?: AgentWorkflowNode[];
-  triggerModes: string[];
-  description?: string | null;
-  objective?: string | null;
-  boundaries?: string | null;
-  outputContract?: string | null;
-}
-
-export interface AgentWorkflowNode {
-  id: string;
-  type: 'instruction' | 'skill' | 'model' | 'channel' | 'agent';
-  title: string;
-  target?: string | null;
-  onFailure?: 'continue' | 'retry' | 'handoff';
-  inputSpec?: string | null;
-  outputSpec?: string | null;
-  modelRef?: string | null;
-  code?: string | null;
+  skills: string[] | null;
+  skillsSource: 'agent' | 'default' | 'none';
+  identity?: AgentIdentitySummary | null;
 }
 
 export interface AgentsSnapshot {
@@ -160,33 +122,91 @@ export interface AgentsSnapshot {
   channelAccountOwners: Record<string, string>;
 }
 
+export type AgentPromptFileName = typeof AGENT_EDITABLE_PROMPT_FILES[number];
+
+export interface AgentPromptFileSnapshot {
+  agentId: string;
+  name: AgentPromptFileName;
+  workspace: string;
+  content: string;
+  missing: boolean;
+}
+
 type PreparedAgentModelUpdate = {
   agentId: string;
   config: AgentConfigDocument;
   normalizedModelRef: string | null;
   snapshot: AgentsSnapshot;
-  studioByAgentId: Record<string, AgentStudioConfig>;
-  studioStateChanged: boolean;
+};
+
+export type PreparedAgentCreate = {
+  config: AgentConfigDocument;
+  createdAgentId: string;
+  createdAgent: AgentListEntry;
+  inheritWorkspace: boolean;
+  snapshot: AgentsSnapshot;
+};
+
+export type PreparedAgentNameUpdate = {
+  agentId: string;
+  config: AgentConfigDocument;
+  normalizedName: string;
+  snapshot: AgentsSnapshot;
+};
+
+export type PreparedAgentSkillsUpdate = {
+  agentId: string;
+  config: AgentConfigDocument;
+  skills: AgentSkillsUpdate;
+  snapshot: AgentsSnapshot;
+};
+
+export type PreparedAgentDetailsUpdate = {
+  agentId: string;
+  config: AgentConfigDocument;
+  changedKeys: string[];
+  snapshot: AgentsSnapshot;
+};
+
+export type PreparedAgentDelete = {
+  agentId: string;
+  config: AgentConfigDocument;
+  removedEntry: AgentListEntry;
+  ownedLegacyAccounts: Set<string>;
+  snapshot: AgentsSnapshot;
+};
+
+export type PreparedAgentChannelAssignment = {
+  agentId: string;
+  channelType: string;
+  accountId: string;
+  config: AgentConfigDocument;
+  snapshot: AgentsSnapshot;
+};
+
+export type PreparedChannelBindingClear = {
+  channelType: string;
+  accountId?: string;
+  config: AgentConfigDocument;
+  snapshot: AgentsSnapshot;
 };
 
 type AgentModelUpdateOptions = {
   setAsDefault?: boolean;
 };
 
-interface AgentStudioUpdates {
-  profileType?: string | null;
-  description?: string | null;
-  objective?: string | null;
-  boundaries?: string | null;
-  outputContract?: string | null;
-  skillIds?: string[];
-  workflowSteps?: string[];
-  workflowNodes?: AgentWorkflowNode[];
-  triggerModes?: string[];
-}
+type AgentSkillsUpdate = string[] | null;
 
-function getAgentStudioMetadataPath(): string {
-  return join(getDataDir(), AGENT_STUDIO_METADATA_FILE);
+export type AgentDetailsUpdate = {
+  name?: string;
+  identity?: AgentIdentitySummary | null;
+  modelRef?: string | null;
+  setAsDefault?: boolean;
+  skills?: string[] | null;
+};
+
+function cloneConfig(inputConfig: Record<string, unknown>): AgentConfigDocument {
+  return structuredClone(inputConfig ?? {}) as AgentConfigDocument;
 }
 
 function resolveModelRef(model: unknown): string | null {
@@ -199,17 +219,6 @@ function resolveModelRef(model: unknown): string | null {
     if (typeof primary === 'string' && primary.trim()) {
       return primary.trim();
     }
-  }
-
-  return null;
-}
-
-function formatModelLabel(model: unknown): string | null {
-  const modelRef = resolveModelRef(model);
-  if (modelRef) {
-    const trimmed = modelRef;
-    const parts = trimmed.split('/');
-    return parts[parts.length - 1] || trimmed;
   }
 
   return null;
@@ -228,135 +237,28 @@ function normalizeStringList(value: unknown): string[] {
   ));
 }
 
-function normalizeOptionalText(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed || undefined;
+function normalizeOptionalStringList(value: unknown): string[] | null {
+  return Array.isArray(value) ? normalizeStringList(value) : null;
 }
 
-function normalizeProfileType(value: unknown): AgentSummary['profileType'] {
-  if (value === 'specialist' || value === 'executor' || value === 'coordinator') {
-    return value;
-  }
-  return null;
-}
-
-function normalizeWorkflowNodes(value: unknown): AgentWorkflowNode[] {
-  if (!Array.isArray(value)) return [];
-  const normalized: AgentWorkflowNode[] = [];
-  for (const [index, item] of value.entries()) {
-    if (!item || typeof item !== 'object') continue;
-    const source = item as AgentWorkflowNodeConfig;
-    const type = typeof source.type === 'string' ? source.type.trim() : '';
-    const normalizedType = ['instruction', 'skill', 'model', 'channel', 'agent'].includes(type)
-      ? type as AgentWorkflowNode['type']
-      : 'instruction';
-    const title = typeof source.title === 'string' ? source.title.trim() : '';
-    if (!title) continue;
-    const target = typeof source.target === 'string' ? source.target.trim() : '';
-    const onFailure = typeof source.onFailure === 'string' ? source.onFailure.trim() : '';
-    const inputSpec = typeof source.inputSpec === 'string' ? source.inputSpec.trim() : '';
-    const outputSpec = typeof source.outputSpec === 'string' ? source.outputSpec.trim() : '';
-    const modelRef = typeof source.modelRef === 'string' ? source.modelRef.trim() : '';
-    const code = typeof source.code === 'string' ? source.code.trim() : '';
-    const normalizedOnFailure = ['continue', 'retry', 'handoff'].includes(onFailure)
-      ? onFailure as AgentWorkflowNode['onFailure']
-      : 'continue';
-    normalized.push({
-      id: typeof source.id === 'string' && source.id.trim() ? source.id.trim() : `step-${index + 1}`,
-      type: normalizedType,
-      title,
-      ...(target ? { target } : {}),
-      onFailure: normalizedOnFailure,
-      ...(inputSpec ? { inputSpec } : {}),
-      ...(outputSpec ? { outputSpec } : {}),
-      ...(modelRef ? { modelRef } : {}),
-      ...(code ? { code } : {}),
-    });
-  }
-  return normalized;
-}
-
-function summarizeWorkflowNode(node: AgentWorkflowNode): string {
-  const targetSuffix = node.target ? ` · ${node.target}` : '';
-  const modelSuffix = node.modelRef ? ` · model:${node.modelRef}` : '';
-  return `${node.title}${targetSuffix}${modelSuffix}`;
-}
-
-function normalizeAgentStudio(studio: unknown): AgentStudioConfig {
-  const source = studio && typeof studio === 'object' ? studio as AgentStudioConfig : {};
-  const profileType = normalizeProfileType(source.profileType);
-  const description = normalizeOptionalText(source.description);
-  const objective = normalizeOptionalText(source.objective);
-  const boundaries = normalizeOptionalText(source.boundaries);
-  const outputContract = normalizeOptionalText(source.outputContract);
-  const skillIds = normalizeStringList(source.skillIds);
-  const workflowNodes = normalizeWorkflowNodes(source.workflowNodes);
-  const workflowSteps = workflowNodes.length > 0
-    ? workflowNodes.map(summarizeWorkflowNode)
-    : normalizeStringList(source.workflowSteps);
-  const triggerModes = normalizeStringList(source.triggerModes);
+function normalizeAgentIdentity(value: unknown): AgentIdentitySummary | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  const name = typeof source.name === 'string' && source.name.trim() ? source.name.trim() : null;
+  const emoji = typeof source.emoji === 'string' && source.emoji.trim() ? source.emoji.trim() : null;
+  const avatar = typeof source.avatar === 'string' && source.avatar.trim() ? source.avatar.trim() : null;
+  if (!name && !emoji && !avatar) return null;
   return {
-    ...(profileType ? { profileType } : {}),
-    ...(description ? { description } : {}),
-    ...(objective ? { objective } : {}),
-    ...(boundaries ? { boundaries } : {}),
-    ...(outputContract ? { outputContract } : {}),
-    ...(skillIds.length > 0 ? { skillIds } : {}),
-    ...(workflowSteps.length > 0 ? { workflowSteps } : {}),
-    ...(workflowNodes.length > 0 ? { workflowNodes } : {}),
-    ...(triggerModes.length > 0 ? { triggerModes } : {}),
+    ...(name ? { name } : {}),
+    ...(emoji ? { emoji } : {}),
+    ...(avatar ? { avatar } : {}),
   };
-}
-
-async function readAgentStudioMetadata(): Promise<Record<string, AgentStudioConfig>> {
-  try {
-    const raw = await readFile(getAgentStudioMetadataPath(), 'utf-8');
-    const parsed = JSON.parse(raw) as AgentStudioMetadataDocument;
-    const agents = parsed?.agents;
-    if (!agents || typeof agents !== 'object' || Array.isArray(agents)) {
-      return {};
-    }
-
-    return Object.fromEntries(
-      Object.entries(agents)
-        .filter(([agentId]) => typeof agentId === 'string' && agentId.trim())
-        .map(([agentId, studio]) => [agentId, normalizeAgentStudio(studio)])
-        .filter(([, studio]) => Object.keys(studio).length > 0),
-    );
-  } catch {
-    return {};
-  }
-}
-
-async function writeAgentStudioMetadata(studioByAgentId: Record<string, AgentStudioConfig>): Promise<void> {
-  const normalizedEntries = Object.entries(studioByAgentId)
-    .map(([agentId, studio]) => [agentId, normalizeAgentStudio(studio)] as const)
-    .filter(([agentId, studio]) => agentId.trim() && Object.keys(studio).length > 0);
-
-  const filePath = getAgentStudioMetadataPath();
-  await ensureDir(getDataDir());
-
-  if (normalizedEntries.length === 0) {
-    if (await fileExists(filePath)) {
-      await rm(filePath, { force: true });
-    }
-    return;
-  }
-
-  const document: AgentStudioMetadataDocument = {
-    agents: Object.fromEntries(normalizedEntries),
-  };
-  await writeFile(filePath, JSON.stringify(document, null, 2), 'utf-8');
 }
 
 async function resolveAgentStudioState(config: AgentConfigDocument): Promise<{
   config: AgentConfigDocument;
-  studioByAgentId: Record<string, AgentStudioConfig>;
   changed: boolean;
 }> {
-  const storedStudio = await readAgentStudioMetadata();
-  const nextStudioByAgentId: Record<string, AgentStudioConfig> = { ...storedStudio };
   let changed = false;
 
   const agentsConfig = (config.agents && typeof config.agents === 'object'
@@ -364,27 +266,9 @@ async function resolveAgentStudioState(config: AgentConfigDocument): Promise<{
     : undefined);
 
   if (agentsConfig && Array.isArray(agentsConfig.list)) {
-    const seenAgentIds = new Set<string>();
     const nextList = agentsConfig.list.map((entry) => {
       if (!entry || typeof entry !== 'object' || typeof entry.id !== 'string' || !entry.id.trim()) {
         return entry;
-      }
-
-      const agentId = entry.id.trim();
-      seenAgentIds.add(agentId);
-      const legacyStudio = normalizeAgentStudio((entry as AgentListEntry).studio);
-      const sidecarStudio = normalizeAgentStudio(nextStudioByAgentId[agentId]);
-      const effectiveStudio = Object.keys(sidecarStudio).length > 0 ? sidecarStudio : legacyStudio;
-
-      if (Object.keys(effectiveStudio).length > 0) {
-        const normalized = normalizeAgentStudio(effectiveStudio);
-        if (JSON.stringify(sidecarStudio) !== JSON.stringify(normalized)) {
-          nextStudioByAgentId[agentId] = normalized;
-          changed = true;
-        }
-      } else if (agentId in nextStudioByAgentId) {
-        delete nextStudioByAgentId[agentId];
-        changed = true;
       }
 
       if ('studio' in entry) {
@@ -396,13 +280,6 @@ async function resolveAgentStudioState(config: AgentConfigDocument): Promise<{
       return entry;
     });
 
-    for (const agentId of Object.keys(nextStudioByAgentId)) {
-      if (!seenAgentIds.has(agentId)) {
-        delete nextStudioByAgentId[agentId];
-        changed = true;
-      }
-    }
-
     config.agents = {
       ...agentsConfig,
       list: nextList as AgentListEntry[],
@@ -411,23 +288,12 @@ async function resolveAgentStudioState(config: AgentConfigDocument): Promise<{
 
   return {
     config,
-    studioByAgentId: nextStudioByAgentId,
     changed,
   };
 }
 
-function slugifyAgentId(name: string): string {
-  const normalized = name
-    .normalize('NFKD')
-    .replace(/[^\w\s-]/g, '')
-    .toLowerCase()
-    .replace(/[_\s]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-
-  if (!normalized) return 'agent';
-  if (normalized === MAIN_AGENT_ID) return 'agent';
-  return normalized;
+function createAgentIdCandidate(): string {
+  return `a-${randomBytes(4).toString('hex')}`;
 }
 
 async function fileExists(path: string): Promise<boolean> {
@@ -445,150 +311,82 @@ async function ensureDir(path: string): Promise<void> {
   }
 }
 
-function renderAgentStudioContext(agent: AgentSummary): string {
-  const lines: string[] = [
-    AGENT_STUDIO_CONTEXT_TITLE,
-    '',
-    `- Agent ID: ${agent.id}`,
-    `- Agent Name: ${agent.name}`,
-    `- Preferred Model: ${agent.modelRef || 'inherit default model'}`,
-  ];
-
-  if (agent.description?.trim()) {
-    lines.push(`- Role: ${agent.description.trim()}`);
-  }
-  if (agent.profileType) {
-    lines.push(`- Agent Type: ${agent.profileType}`);
-  }
-  if (agent.objective?.trim()) {
-    lines.push(`- Business Goal: ${agent.objective.trim()}`);
-  }
-  if (agent.boundaries?.trim()) {
-    lines.push(`- Guardrails: ${agent.boundaries.trim()}`);
-  }
-  if (agent.outputContract?.trim()) {
-    lines.push(`- Output Contract: ${agent.outputContract.trim()}`);
-  }
-
-  if (agent.channelTypes.length > 0) {
-    lines.push(`- Bound Channels: ${agent.channelTypes.join(', ')}`);
-  }
-
-  if (agent.triggerModes.length > 0) {
-    lines.push(`- Trigger Modes: ${agent.triggerModes.join(', ')}`);
-  }
-
-  if (agent.skillIds.length > 0) {
-    lines.push(`- Enabled Skills: ${agent.skillIds.join(', ')}`);
-  }
-
-  if (agent.workflowNodes && agent.workflowNodes.length > 0) {
-    lines.push('', '### Workflow');
-    for (const [index, node] of agent.workflowNodes.entries()) {
-      const parts = [
-        `${index + 1}.`,
-        `[${node.type}]`,
-        node.title,
-      ];
-      if (node.target) {
-        parts.push(`-> ${node.target}`);
-      }
-      if (node.inputSpec) {
-        parts.push(`| input: ${node.inputSpec}`);
-      }
-      if (node.outputSpec) {
-        parts.push(`| output: ${node.outputSpec}`);
-      }
-      if (node.modelRef) {
-        parts.push(`| model: ${node.modelRef}`);
-      }
-      if (node.onFailure && node.onFailure !== 'continue') {
-        parts.push(`(on failure: ${node.onFailure})`);
-      }
-      lines.push(parts.join(' '));
-      if (node.code) {
-        lines.push('   ```text');
-        lines.push(`   ${node.code}`);
-        lines.push('   ```');
-      }
-    }
-  } else if (agent.workflowSteps.length > 0) {
-    lines.push('', '### Workflow');
-    for (const [index, step] of agent.workflowSteps.entries()) {
-      lines.push(`${index + 1}. ${step}`);
-    }
-  }
-
-  const playbook = buildSharedExecutionPlaybook({
-    id: agent.id,
-    name: agent.name,
-    profileType: agent.profileType,
-    description: agent.description,
-    objective: agent.objective,
-    boundaries: agent.boundaries,
-    outputContract: agent.outputContract,
-    modelRef: agent.modelRef,
-    skillIds: agent.skillIds,
-    triggerModes: agent.triggerModes,
-    workflowNodes: agent.workflowNodes,
-  });
-  if (playbook.length > 0) {
-    lines.push('', '### Execution Playbook');
-    for (const rule of playbook) {
-      lines.push(`- ${rule}`);
-    }
-  }
-
-  lines.push(
-    '',
-    'Use this configuration as the operating context for this agent. Respect the selected skills, preferred model, and workflow when deciding how to act.',
-  );
-
-  return lines.join('\n');
+export function isAgentPromptFileName(value: string): value is AgentPromptFileName {
+  return (AGENT_EDITABLE_PROMPT_FILES as readonly string[]).includes(value);
 }
 
-async function syncAgentWorkspaceStudioContextFromConfig(
-  config: AgentConfigDocument,
-  agentId: string,
-): Promise<void> {
-  const snapshot = await buildSnapshotFromConfig(config);
-  const agent = snapshot.agents.find((entry) => entry.id === agentId);
-  if (!agent) return;
-
-  const workspaceDir = expandPath(agent.workspace);
-  const agentsFilePath = join(workspaceDir, 'AGENTS.md');
-  await ensureDir(workspaceDir);
-
-  const baseContent = await fileExists(agentsFilePath)
-    ? await readFile(agentsFilePath, 'utf-8')
-    : `# ${agent.name}\n\n`;
-
-  const nextContent = mergeClawXSection(baseContent, renderAgentStudioContext(agent));
-  if (nextContent !== baseContent) {
-    await writeFile(agentsFilePath, nextContent, 'utf-8');
-    logger.info('Synced agent studio context into workspace', { agentId, workspaceDir });
+function resolveAgentWorkspacePath(config: AgentConfigDocument, agentId: string): string {
+  const { entries } = normalizeAgentsConfig(config);
+  const entry = entries.find((agentEntry) => agentEntry.id === agentId);
+  if (!entry) {
+    throw new Error(`Agent "${agentId}" not found`);
   }
+  const workspace = entry.workspace || (
+    entry.id === MAIN_AGENT_ID
+      ? getDefaultWorkspacePath(config)
+      : `~/.openclaw/workspace-${entry.id}`
+  );
+  return expandPath(workspace);
+}
+
+export async function readAgentPromptFile(
+  agentId: string,
+  name: AgentPromptFileName,
+): Promise<AgentPromptFileSnapshot> {
+  const config = await readOpenClawConfig() as AgentConfigDocument;
+  const workspace = resolveAgentWorkspacePath(config, agentId);
+  const filePath = join(workspace, name);
+  try {
+    return {
+      agentId,
+      name,
+      workspace,
+      content: await readFile(filePath, 'utf8'),
+      missing: false,
+    };
+  } catch (error) {
+    const code = typeof error === 'object' && error && 'code' in error ? String((error as { code?: unknown }).code) : '';
+    if (code !== 'ENOENT') {
+      throw error;
+    }
+    return {
+      agentId,
+      name,
+      workspace,
+      content: '',
+      missing: true,
+    };
+  }
+}
+
+export async function writeAgentPromptFile(
+  agentId: string,
+  name: AgentPromptFileName,
+  content: string,
+): Promise<AgentPromptFileSnapshot> {
+  const config = await readOpenClawConfig() as AgentConfigDocument;
+  const workspace = resolveAgentWorkspacePath(config, agentId);
+  await ensureDir(workspace);
+  await writeFile(join(workspace, name), content, 'utf8');
+  return {
+    agentId,
+    name,
+    workspace,
+    content,
+    missing: false,
+  };
+}
+
+// TODO: Re-implement with prompt-file sync mechanism instead of AGENTS.md injection
+async function syncAgentWorkspaceStudioContextFromConfig(
+  _config: AgentConfigDocument,
+  _agentId: string,
+): Promise<void> {
+  return Promise.resolve();
 }
 
 export async function syncAllAgentWorkspaceStudioContexts(): Promise<void> {
-  const config = await readOpenClawConfig() as AgentConfigDocument;
-  const snapshot = await buildSnapshotFromConfig(config);
-
-  for (const agent of snapshot.agents) {
-    const workspaceDir = expandPath(agent.workspace);
-    const agentsFilePath = join(workspaceDir, 'AGENTS.md');
-    await ensureDir(workspaceDir);
-
-    const baseContent = await fileExists(agentsFilePath)
-      ? await readFile(agentsFilePath, 'utf-8')
-      : `# ${agent.name}\n\n`;
-
-    const nextContent = mergeClawXSection(baseContent, renderAgentStudioContext(agent));
-    if (nextContent !== baseContent) {
-      await writeFile(agentsFilePath, nextContent, 'utf-8');
-      logger.info('Synced agent studio context into workspace', { agentId: agent.id, workspaceDir });
-    }
-  }
+  return Promise.resolve();
 }
 
 function getDefaultWorkspacePath(config: AgentConfigDocument): string {
@@ -642,7 +440,11 @@ function normalizeAgentsConfig(config: AgentConfigDocument): {
   const defaultEntry = rawEntries.find((entry) => entry.default) ?? rawEntries[0];
   return {
     agentsConfig,
-    entries: rawEntries.map((entry) => ({ ...entry })),
+    entries: rawEntries.map((entry) => {
+      const nextEntry = { ...entry };
+      delete nextEntry.description;
+      return nextEntry;
+    }),
     defaultAgentId: defaultEntry.id,
     syntheticMain: false,
   };
@@ -924,8 +726,6 @@ function listConfiguredAccountIdsForChannel(config: AgentConfigDocument, channel
 }
 
 async function buildSnapshotFromConfig(config: AgentConfigDocument): Promise<AgentsSnapshot> {
-  const resolvedState = await resolveAgentStudioState(config);
-  const studioByAgentId = resolvedState.studioByAgentId;
   const { entries, defaultAgentId } = normalizeAgentsConfig(config);
   const configuredChannels = await listConfiguredChannels();
   const { channelToAgent, accountToAgent } = getChannelBindingMap(config.bindings);
@@ -975,37 +775,31 @@ async function buildSnapshotFromConfig(config: AgentConfigDocument): Promise<Age
 
   const defaultModelConfig = (config.agents as AgentsConfig | undefined)?.defaults?.model;
   const defaultModelRef = resolveModelRef(defaultModelConfig);
-  const defaultModelLabel = defaultModelRef ? formatModelLabel(defaultModelRef) : null;
+  const defaultSkills = normalizeOptionalStringList((config.agents as AgentsConfig | undefined)?.defaults?.skills);
   const agents: AgentSummary[] = entries.map((entry) => {
     const explicitModelRef = resolveModelRef(entry.model);
-    const modelLabel = (explicitModelRef ? formatModelLabel(explicitModelRef) : null) || defaultModelLabel || 'Not configured';
-    const inheritedModel = !explicitModelRef && Boolean(defaultModelLabel);
+    const modelSource: AgentSummary['modelSource'] = explicitModelRef ? 'agent' : 'default';
+    const entrySkills = normalizeOptionalStringList(entry.skills);
+    const skillsSource: AgentSummary['skillsSource'] = entrySkills
+      ? 'agent'
+      : (defaultSkills ? 'default' : 'none');
     const entryIdNorm = normalizeAgentIdForBinding(entry.id);
     const ownedChannels = agentChannelSets.get(entryIdNorm) ?? new Set<string>();
-    const studio = normalizeAgentStudio(studioByAgentId[entry.id]);
+    const identity = normalizeAgentIdentity(entry.identity);
     return {
       id: entry.id,
       name: entry.name || (entry.id === MAIN_AGENT_ID ? MAIN_AGENT_NAME : entry.id),
       isDefault: entry.id === defaultAgentId,
-      modelDisplay: modelLabel,
       modelRef: explicitModelRef || defaultModelRef || null,
-      overrideModelRef: explicitModelRef,
-      inheritedModel,
+      modelSource,
       workspace: entry.workspace || (entry.id === MAIN_AGENT_ID ? getDefaultWorkspacePath(config) : `~/.openclaw/workspace-${entry.id}`),
-      agentDir: entry.agentDir || getDefaultAgentDirPath(entry.id),
       mainSessionKey: buildAgentMainSessionKey(config, entry.id),
       channelTypes: configuredChannels
         .filter((ct) => ownedChannels.has(ct))
         .map((channelType) => toUiChannelType(channelType)),
-      skillIds: normalizeStringList(studio.skillIds),
-      workflowSteps: normalizeStringList(studio.workflowSteps),
-      workflowNodes: normalizeWorkflowNodes(studio.workflowNodes),
-      triggerModes: normalizeStringList(studio.triggerModes),
-      profileType: normalizeProfileType(studio.profileType),
-      description: normalizeOptionalText(studio.description) || null,
-      objective: normalizeOptionalText(studio.objective) || null,
-      boundaries: normalizeOptionalText(studio.boundaries) || null,
-      outputContract: normalizeOptionalText(studio.outputContract) || null,
+      skills: entrySkills ?? defaultSkills,
+      skillsSource,
+      ...(identity ? { identity } : {}),
     };
   });
 
@@ -1025,7 +819,6 @@ export async function listAgentsSnapshot(): Promise<AgentsSnapshot> {
     const resolvedState = await resolveAgentStudioState(config);
     if (resolvedState.changed) {
       await writeOpenClawConfig(resolvedState.config);
-      await writeAgentStudioMetadata(resolvedState.studioByAgentId);
     }
     return buildSnapshotFromConfig(resolvedState.config);
   });
@@ -1044,82 +837,135 @@ export async function createAgent(
 ): Promise<{ snapshot: AgentsSnapshot; createdAgentId: string }> {
   return withConfigLock(async () => {
     const config = await readOpenClawConfig() as AgentConfigDocument;
-    const resolvedState = await resolveAgentStudioState(config);
-    const studioByAgentId = resolvedState.studioByAgentId;
-    const { agentsConfig, entries, syntheticMain } = normalizeAgentsConfig(config);
-    const normalizedName = normalizeAgentName(name);
-    const existingIds = new Set(entries.map((entry) => entry.id));
-    const diskIds = await listExistingAgentIdsOnDisk();
-    let nextId = slugifyAgentId(normalizedName);
-    let suffix = 2;
-
-    while (existingIds.has(nextId) || diskIds.has(nextId)) {
-      nextId = `${slugifyAgentId(normalizedName)}-${suffix}`;
-      suffix += 1;
-    }
-
-    const nextEntries = syntheticMain ? [createImplicitMainEntry(config), ...entries.filter((_, index) => index > 0)] : [...entries];
-    const newAgent: AgentListEntry = {
-      id: nextId,
-      name: normalizedName,
-      workspace: `~/.openclaw/workspace-${nextId}`,
-      agentDir: getDefaultAgentDirPath(nextId),
-    };
-
-    if (!nextEntries.some((entry) => entry.id === MAIN_AGENT_ID) && syntheticMain) {
-      nextEntries.unshift(createImplicitMainEntry(config));
-    }
-    nextEntries.push(newAgent);
-
-    config.agents = {
-      ...agentsConfig,
-      list: nextEntries,
-    };
-
-    await provisionAgentFilesystem(config, newAgent, { inheritWorkspace: options?.inheritWorkspace });
-    await writeOpenClawConfig(config);
-    if (resolvedState.changed) {
-      await writeAgentStudioMetadata(studioByAgentId);
-    }
-    await syncAgentWorkspaceStudioContextFromConfig(config, nextId);
-    logger.info('Created agent config entry', { agentId: nextId, inheritWorkspace: !!options?.inheritWorkspace });
+    const prepared = await prepareCreateAgent(config, name, options);
+    await applyPreparedAgentCreate(prepared);
     return {
-      snapshot: await buildSnapshotFromConfig(config),
-      createdAgentId: nextId,
+      snapshot: prepared.snapshot,
+      createdAgentId: prepared.createdAgentId,
     };
   });
+}
+
+export async function prepareCreateAgent(
+  inputConfig: Record<string, unknown>,
+  name: string,
+  options?: { inheritWorkspace?: boolean },
+): Promise<PreparedAgentCreate> {
+  const config = cloneConfig(inputConfig);
+  await resolveAgentStudioState(config);
+  const { agentsConfig, entries, syntheticMain } = normalizeAgentsConfig(config);
+  const normalizedName = normalizeAgentName(name);
+  const existingIds = new Set(entries.map((entry) => entry.id));
+  const diskIds = await listExistingAgentIdsOnDisk();
+  let nextId = createAgentIdCandidate();
+  let attempts = 0;
+  const MAX_ATTEMPTS = 100;
+
+  while (existingIds.has(nextId) || diskIds.has(nextId)) {
+    if (++attempts > MAX_ATTEMPTS) {
+      throw new Error('Failed to generate a unique agent ID after maximum attempts');
+    }
+    nextId = createAgentIdCandidate();
+  }
+
+  const nextEntries = syntheticMain
+    ? [createImplicitMainEntry(config), ...entries.filter((_, index) => index > 0)]
+    : [...entries];
+  const newAgent: AgentListEntry = {
+    id: nextId,
+    name: normalizedName,
+    workspace: `~/.openclaw/workspace-${nextId}`,
+    agentDir: getDefaultAgentDirPath(nextId),
+  };
+
+  if (!nextEntries.some((entry) => entry.id === MAIN_AGENT_ID) && syntheticMain) {
+    nextEntries.unshift(createImplicitMainEntry(config));
+  }
+  nextEntries.push(newAgent);
+
+  config.agents = {
+    ...agentsConfig,
+    list: nextEntries,
+  };
+
+  return {
+    config,
+    createdAgentId: nextId,
+    createdAgent: newAgent,
+    inheritWorkspace: Boolean(options?.inheritWorkspace),
+    snapshot: await buildSnapshotFromConfig(config),
+  };
+}
+
+export async function provisionPreparedAgentCreate(prepared: PreparedAgentCreate): Promise<void> {
+  await provisionAgentFilesystem(prepared.config, prepared.createdAgent, {
+    inheritWorkspace: prepared.inheritWorkspace,
+  });
+}
+
+export async function finalizePreparedAgentCreate(prepared: PreparedAgentCreate): Promise<void> {
+  await syncAgentWorkspaceStudioContextFromConfig(prepared.config, prepared.createdAgentId);
+  logger.info('Created agent config entry', {
+    agentId: prepared.createdAgentId,
+    inheritWorkspace: prepared.inheritWorkspace,
+  });
+}
+
+export async function applyPreparedAgentCreate(prepared: PreparedAgentCreate): Promise<void> {
+  await provisionPreparedAgentCreate(prepared);
+  await writeOpenClawConfig(prepared.config);
+  await finalizePreparedAgentCreate(prepared);
 }
 
 export async function updateAgentName(agentId: string, name: string): Promise<AgentsSnapshot> {
   return withConfigLock(async () => {
     const config = await readOpenClawConfig() as AgentConfigDocument;
-    const resolvedState = await resolveAgentStudioState(config);
-    const studioByAgentId = resolvedState.studioByAgentId;
-    const { agentsConfig, entries } = normalizeAgentsConfig(config);
-    const normalizedName = normalizeAgentName(name);
-    const index = entries.findIndex((entry) => entry.id === agentId);
-    if (index === -1) {
-      throw new Error(`Agent "${agentId}" not found`);
-    }
-
-    entries[index] = {
-      ...entries[index],
-      name: normalizedName,
-    };
-
-    config.agents = {
-      ...agentsConfig,
-      list: entries,
-    };
-
-    await writeOpenClawConfig(config);
-    if (resolvedState.changed) {
-      await writeAgentStudioMetadata(studioByAgentId);
-    }
-    await syncAgentWorkspaceStudioContextFromConfig(config, agentId);
-    logger.info('Updated agent name', { agentId, name: normalizedName });
-    return buildSnapshotFromConfig(config);
+    const prepared = await prepareAgentNameUpdate(config, agentId, name);
+    await applyPreparedAgentNameUpdate(prepared);
+    return prepared.snapshot;
   });
+}
+
+export async function prepareAgentNameUpdate(
+  inputConfig: Record<string, unknown>,
+  agentId: string,
+  name: string,
+): Promise<PreparedAgentNameUpdate> {
+  const config = cloneConfig(inputConfig);
+  await resolveAgentStudioState(config);
+  const { agentsConfig, entries } = normalizeAgentsConfig(config);
+  const normalizedName = normalizeAgentName(name);
+  const index = entries.findIndex((entry) => entry.id === agentId);
+  if (index === -1) {
+    throw new Error(`Agent "${agentId}" not found`);
+  }
+
+  entries[index] = {
+    ...entries[index],
+    name: normalizedName,
+  };
+
+  config.agents = {
+    ...agentsConfig,
+    list: entries,
+  };
+
+  return {
+    agentId,
+    config,
+    normalizedName,
+    snapshot: await buildSnapshotFromConfig(config),
+  };
+}
+
+export async function finalizePreparedAgentNameUpdate(prepared: PreparedAgentNameUpdate): Promise<void> {
+  await syncAgentWorkspaceStudioContextFromConfig(prepared.config, prepared.agentId);
+  logger.info('Updated agent name', { agentId: prepared.agentId, name: prepared.normalizedName });
+}
+
+export async function applyPreparedAgentNameUpdate(prepared: PreparedAgentNameUpdate): Promise<void> {
+  await writeOpenClawConfig(prepared.config);
+  await finalizePreparedAgentNameUpdate(prepared);
 }
 
 function isValidModelRef(modelRef: string): boolean {
@@ -1133,9 +979,8 @@ export async function prepareAgentModelUpdate(
   modelRef: string | null,
   options: AgentModelUpdateOptions = {},
 ): Promise<PreparedAgentModelUpdate> {
-  const config = JSON.parse(JSON.stringify(inputConfig ?? {})) as AgentConfigDocument;
-  const resolvedState = await resolveAgentStudioState(config);
-  const studioByAgentId = resolvedState.studioByAgentId;
+  const config = cloneConfig(inputConfig);
+  await resolveAgentStudioState(config);
   const { agentsConfig, entries } = normalizeAgentsConfig(config);
   const index = entries.findIndex((entry) => entry.id === agentId);
   if (index === -1) {
@@ -1165,15 +1010,10 @@ export async function prepareAgentModelUpdate(
     config,
     normalizedModelRef: normalizedModelRef || null,
     snapshot: await buildSnapshotFromConfig(config),
-    studioByAgentId,
-    studioStateChanged: resolvedState.changed,
   };
 }
 
 export async function finalizePreparedAgentModelUpdate(prepared: PreparedAgentModelUpdate): Promise<void> {
-  if (prepared.studioStateChanged) {
-    await writeAgentStudioMetadata(prepared.studioByAgentId);
-  }
   await syncAgentWorkspaceStudioContextFromConfig(prepared.config, prepared.agentId);
   logger.info('Updated agent model', { agentId: prepared.agentId, modelRef: prepared.normalizedModelRef });
 }
@@ -1196,148 +1036,272 @@ export async function updateAgentModel(
   });
 }
 
-export async function updateAgentStudio(agentId: string, updates: AgentStudioUpdates): Promise<AgentsSnapshot> {
+export async function updateAgentSkills(agentId: string, skills: AgentSkillsUpdate): Promise<AgentsSnapshot> {
   return withConfigLock(async () => {
     const config = await readOpenClawConfig() as AgentConfigDocument;
-    const resolvedState = await resolveAgentStudioState(config);
-    const studioByAgentId = resolvedState.studioByAgentId;
-    const { agentsConfig, entries } = normalizeAgentsConfig(config);
-    const index = entries.findIndex((entry) => entry.id === agentId);
-    if (index === -1) {
-      throw new Error(`Agent "${agentId}" not found`);
-    }
-
-    const nextEntry: AgentListEntry = { ...entries[index] };
-    const currentStudio = normalizeAgentStudio(studioByAgentId[agentId]);
-    const nextStudio: AgentStudioConfig = {
-      ...currentStudio,
-      ...(updates.profileType !== undefined ? { profileType: normalizeProfileType(updates.profileType) || undefined } : {}),
-      ...(updates.description !== undefined
-        ? (updates.description?.trim() ? { description: updates.description.trim() } : { description: undefined })
-        : {}),
-      ...(updates.objective !== undefined
-        ? (updates.objective?.trim() ? { objective: updates.objective.trim() } : { objective: undefined })
-        : {}),
-      ...(updates.boundaries !== undefined
-        ? (updates.boundaries?.trim() ? { boundaries: updates.boundaries.trim() } : { boundaries: undefined })
-        : {}),
-      ...(updates.outputContract !== undefined
-        ? (updates.outputContract?.trim() ? { outputContract: updates.outputContract.trim() } : { outputContract: undefined })
-        : {}),
-      ...(updates.skillIds !== undefined ? { skillIds: normalizeStringList(updates.skillIds) } : {}),
-      ...(updates.workflowSteps !== undefined ? { workflowSteps: normalizeStringList(updates.workflowSteps) } : {}),
-      ...(updates.workflowNodes !== undefined ? {
-        workflowNodes: normalizeWorkflowNodes(updates.workflowNodes),
-        workflowSteps: normalizeWorkflowNodes(updates.workflowNodes).map(summarizeWorkflowNode),
-      } : {}),
-      ...(updates.triggerModes !== undefined ? { triggerModes: normalizeStringList(updates.triggerModes) } : {}),
-    };
-
-    const normalizedStudio = normalizeAgentStudio(nextStudio);
-    if (Object.keys(normalizedStudio).length === 0) {
-      delete studioByAgentId[agentId];
-    } else {
-      studioByAgentId[agentId] = normalizedStudio;
-    }
-
-    entries[index] = nextEntry;
-    config.agents = {
-      ...agentsConfig,
-      list: entries,
-    };
-
-    await writeOpenClawConfig(config);
-    await writeAgentStudioMetadata(studioByAgentId);
-    await syncAgentWorkspaceStudioContextFromConfig(config, agentId);
-    logger.info('Updated agent studio config', {
-      agentId,
-      skillCount: normalizedStudio.skillIds?.length || 0,
-      workflowStepCount: normalizedStudio.workflowSteps?.length || 0,
-      workflowNodeCount: normalizedStudio.workflowNodes?.length || 0,
-      triggerModeCount: normalizedStudio.triggerModes?.length || 0,
-    });
-    return buildSnapshotFromConfig(config);
+    const prepared = await prepareAgentSkillsUpdate(config, agentId, skills);
+    await applyPreparedAgentSkillsUpdate(prepared);
+    return prepared.snapshot;
   });
+}
+
+export async function prepareAgentSkillsUpdate(
+  inputConfig: Record<string, unknown>,
+  agentId: string,
+  skills: AgentSkillsUpdate,
+): Promise<PreparedAgentSkillsUpdate> {
+  const config = cloneConfig(inputConfig);
+  await resolveAgentStudioState(config);
+  const { agentsConfig, entries } = normalizeAgentsConfig(config);
+  const index = entries.findIndex((entry) => entry.id === agentId);
+  if (index === -1) {
+    throw new Error(`Agent "${agentId}" not found`);
+  }
+
+  const nextEntry: AgentListEntry = { ...entries[index] };
+  if (skills === null) {
+    delete nextEntry.skills;
+  } else if (Array.isArray(skills)) {
+    nextEntry.skills = normalizeStringList(skills);
+  } else {
+    throw new Error('skills must be an array or null');
+  }
+
+  entries[index] = nextEntry;
+  config.agents = {
+    ...agentsConfig,
+    list: entries,
+  };
+
+  return {
+    agentId,
+    config,
+    skills,
+    snapshot: await buildSnapshotFromConfig(config),
+  };
+}
+
+export async function finalizePreparedAgentSkillsUpdate(prepared: PreparedAgentSkillsUpdate): Promise<void> {
+  await syncAgentWorkspaceStudioContextFromConfig(prepared.config, prepared.agentId);
+  logger.info('Updated agent skills config', {
+    agentId: prepared.agentId,
+    inherited: prepared.skills === null,
+    skillCount: Array.isArray(prepared.skills) ? normalizeStringList(prepared.skills).length : null,
+  });
+}
+
+export async function applyPreparedAgentSkillsUpdate(prepared: PreparedAgentSkillsUpdate): Promise<void> {
+  await writeOpenClawConfig(prepared.config);
+  await finalizePreparedAgentSkillsUpdate(prepared);
+}
+
+export async function updateAgentDetails(agentId: string, updates: AgentDetailsUpdate): Promise<AgentsSnapshot> {
+  return withConfigLock(async () => {
+    const config = await readOpenClawConfig() as AgentConfigDocument;
+    const prepared = await prepareAgentDetailsUpdate(config, agentId, updates);
+    await applyPreparedAgentDetailsUpdate(prepared);
+    return prepared.snapshot;
+  });
+}
+
+export async function prepareAgentDetailsUpdate(
+  inputConfig: Record<string, unknown>,
+  agentId: string,
+  updates: AgentDetailsUpdate,
+): Promise<PreparedAgentDetailsUpdate> {
+  const config = cloneConfig(inputConfig);
+  await resolveAgentStudioState(config);
+  const { agentsConfig, entries } = normalizeAgentsConfig(config);
+  const index = entries.findIndex((entry) => entry.id === agentId);
+  if (index === -1) {
+    throw new Error(`Agent "${agentId}" not found`);
+  }
+
+  const nextEntry: AgentListEntry = { ...entries[index] };
+
+  if (updates.name !== undefined) {
+    nextEntry.name = normalizeAgentName(updates.name);
+  }
+
+  if (updates.identity !== undefined) {
+    const identity = normalizeAgentIdentity(updates.identity);
+    if (identity) {
+      nextEntry.identity = identity;
+    } else {
+      delete nextEntry.identity;
+    }
+  }
+
+  if (updates.modelRef !== undefined) {
+    const normalizedModelRef = typeof updates.modelRef === 'string' ? updates.modelRef.trim() : '';
+    if (!normalizedModelRef) {
+      delete nextEntry.model;
+    } else {
+      if (!isValidModelRef(normalizedModelRef)) {
+        throw new Error('modelRef must be in "provider/model" format');
+      }
+      nextEntry.model = { primary: normalizedModelRef };
+    }
+  }
+
+  if (updates.skills !== undefined) {
+    if (updates.skills === null) {
+      delete nextEntry.skills;
+    } else if (Array.isArray(updates.skills)) {
+      nextEntry.skills = normalizeStringList(updates.skills);
+    } else {
+      throw new Error('skills must be an array or null');
+    }
+  }
+
+  entries[index] = nextEntry;
+  config.agents = {
+    ...agentsConfig,
+    list: updates.setAsDefault ? applyDefaultAgentSelection(entries, agentId) : entries,
+  };
+
+  return {
+    agentId,
+    config,
+    changedKeys: Object.keys(updates),
+    snapshot: await buildSnapshotFromConfig(config),
+  };
+}
+
+export async function finalizePreparedAgentDetailsUpdate(prepared: PreparedAgentDetailsUpdate): Promise<void> {
+  await syncAgentWorkspaceStudioContextFromConfig(prepared.config, prepared.agentId);
+  logger.info('Updated agent detail config', {
+    agentId: prepared.agentId,
+    changedKeys: prepared.changedKeys,
+  });
+}
+
+export async function applyPreparedAgentDetailsUpdate(prepared: PreparedAgentDetailsUpdate): Promise<void> {
+  await writeOpenClawConfig(prepared.config);
+  await finalizePreparedAgentDetailsUpdate(prepared);
 }
 
 export async function deleteAgentConfig(agentId: string): Promise<{ snapshot: AgentsSnapshot; removedEntry: AgentListEntry }> {
   return withConfigLock(async () => {
-    if (agentId === MAIN_AGENT_ID) {
-      throw new Error('The main role cannot be deleted');
-    }
-
     const config = await readOpenClawConfig() as AgentConfigDocument;
-    const resolvedState = await resolveAgentStudioState(config);
-    const studioByAgentId = resolvedState.studioByAgentId;
-    const { agentsConfig, entries, defaultAgentId } = normalizeAgentsConfig(config);
-    const snapshotBeforeDeletion = await buildSnapshotFromConfig(config);
-    const removedEntry = entries.find((entry) => entry.id === agentId);
-    const nextEntries = entries.filter((entry) => entry.id !== agentId);
-    if (!removedEntry || nextEntries.length === entries.length) {
-      throw new Error(`Agent "${agentId}" not found`);
-    }
-
-    config.agents = {
-      ...agentsConfig,
-      list: nextEntries,
-    };
-    config.bindings = Array.isArray(config.bindings)
-      ? config.bindings.filter((binding) => !(isChannelBinding(binding) && binding.agentId === agentId))
-      : undefined;
-
-    if (defaultAgentId === agentId && nextEntries.length > 0) {
-      config.agents.list = applyDefaultAgentSelection(nextEntries, nextEntries[0].id);
-    }
-
-    const normalizedAgentId = normalizeAgentIdForBinding(agentId);
-    const legacyAccountId = resolveAccountIdForAgent(agentId);
-    const ownedLegacyAccounts = new Set(
-      Object.entries(snapshotBeforeDeletion.channelAccountOwners)
-        .filter(([channelAccountKey, owner]) => {
-          if (owner !== normalizedAgentId) return false;
-          const accountId = channelAccountKey.slice(channelAccountKey.indexOf(':') + 1);
-          return accountId === legacyAccountId;
-        })
-        .map(([channelAccountKey]) => channelAccountKey),
-    );
-
-    await writeOpenClawConfig(config);
-    if (agentId in studioByAgentId || resolvedState.changed) {
-      delete studioByAgentId[agentId];
-      await writeAgentStudioMetadata(studioByAgentId);
-    }
-    await deleteAgentChannelAccounts(agentId, ownedLegacyAccounts);
-    await removeAgentRuntimeDirectory(agentId);
-    // NOTE: workspace directory is NOT deleted here intentionally.
-    // The caller (route handler) defers workspace removal until after
-    // the Gateway process has fully restarted, so that any in-flight
-    // process.chdir(workspace) calls complete before the directory
-    // disappears (otherwise process.cwd() throws ENOENT for the rest
-    // of the Gateway's lifetime).
-    logger.info('Deleted agent config entry', { agentId });
-    return { snapshot: await buildSnapshotFromConfig(config), removedEntry };
+    const prepared = await prepareAgentDelete(config, agentId);
+    await applyPreparedAgentDelete(prepared);
+    return { snapshot: prepared.snapshot, removedEntry: prepared.removedEntry };
   });
+}
+
+export async function prepareAgentDelete(
+  inputConfig: Record<string, unknown>,
+  agentId: string,
+): Promise<PreparedAgentDelete> {
+  if (agentId === MAIN_AGENT_ID) {
+    throw new Error('The main role cannot be deleted');
+  }
+
+  const config = cloneConfig(inputConfig);
+  await resolveAgentStudioState(config);
+  const { agentsConfig, entries, defaultAgentId } = normalizeAgentsConfig(config);
+  const snapshotBeforeDeletion = await buildSnapshotFromConfig(config);
+  const removedEntry = entries.find((entry) => entry.id === agentId);
+  const nextEntries = entries.filter((entry) => entry.id !== agentId);
+  if (!removedEntry || nextEntries.length === entries.length) {
+    throw new Error(`Agent "${agentId}" not found`);
+  }
+
+  config.agents = {
+    ...agentsConfig,
+    list: nextEntries,
+  };
+  config.bindings = Array.isArray(config.bindings)
+    ? config.bindings.filter((binding) => !(isChannelBinding(binding) && binding.agentId === agentId))
+    : undefined;
+
+  if (defaultAgentId === agentId && nextEntries.length > 0) {
+    config.agents.list = applyDefaultAgentSelection(nextEntries, nextEntries[0].id);
+  }
+
+  const normalizedAgentId = normalizeAgentIdForBinding(agentId);
+  const legacyAccountId = resolveAccountIdForAgent(agentId);
+  const ownedLegacyAccounts = new Set(
+    Object.entries(snapshotBeforeDeletion.channelAccountOwners)
+      .filter(([channelAccountKey, owner]) => {
+        if (owner !== normalizedAgentId) return false;
+        const accountId = channelAccountKey.slice(channelAccountKey.indexOf(':') + 1);
+        return accountId === legacyAccountId;
+      })
+      .map(([channelAccountKey]) => channelAccountKey),
+  );
+
+  return {
+    agentId,
+    config,
+    removedEntry,
+    ownedLegacyAccounts,
+    snapshot: await buildSnapshotFromConfig(config),
+  };
+}
+
+export async function finalizePreparedAgentDelete(prepared: PreparedAgentDelete): Promise<void> {
+  await deleteAgentChannelAccounts(prepared.agentId, prepared.ownedLegacyAccounts);
+  await removeAgentRuntimeDirectory(prepared.agentId);
+  // NOTE: workspace directory is NOT deleted here intentionally.
+  // The caller removes it after the config entry is gone so local cleanup
+  // matches the persisted state without forcing a gateway process restart.
+  logger.info('Deleted agent config entry', { agentId: prepared.agentId });
+}
+
+export async function applyPreparedAgentDelete(prepared: PreparedAgentDelete): Promise<void> {
+  await writeOpenClawConfig(prepared.config);
+  await finalizePreparedAgentDelete(prepared);
 }
 
 export async function assignChannelToAgent(agentId: string, channelType: string): Promise<AgentsSnapshot> {
   return withConfigLock(async () => {
     const config = await readOpenClawConfig() as AgentConfigDocument;
-    const resolvedState = await resolveAgentStudioState(config);
-    const studioByAgentId = resolvedState.studioByAgentId;
-    const { entries } = normalizeAgentsConfig(config);
-    if (!entries.some((entry) => entry.id === agentId)) {
-      throw new Error(`Agent "${agentId}" not found`);
-    }
-
-    const accountId = resolveAccountIdForAgent(agentId);
-    config.bindings = upsertBindingsForChannel(config.bindings, channelType, agentId, accountId);
-    await writeOpenClawConfig(config);
-    if (resolvedState.changed) {
-      await writeAgentStudioMetadata(studioByAgentId);
-    }
-    logger.info('Assigned channel to agent', { agentId, channelType, accountId });
-    return buildSnapshotFromConfig(config);
+    const prepared = await prepareAssignChannelToAgent(config, agentId, channelType);
+    await applyPreparedAssignChannelToAgent(prepared);
+    return prepared.snapshot;
   });
+}
+
+export async function prepareAssignChannelToAgent(
+  inputConfig: Record<string, unknown>,
+  agentId: string,
+  channelType: string,
+): Promise<PreparedAgentChannelAssignment> {
+  const config = cloneConfig(inputConfig);
+  await resolveAgentStudioState(config);
+  const { entries } = normalizeAgentsConfig(config);
+  if (!entries.some((entry) => entry.id === agentId)) {
+    throw new Error(`Agent "${agentId}" not found`);
+  }
+
+  const accountId = resolveAccountIdForAgent(agentId);
+  config.bindings = upsertBindingsForChannel(config.bindings, channelType, agentId, accountId);
+  return {
+    agentId,
+    channelType,
+    accountId,
+    config,
+    snapshot: await buildSnapshotFromConfig(config),
+  };
+}
+
+export async function finalizePreparedAssignChannelToAgent(
+  prepared: PreparedAgentChannelAssignment,
+): Promise<void> {
+  logger.info('Assigned channel to agent', {
+    agentId: prepared.agentId,
+    channelType: prepared.channelType,
+    accountId: prepared.accountId,
+  });
+}
+
+export async function applyPreparedAssignChannelToAgent(
+  prepared: PreparedAgentChannelAssignment,
+): Promise<void> {
+  await writeOpenClawConfig(prepared.config);
+  await finalizePreparedAssignChannelToAgent(prepared);
 }
 
 export async function assignChannelAccountToAgent(
@@ -1348,8 +1312,7 @@ export async function assignChannelAccountToAgent(
 ): Promise<AgentsSnapshot> {
   return withConfigLock(async () => {
     const config = await readOpenClawConfig() as AgentConfigDocument;
-    const resolvedState = await resolveAgentStudioState(config);
-    const studioByAgentId = resolvedState.studioByAgentId;
+    await resolveAgentStudioState(config);
     const { entries } = normalizeAgentsConfig(config);
     if (!entries.some((entry) => entry.id === agentId)) {
       throw new Error(`Agent "${agentId}" not found`);
@@ -1360,9 +1323,6 @@ export async function assignChannelAccountToAgent(
 
     config.bindings = upsertBindingsForChannel(config.bindings, channelType, agentId, accountId.trim(), options);
     await writeOpenClawConfig(config);
-    if (resolvedState.changed) {
-      await writeAgentStudioMetadata(studioByAgentId);
-    }
     logger.info('Assigned channel account to agent', { agentId, channelType, accountId: accountId.trim() });
     return buildSnapshotFromConfig(config);
   });
@@ -1374,8 +1334,7 @@ export async function assignEntireChannelToAgent(
 ): Promise<AgentsSnapshot> {
   return withConfigLock(async () => {
     const config = await readOpenClawConfig() as AgentConfigDocument;
-    const resolvedState = await resolveAgentStudioState(config);
-    const studioByAgentId = resolvedState.studioByAgentId;
+    await resolveAgentStudioState(config);
     const { entries } = normalizeAgentsConfig(config);
     if (!entries.some((entry) => entry.id === agentId)) {
       throw new Error(`Agent "${agentId}" not found`);
@@ -1383,9 +1342,6 @@ export async function assignEntireChannelToAgent(
 
     config.bindings = replaceChannelBindings(config.bindings, channelType, agentId);
     await writeOpenClawConfig(config);
-    if (resolvedState.changed) {
-      await writeAgentStudioMetadata(studioByAgentId);
-    }
     logger.info('Assigned entire channel to agent', { agentId, channelType });
     return buildSnapshotFromConfig(config);
   });
@@ -1394,23 +1350,48 @@ export async function assignEntireChannelToAgent(
 export async function clearChannelBinding(channelType: string, accountId?: string): Promise<AgentsSnapshot> {
   return withConfigLock(async () => {
     const config = await readOpenClawConfig() as AgentConfigDocument;
-    const resolvedState = await resolveAgentStudioState(config);
-    const studioByAgentId = resolvedState.studioByAgentId;
-    config.bindings = upsertBindingsForChannel(config.bindings, channelType, null, accountId);
-    await writeOpenClawConfig(config);
-    if (resolvedState.changed) {
-      await writeAgentStudioMetadata(studioByAgentId);
-    }
-    logger.info('Cleared channel binding', { channelType, accountId });
-    return buildSnapshotFromConfig(config);
+    const prepared = await prepareClearChannelBinding(config, channelType, accountId);
+    await applyPreparedClearChannelBinding(prepared);
+    return prepared.snapshot;
   });
+}
+
+export async function prepareClearChannelBinding(
+  inputConfig: Record<string, unknown>,
+  channelType: string,
+  accountId?: string,
+): Promise<PreparedChannelBindingClear> {
+  const config = cloneConfig(inputConfig);
+  await resolveAgentStudioState(config);
+  config.bindings = upsertBindingsForChannel(config.bindings, channelType, null, accountId);
+  return {
+    channelType,
+    accountId,
+    config,
+    snapshot: await buildSnapshotFromConfig(config),
+  };
+}
+
+export async function finalizePreparedClearChannelBinding(
+  prepared: PreparedChannelBindingClear,
+): Promise<void> {
+  logger.info('Cleared channel binding', {
+    channelType: prepared.channelType,
+    accountId: prepared.accountId,
+  });
+}
+
+export async function applyPreparedClearChannelBinding(
+  prepared: PreparedChannelBindingClear,
+): Promise<void> {
+  await writeOpenClawConfig(prepared.config);
+  await finalizePreparedClearChannelBinding(prepared);
 }
 
 export async function clearAllBindingsForChannel(channelType: string): Promise<void> {
   return withConfigLock(async () => {
     const config = await readOpenClawConfig() as AgentConfigDocument;
-    const resolvedState = await resolveAgentStudioState(config);
-    const studioByAgentId = resolvedState.studioByAgentId;
+    await resolveAgentStudioState(config);
     if (!Array.isArray(config.bindings)) return;
 
     const nextBindings = config.bindings.filter((binding) => {
@@ -1420,9 +1401,6 @@ export async function clearAllBindingsForChannel(channelType: string): Promise<v
 
     config.bindings = nextBindings.length > 0 ? nextBindings : undefined;
     await writeOpenClawConfig(config);
-    if (resolvedState.changed) {
-      await writeAgentStudioMetadata(studioByAgentId);
-    }
     logger.info('Cleared all bindings for channel', { channelType });
   });
 }

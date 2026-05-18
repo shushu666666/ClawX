@@ -41,11 +41,6 @@ async function readOpenClawJson(): Promise<Record<string, unknown>> {
   return JSON.parse(content) as Record<string, unknown>;
 }
 
-async function readAgentStudioJson(): Promise<Record<string, unknown>> {
-  const content = await readFile(join(testHome, '.clawx', 'agent-studio.json'), 'utf8');
-  return JSON.parse(content) as Record<string, unknown>;
-}
-
 describe('agent config lifecycle', () => {
   beforeEach(async () => {
     vi.resetModules();
@@ -116,7 +111,7 @@ describe('agent config lifecycle', () => {
     );
   });
 
-  it('exposes effective and override model refs in the snapshot', async () => {
+  it('exposes effective model refs and their source in the snapshot', async () => {
     await writeOpenClawJson({
       agents: {
         defaults: {
@@ -139,16 +134,14 @@ describe('agent config lifecycle', () => {
     expect(snapshot.defaultModelRef).toBe('moonshot/kimi-k2.5');
     expect(main).toMatchObject({
       modelRef: 'moonshot/kimi-k2.5',
-      overrideModelRef: null,
-      inheritedModel: true,
-      modelDisplay: 'kimi-k2.5',
+      modelSource: 'default',
     });
     expect(coder).toMatchObject({
       modelRef: 'ark/ark-code-latest',
-      overrideModelRef: 'ark/ark-code-latest',
-      inheritedModel: false,
-      modelDisplay: 'ark-code-latest',
+      modelSource: 'agent',
     });
+    expect(main).not.toHaveProperty('overrideModelRef');
+    expect(coder).not.toHaveProperty('inheritedModel');
   });
 
   it('updates and clears per-agent model overrides', async () => {
@@ -178,8 +171,7 @@ describe('agent config lifecycle', () => {
     let snapshotCoder = snapshot.agents.find((agent) => agent.id === 'coder');
     expect(snapshotCoder).toMatchObject({
       modelRef: 'ark/ark-code-latest',
-      overrideModelRef: 'ark/ark-code-latest',
-      inheritedModel: false,
+      modelSource: 'agent',
     });
 
     await updateAgentModel('coder', null);
@@ -192,8 +184,7 @@ describe('agent config lifecycle', () => {
     snapshotCoder = snapshot.agents.find((agent) => agent.id === 'coder');
     expect(snapshotCoder).toMatchObject({
       modelRef: 'moonshot/kimi-k2.5',
-      overrideModelRef: null,
-      inheritedModel: true,
+      modelSource: 'default',
     });
   });
 
@@ -255,13 +246,11 @@ describe('agent config lifecycle', () => {
     expect(snapshot.agents[0]).toMatchObject({
       id: 'main',
       modelRef: 'custom-custombc/glm-5',
-      overrideModelRef: 'custom-custombc/glm-5',
-      inheritedModel: false,
-      modelDisplay: 'glm-5',
+      modelSource: 'agent',
     });
   });
 
-  it('writes studio context into the agent workspace AGENTS.md file', async () => {
+  it('updates, disables, and clears per-agent skills in openclaw.json', async () => {
     await writeOpenClawJson({
       agents: {
         defaults: {
@@ -269,6 +258,7 @@ describe('agent config lifecycle', () => {
           model: {
             primary: 'zai/glm-5',
           },
+          skills: ['default-search'],
         },
         list: [
           {
@@ -288,69 +278,118 @@ describe('agent config lifecycle', () => {
       },
     });
 
-    const workspaceDir = join(testHome, '.openclaw', 'workspace-writer');
-    await mkdir(workspaceDir, { recursive: true });
-    await writeFile(join(workspaceDir, 'AGENTS.md'), '# Workspace Writer\n\nExisting content.\n', 'utf8');
+    const { listAgentsSnapshot, updateAgentSkills } = await import('@electron/utils/agent-config');
 
-    const { updateAgentStudio } = await import('@electron/utils/agent-config');
+    let snapshot = await updateAgentSkills('writer', ['search-docs', 'policy-lookup', 'search-docs', ' ']);
 
-    await updateAgentStudio('writer', {
-      profileType: 'specialist',
-      description: '负责公文起草与润色',
-      objective: '输出结构化、可审阅的公文草稿',
-      boundaries: '缺少政策依据时必须先澄清，不得自行编造',
-      outputContract: '输出标题、正文、落款和政策依据说明',
-      skillIds: ['search-docs', 'policy-lookup'],
-      triggerModes: ['manual', 'channel'],
-      workflowNodes: [
-        { id: 'step-1', type: 'instruction', title: '识别公文类型', inputSpec: 'topic, audience', outputSpec: 'docType' },
-        { id: 'step-2', type: 'skill', title: '检索政策依据', target: 'policy-lookup', inputSpec: 'docType', outputSpec: 'policyReferences', code: 'query_policy_index(docType)' },
-        { id: 'step-3', type: 'agent', title: '交给审稿智能体复核', target: 'reviewer', inputSpec: 'draft, policyReferences', outputSpec: 'reviewNotes' },
-        { id: 'step-4', type: 'model', title: '生成公文草稿', target: 'zai/glm-5', modelRef: 'zai/glm-5', onFailure: 'retry' },
+    let config = await readOpenClawJson();
+    let writerConfig = ((config.agents as { list: Array<{ id: string; skills?: string[] }> }).list)
+      .find((agent) => agent.id === 'writer');
+    expect(writerConfig?.skills).toEqual(['search-docs', 'policy-lookup']);
+    expect(snapshot.agents.find((agent) => agent.id === 'writer')).toMatchObject({
+      skills: ['search-docs', 'policy-lookup'],
+      skillsSource: 'agent',
+    });
+
+    snapshot = await updateAgentSkills('writer', []);
+    config = await readOpenClawJson();
+    writerConfig = ((config.agents as { list: Array<{ id: string; skills?: string[] }> }).list)
+      .find((agent) => agent.id === 'writer');
+    expect(writerConfig?.skills).toEqual([]);
+    expect(snapshot.agents.find((agent) => agent.id === 'writer')).toMatchObject({
+      skills: [],
+      skillsSource: 'agent',
+    });
+
+    snapshot = await updateAgentSkills('writer', null);
+    config = await readOpenClawJson();
+    writerConfig = ((config.agents as { list: Array<{ id: string; skills?: string[] }> }).list)
+      .find((agent) => agent.id === 'writer');
+    expect(writerConfig?.skills).toBeUndefined();
+    expect(snapshot.agents.find((agent) => agent.id === 'writer')).toMatchObject({
+      skills: ['default-search'],
+      skillsSource: 'default',
+    });
+
+    snapshot = await listAgentsSnapshot();
+    expect(snapshot.agents.find((agent) => agent.id === 'main')).toMatchObject({
+      skills: ['default-search'],
+      skillsSource: 'default',
+    });
+  });
+
+  it('updates agent details including identity and default model selection', async () => {
+    await writeOpenClawJson({
+      agents: {
+        defaults: {
+          model: {
+            primary: 'openai/gpt-5',
+          },
+        },
+        list: [
+          {
+            id: 'main',
+            name: 'Main',
+            default: true,
+            model: { primary: 'openai/gpt-5.4' },
+            skills: ['writer'],
+          },
+          {
+            id: 'analyst',
+            name: 'Analyst',
+          },
+        ],
+      },
+      channels: {
+        telegram: { enabled: true },
+        discord: { enabled: true },
+      },
+      bindings: [
+        { agentId: 'main', match: { channel: 'telegram', accountId: 'default' } },
+        { agentId: 'main', match: { channel: 'discord', accountId: 'default' } },
       ],
     });
 
-    const config = await readOpenClawJson();
-    const writerConfig = ((config.agents as { list: Array<{ id: string; studio?: unknown }> }).list)
-      .find((agent) => agent.id === 'writer');
-    expect(writerConfig?.studio).toBeUndefined();
+    const { updateAgentDetails } = await import('@electron/utils/agent-config');
 
-    const studioMetadata = await readAgentStudioJson();
-    expect(studioMetadata).toMatchObject({
-      agents: {
-        writer: {
-          profileType: 'specialist',
-          description: '负责公文起草与润色',
-          objective: '输出结构化、可审阅的公文草稿',
-        },
-      },
+    const snapshot = await updateAgentDetails('main', {
+      name: 'Main Updated',
+      identity: { emoji: '✨', avatar: 'https://example.com/avatar.png' },
+      modelRef: null,
+      setAsDefault: true,
+      skills: ['search', 'search', 'draft'],
     });
 
-    const content = await readFile(join(workspaceDir, 'AGENTS.md'), 'utf8');
-    expect(content).toContain('## Deep AI Worker Agent Studio');
-    expect(content).toContain('Agent Name: 公文起草专家');
-    expect(content).toContain('Role: 负责公文起草与润色');
-    expect(content).toContain('Agent Type: specialist');
-    expect(content).toContain('Business Goal: 输出结构化、可审阅的公文草稿');
-    expect(content).toContain('Guardrails: 缺少政策依据时必须先澄清，不得自行编造');
-    expect(content).toContain('Output Contract: 输出标题、正文、落款和政策依据说明');
-    expect(content).toContain('Enabled Skills: search-docs, policy-lookup');
-    expect(content).toContain('Trigger Modes: manual, channel');
-    expect(content).toContain('1. [instruction] 识别公文类型 | input: topic, audience | output: docType');
-    expect(content).toContain('2. [skill] 检索政策依据 -> policy-lookup | input: docType | output: policyReferences');
-    expect(content).toContain('query_policy_index(docType)');
-    expect(content).toContain('3. [agent] 交给审稿智能体复核 -> reviewer | input: draft, policyReferences | output: reviewNotes');
-    expect(content).toContain('4. [model] 生成公文草稿 -> zai/glm-5 | model: zai/glm-5 (on failure: retry)');
-    expect(content).toContain('### Execution Playbook');
-    expect(content).toContain('智能体类型：specialist。');
-    expect(content).toContain('业务目标：输出结构化、可审阅的公文草稿');
-    expect(content).toContain('执行边界：缺少政策依据时必须先澄清，不得自行编造');
-    expect(content).toContain('输出要求：输出标题、正文、落款和政策依据说明');
-    expect(content).toContain('仅优先使用这些已装配技能：search-docs、policy-lookup。');
-    expect(content).toContain('委派给智能体 "reviewer"');
+    const config = await readOpenClawJson();
+    const mainConfig = ((config.agents as { list: Array<Record<string, unknown>> }).list)
+      .find((agent) => agent.id === 'main') as Record<string, unknown>;
+
+    expect(mainConfig.name).toBe('Main Updated');
+    expect(mainConfig.identity).toEqual({
+      emoji: '✨',
+      avatar: 'https://example.com/avatar.png',
+    });
+    expect(mainConfig.model).toBeUndefined();
+    expect(mainConfig.skills).toEqual(['search', 'draft']);
+    expect(config.bindings).toEqual([
+      { agentId: 'main', match: { channel: 'telegram', accountId: 'default' } },
+      { agentId: 'main', match: { channel: 'discord', accountId: 'default' } },
+    ]);
+    expect(snapshot.agents.find((agent) => agent.id === 'main')).toMatchObject({
+      name: 'Main Updated',
+      modelRef: 'openai/gpt-5',
+      modelSource: 'default',
+      skills: ['search', 'draft'],
+      skillsSource: 'agent',
+      identity: {
+        emoji: '✨',
+        avatar: 'https://example.com/avatar.png',
+      },
+      channelTypes: ['telegram', 'discord'],
+    });
   });
 
-  it('migrates legacy studio config out of openclaw.json when listing agents', async () => {
+  it('strips legacy studio config from openclaw.json without creating sidecar metadata', async () => {
     await writeOpenClawJson({
       agents: {
         list: [
@@ -382,33 +421,18 @@ describe('agent config lifecycle', () => {
       expect.arrayContaining([
         expect.objectContaining({
           id: 'main',
-          profileType: 'coordinator',
-          description: '主协调角色',
         }),
         expect.objectContaining({
           id: 'writer',
-          description: '负责写作',
-          skillIds: ['draft'],
         }),
       ]),
     );
+    expect(snapshot.agents[0]).not.toHaveProperty('profileType');
+    expect(snapshot.agents[1]).not.toHaveProperty('skillIds');
 
     const config = await readOpenClawJson();
     expect(((config.agents as { list: Array<{ studio?: unknown }> }).list).every((agent) => agent.studio === undefined)).toBe(true);
-
-    const studioMetadata = await readAgentStudioJson();
-    expect(studioMetadata).toMatchObject({
-      agents: {
-        main: {
-          profileType: 'coordinator',
-          description: '主协调角色',
-        },
-        writer: {
-          description: '负责写作',
-          skillIds: ['draft'],
-        },
-      },
-    });
+    await expect(access(join(testHome, '.clawx', 'agent-studio.json'))).rejects.toThrow();
   });
 
   it('rejects invalid model ref formats when updating agent model', async () => {

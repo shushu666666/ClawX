@@ -1,8 +1,7 @@
 import { create } from 'zustand';
 import { hostApiFetch } from '@/lib/host-api';
-import { confirmGatewayImpact } from '@/lib/gateway-impact-confirm';
 import type { ChannelType } from '@/types/channel';
-import type { AgentProfileType, AgentSummary, AgentsSnapshot, AgentWorkflowNode } from '@/types/agent';
+import type { AgentIdentitySummary, AgentSummary, AgentsSnapshot } from '@/types/agent';
 import { guardGatewayTransitioning } from './gateway';
 
 interface AgentsState {
@@ -17,16 +16,6 @@ interface AgentsState {
   fetchAgents: () => Promise<void>;
   createAgent: (
     name: string,
-    options?: {
-      inheritWorkspace?: boolean;
-      studio?: {
-        profileType?: AgentProfileType | null;
-        description?: string | null;
-        objective?: string | null;
-        boundaries?: string | null;
-        outputContract?: string | null;
-      };
-    }
   ) => Promise<boolean>;
   updateAgent: (agentId: string, name: string) => Promise<boolean>;
   updateAgentModel: (
@@ -36,19 +25,19 @@ interface AgentsState {
       setAsDefault?: boolean;
     }
   ) => Promise<boolean>;
-  updateAgentStudio: (
+  updateAgentSkills: (
+    agentId: string,
+    skills: string[] | null,
+  ) => Promise<boolean>;
+  updateAgentDetails: (
     agentId: string,
     payload: {
-      profileType?: AgentProfileType | null;
-      description?: string | null;
-      objective?: string | null;
-      boundaries?: string | null;
-      outputContract?: string | null;
-      skillIds?: string[];
-      workflowSteps?: string[];
-      workflowNodes?: AgentWorkflowNode[];
-      triggerModes?: string[];
-    }
+      name?: string;
+      identity?: AgentIdentitySummary | null;
+      modelRef?: string | null;
+      setAsDefault?: boolean;
+      skills?: string[] | null;
+    },
   ) => Promise<boolean>;
   deleteAgent: (
     agentId: string,
@@ -95,35 +84,14 @@ export const useAgentsStore = create<AgentsState>((set) => ({
     }
   },
 
-  createAgent: async (
-    name: string,
-    options?: {
-      inheritWorkspace?: boolean;
-      studio?: {
-        profileType?: AgentProfileType | null;
-        description?: string | null;
-        objective?: string | null;
-        boundaries?: string | null;
-        outputContract?: string | null;
-      };
-    },
-  ) => {
+  createAgent: async (name: string) => {
     if (guardGatewayTransitioning()) return false;
-    const confirmed = await confirmGatewayImpact({
-      mode: 'refresh',
-      willApplyChanges: true,
-    });
-    if (!confirmed) {
-      return false;
-    }
     set({ error: null });
     try {
       const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>('/api/agents', {
         method: 'POST',
         body: JSON.stringify({
           name,
-          inheritWorkspace: options?.inheritWorkspace,
-          studio: options?.studio,
         }),
       });
       set(applySnapshot(snapshot));
@@ -136,13 +104,6 @@ export const useAgentsStore = create<AgentsState>((set) => ({
 
   updateAgent: async (agentId: string, name: string) => {
     if (guardGatewayTransitioning()) return false;
-    const confirmed = await confirmGatewayImpact({
-      mode: 'refresh',
-      willApplyChanges: true,
-    });
-    if (!confirmed) {
-      return false;
-    }
     set({ error: null });
     try {
       const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>(
@@ -168,13 +129,6 @@ export const useAgentsStore = create<AgentsState>((set) => ({
     },
   ) => {
     if (guardGatewayTransitioning()) return false;
-    const confirmed = await confirmGatewayImpact({
-      mode: 'refresh',
-      willApplyChanges: true,
-    });
-    if (!confirmed) {
-      return false;
-    }
     set({ error: null });
     try {
       const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>(
@@ -195,36 +149,35 @@ export const useAgentsStore = create<AgentsState>((set) => ({
     }
   },
 
-  updateAgentStudio: async (
-    agentId: string,
-    payload: {
-      profileType?: AgentProfileType | null;
-      description?: string | null;
-      objective?: string | null;
-      boundaries?: string | null;
-      outputContract?: string | null;
-      skillIds?: string[];
-      workflowSteps?: string[];
-      workflowNodes?: AgentWorkflowNode[];
-      triggerModes?: string[];
-    },
-  ) => {
+  updateAgentSkills: async (agentId: string, skills: string[] | null) => {
     if (guardGatewayTransitioning()) return false;
-    const confirmed = await confirmGatewayImpact({
-      mode: 'refresh',
-      willApplyChanges: true,
-    });
-    if (!confirmed) {
-      return false;
-    }
     set({ error: null });
     try {
       const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>(
-        `/api/agents/${encodeURIComponent(agentId)}/studio`,
+        `/api/agents/${encodeURIComponent(agentId)}/skills`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ skills }),
+        }
+      );
+      set(applySnapshot(snapshot));
+      return true;
+    } catch (error) {
+      set({ error: String(error) });
+      throw error;
+    }
+  },
+
+  updateAgentDetails: async (agentId, payload) => {
+    if (guardGatewayTransitioning()) return false;
+    set({ error: null });
+    try {
+      const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>(
+        `/api/agents/${encodeURIComponent(agentId)}/details`,
         {
           method: 'PUT',
           body: JSON.stringify(payload),
-        }
+        },
       );
       set(applySnapshot(snapshot));
       return true;
@@ -236,15 +189,7 @@ export const useAgentsStore = create<AgentsState>((set) => ({
 
   deleteAgent: async (agentId: string, options?: { skipImpactConfirm?: boolean }) => {
     if (guardGatewayTransitioning()) return false;
-    if (!options?.skipImpactConfirm) {
-      const confirmed = await confirmGatewayImpact({
-        mode: 'restart',
-        willApplyChanges: true,
-      });
-      if (!confirmed) {
-        return false;
-      }
-    }
+    void options;
     set({ error: null });
     try {
       const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>(
@@ -261,13 +206,6 @@ export const useAgentsStore = create<AgentsState>((set) => ({
 
   assignChannel: async (agentId: string, channelType: ChannelType) => {
     if (guardGatewayTransitioning()) return false;
-    const confirmed = await confirmGatewayImpact({
-      mode: 'refresh',
-      willApplyChanges: true,
-    });
-    if (!confirmed) {
-      return false;
-    }
     set({ error: null });
     try {
       const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>(
@@ -284,13 +222,6 @@ export const useAgentsStore = create<AgentsState>((set) => ({
 
   removeChannel: async (agentId: string, channelType: ChannelType) => {
     if (guardGatewayTransitioning()) return false;
-    const confirmed = await confirmGatewayImpact({
-      mode: 'refresh',
-      willApplyChanges: true,
-    });
-    if (!confirmed) {
-      return false;
-    }
     set({ error: null });
     try {
       const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>(
