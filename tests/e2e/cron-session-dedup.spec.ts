@@ -97,7 +97,9 @@ test.describe('Cron session deduplication', () => {
       const page = await getStableWindow(app);
       await expect(page.getByTestId('main-layout')).toBeVisible();
 
-      await expect(page.getByTestId(`sidebar-session-${CRON_SESSION_KEY}`)).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId('sidebar-session-section-cron')).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId('sidebar-session-section-toggle-cron').click();
+      await expect(page.getByTestId(`sidebar-session-${CRON_SESSION_KEY}`)).toBeVisible();
       await expect(page.getByTestId(`sidebar-session-${CRON_RUN_ALIAS_KEY}`)).toHaveCount(0);
       await expect(page.getByText('Cron: Daily report', { exact: true })).toHaveCount(1);
     } finally {

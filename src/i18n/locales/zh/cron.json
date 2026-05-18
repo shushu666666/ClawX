@@ -37,6 +37,8 @@
         "deliveryDescription": "选择仅在 {{appName}} 内保留结果，或把最终结果推送到外部通道。",
         "deliveryModeNone": "仅在 {{appName}} 内",
         "deliveryModeNoneDesc": "任务照常运行，结果只保留在应用内。",
+        "executionAgent": "执行 Agent",
+        "executionAgentDesc": "选择在应用内执行此定时任务的 Agent。",
         "deliveryModeAnnounce": "发送到外部通道",
         "deliveryModeAnnounceDesc": "将最终结果投递到已配置的消息通道。",
         "deliveryChannel": "通道",

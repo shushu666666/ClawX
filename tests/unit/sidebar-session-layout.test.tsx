@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Sidebar } from '@/components/layout/Sidebar';
 
@@ -269,6 +269,103 @@ describe('Sidebar session layout', () => {
       'sidebar-session-button-agent:research:sidebar-layout-b',
       'sidebar-session-button-agent:main:sidebar-layout-a',
     ]);
+  });
+
+  it('groups regular and cron sessions into separate sidebar sections', () => {
+    chatState.sessions = [
+      {
+        key: 'agent:main:main',
+        label: 'Main conversation',
+        pinned: false,
+        updatedAt: 2_000,
+      },
+      {
+        key: 'agent:main:cron:daily-report',
+        label: 'Cron: Daily report',
+        pinned: false,
+        updatedAt: 1_000,
+      },
+    ];
+    chatState.sessionLastActivity = {};
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    const historySection = screen.getByTestId('sidebar-session-section-history');
+    const cronSection = screen.getByTestId('sidebar-session-section-cron');
+
+    expect(historySection).toHaveTextContent('Session History');
+    expect(cronSection).toHaveTextContent('sidebar.cronTasks');
+    expect(screen.queryByTestId('sidebar-session-section-dream')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sidebar-session-section-toggle-history')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('sidebar-session-section-toggle-cron')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('sidebar-session-agent:main:main')).toBeVisible();
+    expect(screen.queryByTestId('sidebar-session-agent:main:cron:daily-report')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sidebar-session-section-toggle-cron'));
+
+    expect(screen.getByTestId('sidebar-session-agent:main:cron:daily-report')).toBeVisible();
+  });
+
+  it('groups dream sessions into the dream section and keeps them there after rename', () => {
+    chatState.sessions = [
+      {
+        key: 'agent:main:dream:main',
+        label: 'Night memory digest',
+        pinned: false,
+        updatedAt: 3_000,
+      },
+    ];
+    chatState.sessionLastActivity = {};
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    const dreamSection = screen.getByTestId('sidebar-session-section-dream');
+
+    expect(dreamSection).toHaveTextContent('Dream');
+    expect(screen.getByTestId('sidebar-session-section-toggle-dream')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('sidebar-session-agent:main:dream:main')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sidebar-session-section-toggle-dream'));
+
+    expect(screen.getByTestId('sidebar-session-agent:main:dream:main')).toBeVisible();
+    expect(screen.getByTestId('sidebar-session-title-agent:main:dream:main')).toHaveTextContent('Night memory digest');
+  });
+
+  it('keeps pinned sessions out of the grouped unpinned sections', () => {
+    chatState.sessions = [
+      {
+        key: 'agent:main:main',
+        label: 'Pinned conversation',
+        pinned: true,
+        pinOrder: 1,
+      },
+      {
+        key: 'agent:main:cron:daily-report',
+        label: 'Cron: Daily report',
+        pinned: false,
+      },
+    ];
+    chatState.sessionLastActivity = {};
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    const pinnedSection = screen.getByTestId('sidebar-pinned-sessions');
+    const sessionList = screen.getByTestId('sidebar-session-list');
+
+    expect(pinnedSection).toContainElement(screen.getByTestId('sidebar-session-agent:main:main'));
+    expect(sessionList).not.toContainElement(screen.getByTestId('sidebar-session-agent:main:main'));
   });
 
   it('shows the version and a green status dot below settings when the system is healthy', () => {

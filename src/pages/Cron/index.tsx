@@ -48,8 +48,10 @@ import { hostApiFetch } from '@/lib/host-api';
 import { useBranding } from '@/lib/branding';
 import { cn } from '@/lib/utils';
 import { useCronStore } from '@/stores/cron';
+import { useAgentsStore } from '@/stores/agents';
 import { isCronSessionKey } from '@/stores/chat/cron-session-utils';
 import { useGatewayStore } from '@/stores/gateway';
+import type { AgentSummary } from '@/types/agent';
 import type {
   CronFailureAlert,
   CronJob,
@@ -466,8 +468,20 @@ function normalizeEveryInput(everyMs: number | undefined): Pick<CronFormState, '
   return { everyAmount: String(Math.max(1, Math.round(everyMs / 60_000))), everyUnit: 'minutes' };
 }
 
-function formFromJob(job?: CronJob): CronFormState {
-  if (!job) return { ...defaultForm };
+function resolveCronAgentId(agentId: string | null | undefined, fallbackAgentId = 'main'): string {
+  const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
+  if (normalizedAgentId) return normalizedAgentId;
+  const normalizedFallback = fallbackAgentId.trim();
+  return normalizedFallback || 'main';
+}
+
+function formFromJob(job?: CronJob, fallbackAgentId = 'main'): CronFormState {
+  if (!job) {
+    return {
+      ...defaultForm,
+      agentId: resolveCronAgentId(undefined, fallbackAgentId),
+    };
+  }
   const schedule = typeof job.schedule === 'string' ? { kind: 'cron' as const, expr: job.schedule } : job.schedule;
   const payload = job.payload ?? { kind: 'agentTurn' as const, message: job.message };
   const failureAlert = job.failureAlert;
@@ -492,7 +506,7 @@ function formFromJob(job?: CronJob): CronFormState {
     scheduleExact: schedule.kind === 'cron' && schedule.staggerMs === 0,
     staggerAmount: schedule.kind === 'cron' && schedule.staggerMs && schedule.staggerMs > 0 ? String(Math.round(schedule.staggerMs / 1000)) : '',
     staggerUnit: 'seconds',
-    agentId: job.agentId ?? '',
+    agentId: resolveCronAgentId(job.agentId, fallbackAgentId),
     sessionKey: job.sessionKey ?? '',
     sessionTarget: job.sessionTarget === 'main' ? 'main' : 'isolated',
     wakeMode: job.wakeMode === 'now' ? 'now' : 'next-heartbeat',
@@ -594,13 +608,13 @@ function buildFailureAlert(form: CronFormState, t: TFunction<'cron'>): CronFailu
   };
 }
 
-function buildInput(form: CronFormState, t: TFunction<'cron'>): CronJobCreateInput {
+function buildInput(form: CronFormState, t: TFunction<'cron'>, fallbackAgentId = 'main'): CronJobCreateInput {
   if (!form.name.trim()) throw new Error(t('validation.nameRequired'));
   const payload = buildPayload(form, t);
   return {
     name: form.name.trim(),
     description: form.description.trim() || undefined,
-    agentId: form.agentId.trim() || undefined,
+    agentId: resolveCronAgentId(form.agentId, fallbackAgentId),
     sessionKey: form.sessionKey.trim() || undefined,
     sessionTarget: form.sessionTarget,
     wakeMode: form.wakeMode,
@@ -997,22 +1011,27 @@ function CronJobEditorDrawer({
   open,
   job,
   configuredChannels,
+  agents,
+  defaultAgentId,
   onClose,
   onSave,
 }: {
   open: boolean;
   job?: CronJob;
   configuredChannels: DeliveryChannelGroup[];
+  agents: AgentSummary[];
+  defaultAgentId: string;
   onClose: () => void;
   onSave: (input: CronJobCreateInput) => Promise<void>;
 }) {
   const { t } = useTranslation('cron');
   const branding = useBranding();
-  const [form, setFormState] = useState<CronFormState>(() => formFromJob(job));
+  const [form, setFormState] = useState<CronFormState>(() => formFromJob(job, defaultAgentId));
   const [dialogScheduleKind, setDialogScheduleKind] = useState<ScheduleKind>(() => scheduleKindFromJob(job));
   const [saving, setSaving] = useState(false);
   const [channelTargetOptions, setChannelTargetOptions] = useState<ChannelTargetOption[]>([]);
   const [channelTargetsError, setChannelTargetsError] = useState<string | null>(null);
+  const fetchAgents = useAgentsStore((state) => state.fetchAgents);
   const selectableChannels = configuredChannels.filter((group) => TESTED_CRON_DELIVERY_CHANNELS.has(group.channelType));
   const selectedChannel = selectableChannels.find((group) => group.channelType === form.deliveryChannel);
   const accountId = form.deliveryAccountId || selectedChannel?.defaultAccountId || '';
@@ -1023,6 +1042,21 @@ function CronJobEditorDrawer({
       ...channelTargetOptions.filter((option) => option.value !== form.deliveryTo),
     ]
     : channelTargetOptions;
+  const availableAgents = useMemo(() => {
+    const fallbackId = resolveCronAgentId(undefined, defaultAgentId);
+    const entries = agents.length > 0
+      ? agents
+      : [{ id: fallbackId, name: t('values.mainAgent'), isDefault: fallbackId === 'main' } as AgentSummary];
+    const seen = new Set<string>();
+    return entries
+      .filter((agent) => {
+        const normalizedAgentId = agent.id.trim();
+        if (!normalizedAgentId || seen.has(normalizedAgentId)) return false;
+        seen.add(normalizedAgentId);
+        return true;
+      })
+      .sort((left, right) => Number(Boolean(right.isDefault)) - Number(Boolean(left.isDefault)) || left.name.localeCompare(right.name));
+  }, [agents, defaultAgentId, t]);
   const setForm = (patch: Partial<CronFormState>) => setFormState((current) => ({ ...current, ...patch }));
 
   useEffect(() => {
@@ -1031,6 +1065,16 @@ function CronJobEditorDrawer({
     setFormState(nextForm);
     setDialogScheduleKind(scheduleKindFromJob(job));
   }, [job, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    void fetchAgents();
+  }, [fetchAgents, open]);
+
+  useEffect(() => {
+    if (!open || form.agentId.trim()) return;
+    setForm({ agentId: resolveCronAgentId(undefined, defaultAgentId) });
+  }, [defaultAgentId, form.agentId, open]);
 
   useEffect(() => {
     if (!open || form.deliveryMode !== 'announce' || !form.deliveryChannel) {
@@ -1075,7 +1119,7 @@ function CronJobEditorDrawer({
         deliveryChannel: form.deliveryMode === 'announce' ? form.deliveryChannel : '',
         deliveryTo: form.deliveryMode === 'announce' ? form.deliveryTo : '',
         deliveryAccountId: form.deliveryMode === 'announce' ? form.deliveryAccountId : '',
-      }, t));
+      }, t, defaultAgentId));
       toast.success(job ? t('toast.updated') : t('toast.created'));
       onClose();
     } catch (error) {
@@ -1242,6 +1286,24 @@ function CronJobEditorDrawer({
               </Button>
             </div>
 
+            {form.deliveryMode === 'none' && (
+              <div className="space-y-2 rounded-2xl border border-black/5 bg-background p-4 shadow-sm dark:border-white/5 dark:bg-muted">
+                <Label htmlFor="cron-agent-select" className="text-[13px] font-bold text-foreground/80">{t('dialog.executionAgent')}</Label>
+                <SelectField
+                  id="cron-agent-select"
+                  value={resolveCronAgentId(form.agentId, defaultAgentId)}
+                  onChange={(event) => setForm({ agentId: event.target.value })}
+                >
+                  {availableAgents.map((agent) => (
+                    <option key={agent.id} value={agent.id}>
+                      {agent.name}{agent.isDefault ? ` (${t('values.mainAgent')})` : ''}
+                    </option>
+                  ))}
+                </SelectField>
+                <p className="text-[12px] text-muted-foreground">{t('dialog.executionAgentDesc')}</p>
+              </div>
+            )}
+
             {form.deliveryMode === 'announce' && (
               <div className="space-y-3 rounded-2xl border border-black/5 bg-background p-4 shadow-sm dark:border-white/5 dark:bg-muted">
                 <div className="space-y-2">
@@ -1376,6 +1438,8 @@ function CronJobDetailsDrawer({ job, open, onClose, onEdit, onRuns }: { job?: Cr
 export function Cron() {
   const { t } = useTranslation('cron');
   const gatewayStatus = useGatewayStore((state) => state.status);
+  const agents = useAgentsStore((state) => state.agents);
+  const defaultAgentId = useAgentsStore((state) => state.defaultAgentId);
   const {
     jobs,
     error,
@@ -1501,6 +1565,8 @@ export function Cron() {
         open={showEditor}
         job={editingJob}
         configuredChannels={configuredChannels}
+        agents={agents}
+        defaultAgentId={defaultAgentId}
         onClose={() => {
           setShowEditor(false);
           setEditingJob(undefined);

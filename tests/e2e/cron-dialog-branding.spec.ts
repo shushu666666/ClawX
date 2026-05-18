@@ -91,6 +91,37 @@ test.describe('Cron task dialog branding', () => {
               },
             },
           },
+          '["/api/agents","GET"]': {
+            ok: true,
+            data: {
+              status: 200,
+              ok: true,
+              json: {
+                success: true,
+                agents: [
+                  {
+                    id: 'main',
+                    name: '主 Agent',
+                    isDefault: true,
+                    modelDisplay: 'gpt-5',
+                    inheritedModel: true,
+                    workspace: '/tmp/main',
+                    agentDir: '/tmp/main/agent',
+                    mainSessionKey: 'agent:main:main',
+                    channelTypes: [],
+                    skillIds: [],
+                    workflowSteps: [],
+                    triggerModes: [],
+                  },
+                ],
+                defaultAgentId: 'main',
+                defaultModelRef: 'openai/gpt-5',
+                configuredChannelTypes: [],
+                channelOwners: {},
+                channelAccountOwners: {},
+              },
+            },
+          },
         },
       });
 

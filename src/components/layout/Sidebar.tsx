@@ -11,6 +11,7 @@ import {
   Download,
   Puzzle,
   Clock,
+  ChevronRight,
   Settings as SettingsIcon,
   PanelLeftClose,
   PanelLeft,
@@ -34,6 +35,8 @@ import { useTranslation } from 'react-i18next';
 import { AppLogo } from '@/components/branding/AppLogo';
 import { useBranding } from '@/lib/branding';
 import { SettingsHub } from '@/components/settings/SettingsHub';
+import { isCronSessionKey } from '@/stores/chat/cron-session-utils';
+import { isDreamSessionKey } from '@/stores/chat/dream-session-utils';
 import { isSessionRunning } from '@/stores/chat/session-running';
 
 const SIDEBAR_EXPANDED_MIN_WIDTH = 240;
@@ -41,6 +44,14 @@ const SIDEBAR_EXPANDED_MAX_WIDTH = 420;
 const SIDEBAR_COLLAPSED_WIDTH = 64;
 const SESSION_AGENT_BADGE_WIDTH = 'w-[63px]';
 let lastSkillsSearchSnapshot = '';
+
+type SidebarSessionSectionKey = 'history' | 'cron' | 'dream';
+
+interface SidebarSessionSection {
+  key: SidebarSessionSectionKey;
+  label: string;
+  sessions: ChatSession[];
+}
 
 function getSessionActivitySortValue(
   session: Pick<ChatSession, 'key' | 'updatedAt'>,
@@ -131,6 +142,17 @@ function getAgentIdFromSessionKey(sessionKey: string): string {
   if (!sessionKey.startsWith('agent:')) return 'main';
   const [, agentId] = sessionKey.split(':');
   return agentId || 'main';
+}
+
+function classifySidebarSession(session: Pick<ChatSession, 'key'>): SidebarSessionSectionKey {
+  const sessionKey = session.key || '';
+  if (isDreamSessionKey(sessionKey)) {
+    return 'dream';
+  }
+  if (isCronSessionKey(sessionKey)) {
+    return 'cron';
+  }
+  return 'history';
 }
 
 function formatGatewayRestartElapsed(seconds: number, isChinese: boolean): string {
@@ -313,6 +335,11 @@ export function Sidebar() {
   const [openSessionMenuKey, setOpenSessionMenuKey] = useState<string | null>(null);
   const [settingsHubOpen, setSettingsHubOpen] = useState(false);
   const [checkingSidebarUpdate, setCheckingSidebarUpdate] = useState(false);
+  const [sectionExpanded, setSectionExpanded] = useState<Record<SidebarSessionSectionKey, boolean>>({
+    history: true,
+    cron: false,
+    dream: false,
+  });
   const [gatewayHintNow, setGatewayHintNow] = useState(() => Date.now());
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const sessionMenuPanelRef = useRef<HTMLDivElement | null>(null);
@@ -482,6 +509,7 @@ export function Sidebar() {
 
   const isChinese = i18n.resolvedLanguage?.startsWith('zh') ?? false;
   const sessionSectionLabel = isChinese ? '会话记录' : 'Session History';
+  const dreamSectionLabel = isChinese ? '梦境' : 'Dream';
   const gatewayStatusHintLabel = formatSidebarGatewayHintLabel(gatewayStatus.state, isChinese);
   const showGatewayStatusHint = gatewayStatus.state !== 'running';
   const showGatewayStatusElapsed = gatewayStatus.state === 'starting' || gatewayStatus.state === 'reconnecting';
@@ -715,6 +743,41 @@ export function Sidebar() {
     );
   };
 
+  const renderSessionSection = (section: SidebarSessionSection) => {
+    const expanded = sectionExpanded[section.key];
+    return (
+      <div
+        key={section.key}
+        data-testid={`sidebar-session-section-${section.key}`}
+        className="mb-2 last:mb-0"
+      >
+        <button
+          type="button"
+          data-testid={`sidebar-session-section-toggle-${section.key}`}
+          aria-expanded={expanded}
+          onClick={() => {
+            setSectionExpanded((current) => ({
+              ...current,
+              [section.key]: !current[section.key],
+            }));
+          }}
+          className="flex w-full items-center gap-1.5 rounded-lg px-3 py-1.5 text-left text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70 transition-colors hover:bg-[#eef3fb] hover:text-foreground/80 dark:hover:bg-white/5"
+        >
+          <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 transition-transform', expanded && 'rotate-90')} />
+          <span className="truncate">{section.label}</span>
+        </button>
+        {expanded && (
+          <div
+            data-testid={`sidebar-session-section-body-${section.key}`}
+            className="mt-1 space-y-1 pl-4"
+          >
+            {section.sessions.map(renderSessionRow)}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const pinnedSessions = useMemo(() => [...sessions]
     .filter((session) => session.pinned)
     .sort((a, b) => {
@@ -726,6 +789,23 @@ export function Sidebar() {
   const unpinnedSessions = useMemo(() => [...sessions]
     .filter((session) => !session.pinned)
     .sort((a, b) => compareSessionsByActivityDesc(a, b, sessionLastActivity)), [sessionLastActivity, sessions]);
+  const sessionSections = useMemo<SidebarSessionSection[]>(() => {
+    const grouped = {
+      history: [] as ChatSession[],
+      cron: [] as ChatSession[],
+      dream: [] as ChatSession[],
+    };
+
+    for (const session of unpinnedSessions) {
+      grouped[classifySidebarSession(session)].push(session);
+    }
+
+    return [
+      { key: 'history', label: sessionSectionLabel, sessions: grouped.history },
+      { key: 'cron', label: t('sidebar.cronTasks'), sessions: grouped.cron },
+      { key: 'dream', label: dreamSectionLabel, sessions: grouped.dream },
+    ].filter((section) => section.sessions.length > 0);
+  }, [dreamSectionLabel, sessionSectionLabel, t, unpinnedSessions]);
 
   const renderedSidebarWidth = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth;
   const activeSessionMenuSession = openSessionMenuKey
@@ -862,14 +942,11 @@ export function Sidebar() {
       {/* Session list */}
       {!sidebarCollapsed && (
         <div className="mt-2 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-2">
-          <div className="px-3 pb-1.5 text-[11px] font-medium text-muted-foreground/70 tracking-[0.01em]">
-            {sessionSectionLabel}
-          </div>
           <div data-testid="sidebar-pinned-sessions">
             {pinnedSessions.map(renderSessionRow)}
           </div>
           <div data-testid="sidebar-session-list">
-            {unpinnedSessions.map(renderSessionRow)}
+            {sessionSections.map(renderSessionSection)}
           </div>
         </div>
       )}

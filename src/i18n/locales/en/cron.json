@@ -37,6 +37,8 @@
         "deliveryDescription": "Choose whether this task stays in {{appName}} or is pushed to an external channel.",
         "deliveryModeNone": "In {{appName}} only",
         "deliveryModeNoneDesc": "Run the task and keep the result in the app.",
+        "executionAgent": "Execution Agent",
+        "executionAgentDesc": "Choose which agent runs this scheduled task inside the app.",
         "deliveryModeAnnounce": "External channel",
         "deliveryModeAnnounceDesc": "Send the final result through a configured channel.",
         "deliveryChannel": "Channel",
