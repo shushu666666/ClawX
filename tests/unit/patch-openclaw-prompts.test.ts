@@ -73,6 +73,34 @@ describe('patchOpenClawPrompts', () => {
         '\t\t\t\t\tmessage: parsedMessage,',
         '\t\t\t\t\tsavedAttachments: await persistedImagesPromise',
         '\t\t\t\t});',
+        '\t\t\tconst appendWebchatAgentAudioTranscriptIfNeeded = async (payload) => {',
+        '\t\t\t\tif (!agentRunStarted || appendedWebchatAgentAudio || !isMediaBearingPayload(payload)) return;',
+        '\t\t\t\tconst audioMessage = await buildWebchatAudioOnlyAssistantMessage([payload], {',
+        '\t\t\t\t\tlocalRoots: getAgentScopedMediaLocalRoots(cfg, agentId),',
+        '\t\t\t\t\tonLocalAudioAccessDenied: (message) => {',
+        '\t\t\t\t\t\tcontext.logGateway.warn(`webchat audio embedding denied local path: ${message}`);',
+        '\t\t\t\t\t}',
+        '\t\t\t\t});',
+        '\t\t\t\tif (!audioMessage) return;',
+        '\t\t\t\tconst { storePath: latestStorePath, entry: latestEntry } = loadSessionEntry(sessionKey);',
+        '\t\t\t\tconst sessionId = latestEntry?.sessionId ?? entry?.sessionId ?? clientRunId;',
+        '\t\t\t\tconst appended = appendAssistantTranscriptMessage({',
+        '\t\t\t\t\tmessage: audioMessage.transcriptText,',
+        '\t\t\t\t\tcontent: audioMessage.content,',
+        '\t\t\t\t\tsessionId,',
+        '\t\t\t\t\tstorePath: latestStorePath,',
+        '\t\t\t\t\tsessionFile: latestEntry?.sessionFile,',
+        '\t\t\t\t\tagentId,',
+        '\t\t\t\t\tcreateIfMissing: true,',
+        '\t\t\t\t\tidempotencyKey: `${clientRunId}:assistant-audio`',
+        '\t\t\t\t});',
+        '\t\t\t\tif (appended.ok) {',
+        '\t\t\t\t\tappendedWebchatAgentAudio = true;',
+        '\t\t\t\t\treturn;',
+        '\t\t\t\t}',
+        '\t\t\t\tcontext.logGateway.warn(`webchat transcript append failed for audio reply: ${appended.error ?? "unknown error"}`);',
+        '\t\t\t};',
+        '\t\t\t\t} else emitUserTranscriptUpdate();',
       ].join('\n')],
       ['get-reply-test.js', [
         'const followupRun = {',
@@ -169,6 +197,9 @@ describe('patchOpenClawPrompts', () => {
     expect(patchedChat).toContain('VisibleBody: visibleMessage');
     expect(patchedChat).toContain('displayMessage: visibleMessage');
     expect(patchedChat).toContain('fallbackMessage: parsedMessage');
+    expect(patchedChat).toContain('const appendWebchatAgentErrorTranscriptIfNeeded = async () =>');
+    expect(patchedChat).toContain('idempotencyKey: `${clientRunId}:assistant-error`');
+    expect(patchedChat).toContain('const agentErrorMessage = await appendWebchatAgentErrorTranscriptIfNeeded();');
 
     const patchedReply = await readFile(join(distDir, 'get-reply-test.js'), 'utf8');
     expect(patchedReply).toContain('visiblePromptText: ctx.VisibleBody ?? baseBodyTrimmedRaw');
