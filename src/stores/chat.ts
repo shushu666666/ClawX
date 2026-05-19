@@ -4,6 +4,7 @@
  * Communicates with OpenClaw Gateway via renderer WebSocket RPC.
  */
 import { create } from 'zustand';
+import { buildAgentExecutionMetadata } from '@/lib/agent-execution-context';
 import { isWithinCompletedTurnProcessGrace } from '@/lib/chat-turn-grace';
 import { normalizeAppError } from '@/lib/error-model';
 import { hostApiFetch } from '@/lib/host-api';
@@ -224,7 +225,7 @@ function extractSessionRuntimePatch(patch: Partial<ChatState>): SessionRuntimePa
       writableRuntimePatch[key] = patch[key];
     }
   }
-  return runtimePatch as SessionRuntimePatch;
+  return runtimePatch;
 }
 
 function hasSessionRuntimePatch(patch: SessionRuntimePatch): boolean {
@@ -2000,6 +2001,48 @@ function ensureSessionEntry(sessions: ChatSession[], sessionKey: string): ChatSe
     return sessions;
   }
   return [...sessions, { key: sessionKey, displayName: sessionKey }];
+}
+
+function buildAgentExecutionMetadataForSession(
+  sessionKey: string,
+  mode: 'full' | 'model_only' = 'full',
+  modelRefOverride?: string | null,
+): string | null {
+  const agentId = getAgentIdFromSessionKey(sessionKey);
+  const agent = useAgentsStore.getState().agents.find((item) => item.id === agentId);
+  if (!agent) return null;
+  const preferredModel = resolveSessionPreferredModel(sessionKey, modelRefOverride);
+  const agentForMetadata = mode === 'model_only'
+    ? {
+        ...agent,
+        description: null,
+        objective: null,
+        boundaries: null,
+        outputContract: null,
+        skillIds: [],
+        workflowSteps: [],
+        workflowNodes: [],
+        triggerModes: [],
+        modelRef: preferredModel,
+      }
+    : {
+        ...agent,
+        modelRef: preferredModel || null,
+      };
+  return buildAgentExecutionMetadata(agentForMetadata);
+}
+
+function injectAgentExecutionMetadata(
+  message: string,
+  sessionKey: string,
+  isFirstUserMessage: boolean,
+  modelRefOverride?: string | null,
+): string {
+  const metadata = isFirstUserMessage
+    ? buildAgentExecutionMetadataForSession(sessionKey, 'full', modelRefOverride)
+    : buildAgentExecutionMetadataForSession(sessionKey, 'model_only', modelRefOverride);
+  if (!metadata) return message;
+  return message ? `${metadata}${message}` : metadata;
 }
 
 function clearSessionEntryFromMap<T extends Record<string, unknown>>(entries: T, sessionKey: string): T {
@@ -4405,9 +4448,14 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
     const existingMessages = get().messages;
     const existingSessions = get().sessions;
     const existingSessionLabels = get().sessionLabels;
-    const baseMessage = trimmed || (attachments?.length ? 'Process the attached file(s).' : '');
-    const messageForGateway = baseMessage;
     const isFirstUserMessage = !existingMessages.some((message) => message.role === 'user');
+    const baseMessage = trimmed || (attachments?.length ? 'Process the attached file(s).' : '');
+    const messageForGateway = injectAgentExecutionMetadata(
+      baseMessage,
+      currentSessionKey,
+      isFirstUserMessage,
+      dispatchModelRef,
+    );
     const visibleUserContent = trimmed || (attachments?.length ? '(file attached)' : '');
     const autoSessionLabel = !currentSessionKey.endsWith(':main')
       && isFirstUserMessage

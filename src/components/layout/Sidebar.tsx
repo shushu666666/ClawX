@@ -800,11 +800,13 @@ export function Sidebar() {
       grouped[classifySidebarSession(session)].push(session);
     }
 
-    return [
+    const sections: SidebarSessionSection[] = [
       { key: 'history', label: sessionSectionLabel, sessions: grouped.history },
       { key: 'cron', label: t('sidebar.cronTasks'), sessions: grouped.cron },
       { key: 'dream', label: dreamSectionLabel, sessions: grouped.dream },
-    ].filter((section) => section.sessions.length > 0);
+    ];
+
+    return sections.filter((section) => section.sessions.length > 0);
   }, [dreamSectionLabel, sessionSectionLabel, t, unpinnedSessions]);
 
   const renderedSidebarWidth = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth;

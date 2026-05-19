@@ -1369,7 +1369,7 @@ function AgentPickerItem({
     >
       <span className="text-[14px] font-medium text-foreground">{agent.name}</span>
       <span className="text-[11px] text-muted-foreground">
-        {agent.modelRef ?? 'Default model'}
+        {agent.modelDisplay}
       </span>
     </button>
   );
