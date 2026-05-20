@@ -11,6 +11,7 @@ import {
   Download,
   Puzzle,
   Clock,
+  Search,
   ChevronRight,
   Settings as SettingsIcon,
   PanelLeftClose,
@@ -35,6 +36,7 @@ import { useTranslation } from 'react-i18next';
 import { AppLogo } from '@/components/branding/AppLogo';
 import { useBranding } from '@/lib/branding';
 import { SettingsHub } from '@/components/settings/SettingsHub';
+import { OPEN_GLOBAL_SESSION_SEARCH_EVENT } from '@/components/search/GlobalSessionSearchDialog';
 import { isCronSessionKey } from '@/stores/chat/cron-session-utils';
 import { isDreamSessionKey } from '@/stores/chat/dream-session-utils';
 import { isSessionRunning } from '@/stores/chat/session-running';
@@ -129,6 +131,36 @@ function NavItem({ to, icon, label, badge, collapsed, onClick, testId }: NavItem
         </>
       )}
     </NavLink>
+  );
+}
+
+interface NavActionItemProps {
+  icon: React.ReactNode;
+  label: string;
+  collapsed?: boolean;
+  onClick: () => void;
+  testId?: string;
+}
+
+function NavActionItem({ icon, label, collapsed, onClick, testId }: NavActionItemProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      data-testid={testId}
+      className={cn(
+        'flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-[14px] font-medium transition-all duration-200',
+        'text-foreground/78 hover:bg-[#eef3fb] hover:text-foreground dark:hover:bg-white/5',
+        collapsed && 'justify-center px-0',
+      )}
+    >
+      <div className="flex shrink-0 items-center justify-center text-muted-foreground">
+        {icon}
+      </div>
+      {!collapsed && (
+        <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{label}</span>
+      )}
+    </button>
   );
 }
 
@@ -939,6 +971,13 @@ export function Sidebar() {
             collapsed={sidebarCollapsed}
           />
         ))}
+        <NavActionItem
+          icon={<Search className="h-[18px] w-[18px]" strokeWidth={2} />}
+          label={t('sidebar.search')}
+          collapsed={sidebarCollapsed}
+          testId="sidebar-nav-global-search"
+          onClick={() => window.dispatchEvent(new Event(OPEN_GLOBAL_SESSION_SEARCH_EVENT))}
+        />
       </nav>
 
       {/* Session list */}

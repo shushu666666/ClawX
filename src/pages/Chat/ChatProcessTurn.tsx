@@ -40,6 +40,9 @@ type ProcessInteractionProps = {
   onProcessSectionExpand?: () => void;
   onOpenAttachmentPreview?: AttachmentPreviewHandler;
   scrollAnchorPrefix: string;
+  searchHighlightQuery?: string;
+  searchHighlightActive?: boolean;
+  searchHighlightMatchOrdinal?: number | null;
 };
 
 function normalizeProcessLocale(language: string | undefined): 'en' | 'zh' {
@@ -378,6 +381,9 @@ export function CollapsedProcessTurn({
   onProcessSectionExpand,
   onOpenAttachmentPreview,
   scrollAnchorPrefix,
+  searchHighlightQuery,
+  searchHighlightActive,
+  searchHighlightMatchOrdinal,
 }: ProcessDisplaySettings & ProcessInteractionProps & {
   userMessage: RawMessage;
   intermediateMessages: RawMessage[];
@@ -412,6 +418,9 @@ export function CollapsedProcessTurn({
         showThinking={showThinking}
         onOpenAttachmentPreview={onOpenAttachmentPreview}
         scrollAnchorPrefix={`${scrollAnchorPrefix}:user`}
+        searchHighlightQuery={searchHighlightQuery}
+        searchHighlightActive={searchHighlightActive}
+        searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
       />
 
       {hasProcessSection && (
@@ -439,6 +448,9 @@ export function CollapsedProcessTurn({
           hideAvatar={hasProcessSection}
           onOpenAttachmentPreview={onOpenAttachmentPreview}
           scrollAnchorPrefix={`${scrollAnchorPrefix}:final`}
+          searchHighlightQuery={searchHighlightQuery}
+          searchHighlightActive={searchHighlightActive}
+          searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
         />
       )}
 
@@ -449,6 +461,9 @@ export function CollapsedProcessTurn({
             showThinking={showThinking}
             onOpenAttachmentPreview={onOpenAttachmentPreview}
             scrollAnchorPrefix={`${scrollAnchorPrefix}:final`}
+            searchHighlightQuery={searchHighlightQuery}
+            searchHighlightActive={searchHighlightActive}
+            searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
           />
           {pipelineMissesAssistantBody && (
             <div
@@ -473,6 +488,9 @@ export function ActiveTurn({
   onProcessSectionExpand,
   onOpenAttachmentPreview,
   scrollAnchorPrefix,
+  searchHighlightQuery,
+  searchHighlightActive,
+  searchHighlightMatchOrdinal,
 }: ProcessDisplaySettings & ProcessInteractionProps & {
   turn: ActiveTurnViewModel;
 }) {
@@ -541,6 +559,9 @@ export function ActiveTurn({
           showThinking={showThinking}
           onOpenAttachmentPreview={onOpenAttachmentPreview}
           scrollAnchorPrefix={`${scrollAnchorPrefix}:user`}
+          searchHighlightQuery={searchHighlightQuery}
+          searchHighlightActive={searchHighlightActive}
+          searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
         />
       </div>
 
@@ -574,6 +595,9 @@ export function ActiveTurn({
           hideAvatar={hasProcessSection}
           onOpenAttachmentPreview={onOpenAttachmentPreview}
           scrollAnchorPrefix={`${scrollAnchorPrefix}:final`}
+          searchHighlightQuery={searchHighlightQuery}
+          searchHighlightActive={searchHighlightActive}
+          searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
         />
       )}
 
@@ -585,6 +609,9 @@ export function ActiveTurn({
           isStreaming={sending}
           onOpenAttachmentPreview={onOpenAttachmentPreview}
           scrollAnchorPrefix={`${scrollAnchorPrefix}:final-streaming`}
+          searchHighlightQuery={searchHighlightQuery}
+          searchHighlightActive={searchHighlightActive}
+          searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
         />
       )}
 

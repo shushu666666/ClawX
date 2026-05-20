@@ -25,6 +25,7 @@ import { normalizeExternalHttpUrl } from '@/components/markdown/markdown-links';
 import { ClampedFileName } from './ClampedFileName';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
+import { renderSearchHighlightedNode, renderSearchHighlightedText } from './search-highlight';
 
 interface ChatMessageProps {
   message: RawMessage;
@@ -34,6 +35,9 @@ interface ChatMessageProps {
   reserveAvatarSpace?: boolean;
   constrainWidth?: boolean;
   scrollAnchorPrefix?: string;
+  searchHighlightQuery?: string;
+  searchHighlightActive?: boolean;
+  searchHighlightMatchOrdinal?: number | null;
   onOpenAttachmentPreview?: (file: AttachedFileMeta) => void;
   streamingTools?: Array<{
     id?: string;
@@ -198,6 +202,9 @@ function areChatMessagePropsEqual(prev: ChatMessageProps, next: ChatMessageProps
   if (prev.reserveAvatarSpace !== next.reserveAvatarSpace) return false;
   if (prev.constrainWidth !== next.constrainWidth) return false;
   if (prev.scrollAnchorPrefix !== next.scrollAnchorPrefix) return false;
+  if (prev.searchHighlightQuery !== next.searchHighlightQuery) return false;
+  if (prev.searchHighlightActive !== next.searchHighlightActive) return false;
+  if (prev.searchHighlightMatchOrdinal !== next.searchHighlightMatchOrdinal) return false;
   if (!areStreamingToolsEqual(prev.streamingTools, next.streamingTools)) return false;
   if (
     prev.message !== next.message
@@ -262,6 +269,9 @@ function ChatMessageInner({
   reserveAvatarSpace = false,
   constrainWidth = true,
   scrollAnchorPrefix,
+  searchHighlightQuery = '',
+  searchHighlightActive = false,
+  searchHighlightMatchOrdinal = null,
   onOpenAttachmentPreview,
   streamingTools = [],
 }: ChatMessageProps) {
@@ -428,6 +438,9 @@ function ChatMessageInner({
               fontSize={bodyFontSize}
               assistantMessageStyle={assistantMessageStyle}
               anchorPrefix={messageAnchorPrefix}
+              searchHighlightQuery={searchHighlightQuery}
+              searchHighlightActive={searchHighlightActive}
+              searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
             />
           )}
 
@@ -609,6 +622,9 @@ function ChatMessageInner({
             fontSize={bodyFontSize}
             assistantMessageStyle={assistantMessageStyle}
             anchorPrefix={messageAnchorPrefix}
+            searchHighlightQuery={searchHighlightQuery}
+            searchHighlightActive={searchHighlightActive}
+            searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
           />
         )}
 
@@ -816,9 +832,15 @@ const MessageMetaBar = memo(function MessageMetaBar({
 
 function createMarkdownComponentOverrides(
   getAnchorProps?: (blockType: string, children: ReactNode) => ChatScrollBlockAnchorProps,
+  searchHighlight?: { query: string; active: boolean },
 ): MarkdownComponents {
   const buildAnchor = (blockType: string, children: ReactNode) => (
     getAnchorProps ? getAnchorProps(blockType, children) : {}
+  );
+  const highlightChildren = (children: ReactNode, keyPrefix: string) => (
+    searchHighlight?.query.trim()
+      ? renderSearchHighlightedNode(children, searchHighlight, keyPrefix)
+      : children
   );
 
   return {
@@ -857,63 +879,63 @@ function createMarkdownComponentOverrides(
     blockquote({ children, node: _node, ...props }) {
       return (
         <blockquote {...props} {...buildAnchor('blockquote', children)}>
-          {children}
+          {highlightChildren(children, 'blockquote')}
         </blockquote>
       );
     },
     h1({ children, node: _node, ...props }) {
       return (
         <h1 {...props} {...buildAnchor('heading-1', children)}>
-          {children}
+          {highlightChildren(children, 'heading-1')}
         </h1>
       );
     },
     h2({ children, node: _node, ...props }) {
       return (
         <h2 {...props} {...buildAnchor('heading-2', children)}>
-          {children}
+          {highlightChildren(children, 'heading-2')}
         </h2>
       );
     },
     h3({ children, node: _node, ...props }) {
       return (
         <h3 {...props} {...buildAnchor('heading-3', children)}>
-          {children}
+          {highlightChildren(children, 'heading-3')}
         </h3>
       );
     },
     h4({ children, node: _node, ...props }) {
       return (
         <h4 {...props} {...buildAnchor('heading-4', children)}>
-          {children}
+          {highlightChildren(children, 'heading-4')}
         </h4>
       );
     },
     h5({ children, node: _node, ...props }) {
       return (
         <h5 {...props} {...buildAnchor('heading-5', children)}>
-          {children}
+          {highlightChildren(children, 'heading-5')}
         </h5>
       );
     },
     h6({ children, node: _node, ...props }) {
       return (
         <h6 {...props} {...buildAnchor('heading-6', children)}>
-          {children}
+          {highlightChildren(children, 'heading-6')}
         </h6>
       );
     },
     li({ children, node: _node, ...props }) {
       return (
         <li {...props} {...buildAnchor('list-item', children)}>
-          {children}
+          {highlightChildren(children, 'list-item')}
         </li>
       );
     },
     p({ children, node: _node, ...props }) {
       return (
         <p {...props} {...buildAnchor('paragraph', children)}>
-          {children}
+          {highlightChildren(children, 'paragraph')}
         </p>
       );
     },
@@ -933,7 +955,7 @@ function createMarkdownComponentOverrides(
             }
           }}
         >
-          {children}
+          {highlightChildren(children, 'link')}
         </a>
       );
     },
@@ -950,6 +972,9 @@ const MessageBubble = memo(function MessageBubble({
   fontSize,
   assistantMessageStyle,
   anchorPrefix,
+  searchHighlightQuery,
+  searchHighlightActive,
+  searchHighlightMatchOrdinal,
 }: {
   text: string;
   isUser: boolean;
@@ -958,12 +983,23 @@ const MessageBubble = memo(function MessageBubble({
   fontSize: string;
   assistantMessageStyle: AssistantMessageStyle;
   anchorPrefix: string;
+  searchHighlightQuery?: string;
+  searchHighlightActive?: boolean;
+  searchHighlightMatchOrdinal?: number | null;
 }) {
   const usesAssistantStreamStyle = !isUser && assistantMessageStyle === 'stream';
   const createBlockAnchorProps = createBlockAnchorFactory(anchorPrefix);
+  const searchHighlight = useMemo(
+    () => ({
+      query: searchHighlightQuery ?? '',
+      active: searchHighlightActive ?? false,
+      activeMatchOrdinal: searchHighlightMatchOrdinal ?? null,
+    }),
+    [searchHighlightActive, searchHighlightMatchOrdinal, searchHighlightQuery],
+  );
   const markdownComponents = useMemo(
-    () => createMarkdownComponentOverrides(createBlockAnchorProps),
-    [createBlockAnchorProps],
+    () => createMarkdownComponentOverrides(createBlockAnchorProps, searchHighlight),
+    [createBlockAnchorProps, searchHighlight],
   );
 
   return (
@@ -988,7 +1024,7 @@ const MessageBubble = memo(function MessageBubble({
           style={{ fontSize }}
           {...createBlockAnchorProps('user-paragraph', text)}
         >
-          {text}
+          {renderSearchHighlightedText(text, searchHighlight, 'user-message')}
         </p>
       ) : isStreaming ? (
         <div className={cn('min-w-0 max-w-full', usesAssistantStreamStyle && 'max-w-none')} style={{ fontSize }}>

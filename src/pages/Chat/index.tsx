@@ -4,7 +4,7 @@
  * via gateway:rpc IPC. Session selector, thinking toggle, and refresh
  * are in the toolbar; messages render with markdown + streaming.
  */
-import { lazy, Suspense, type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ChevronDown, Loader2 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useChatStore, type AttachedFileMeta, type ChatMessageDispatchOptions, type RawMessage } from '@/stores/chat';
@@ -15,6 +15,8 @@ import { ChatInput } from './ChatInput';
 import { ChatToolbarV2 } from './ChatToolbarV2';
 import { CHAT_SURFACE_MAX_WIDTH_CLASS } from './layout';
 import { ChatTranscriptList } from './ChatTranscriptList';
+import { ChatSearchBar } from './ChatSearchBar';
+import { GLOBAL_SEARCH_ROUTE_STATE_KEY } from '@/components/search/GlobalSessionSearchDialog';
 import { useTranslation } from 'react-i18next';
 import { hostApiFetch } from '@/lib/host-api';
 import { cn } from '@/lib/utils';
@@ -26,6 +28,7 @@ import { useChatScrollController } from './useChatScrollController';
 import { useChatTranscriptModel } from './useChatTranscriptModel';
 import { ActiveTurn, ActivityIndicator, CollapsedProcessTurn, TypingIndicator } from './ChatProcessTurn';
 import type { ChatListItem, ChatVirtuosoContext } from './transcript-types';
+import { buildChatSearchMatches } from './chat-search';
 
 const ChatFilePreviewPanel = lazy(() => import('./ChatFilePreview').then((module) => ({ default: module.ChatFilePreviewPanel })));
 
@@ -41,6 +44,7 @@ const CHAT_PREVIEW_RESIZE_KEY_LARGE_STEP_PERCENT = 8;
 const CHAT_TOOLBAR_HEIGHT_PX = 56;
 const CHAT_TOOLBAR_TOP_INSET_PX = CHAT_TOOLBAR_HEIGHT_PX + 20;
 const CHAT_TOOLBAR_GUTTER_SAFETY_PX = 12;
+const CHAT_SEARCH_TOP_INSET_PX = 58;
 const LIBREOFFICE_BACKED_PREVIEW_EXTENSIONS = new Set(['.pptx', '.docx', '.xlsx', '.xls', '.csv']);
 
 type LibreOfficeDownloadPrompt = {
@@ -148,7 +152,13 @@ export function Chat() {
   const [selectedPreviewFile, setSelectedPreviewFile] = useState<AttachedFileMeta | null>(null);
   const [libreOfficeDownloadPrompt, setLibreOfficeDownloadPrompt] = useState<LibreOfficeDownloadPrompt | null>(null);
   const [previewPaneWidthPercent, setPreviewPaneWidthPercent] = useState(CHAT_PREVIEW_DEFAULT_WIDTH_PERCENT);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
+  const [activeChatSearchMatchIndex, setActiveChatSearchMatchIndex] = useState(-1);
+  const [chatSearchLocateRequest, setChatSearchLocateRequest] = useState(0);
+  const [pendingChatSearchMessageId, setPendingChatSearchMessageId] = useState<string | null>(null);
   const lastConsumedLocationKeyRef = useRef<string | null>(null);
+  const suppressNextSessionSearchResetRef = useRef(false);
   /** 与会话正文列同宽的测量节点（Virtuoso List 根或空会话占位列） */
   const chatContentColumnRef = useRef<HTMLDivElement | null>(null);
   const chatToolbarHeaderRef = useRef<HTMLDivElement | null>(null);
@@ -252,6 +262,48 @@ export function Chat() {
   }, [currentSessionKey, location.hash, location.pathname, location.search, location.state, navigate, switchSession]);
 
   useEffect(() => {
+    const sessionFromSearch = new URLSearchParams(location.search).get('session')?.trim() ?? '';
+    if (sessionFromSearch && sessionFromSearch !== currentSessionKey) {
+      return;
+    }
+
+    const routeState = location.state && typeof location.state === 'object'
+      ? location.state as Record<string, unknown>
+      : null;
+    const globalSearchState = routeState?.[GLOBAL_SEARCH_ROUTE_STATE_KEY];
+    if (!globalSearchState || typeof globalSearchState !== 'object') {
+      return;
+    }
+
+    const record = globalSearchState as Record<string, unknown>;
+    const query = typeof record.query === 'string' ? record.query.trim() : '';
+    const messageId = typeof record.messageId === 'string' ? record.messageId.trim() : '';
+    if (!query) {
+      return;
+    }
+
+    setChatSearchOpen(true);
+    setChatSearchQuery(query);
+    setPendingChatSearchMessageId(messageId || null);
+    suppressNextSessionSearchResetRef.current = true;
+
+    const restState = routeState
+      ? (({ [GLOBAL_SEARCH_ROUTE_STATE_KEY]: _ignored, ...rest }) => rest)(routeState)
+      : null;
+    navigate(
+      {
+        pathname: location.pathname,
+        search: location.search,
+        hash: location.hash,
+      },
+      {
+        replace: true,
+        state: restState && Object.keys(restState).length > 0 ? restState : null,
+      },
+    );
+  }, [currentSessionKey, location.hash, location.pathname, location.search, location.state, navigate]);
+
+  useEffect(() => {
     const routeState = location.state && typeof location.state === 'object'
       ? location.state as Record<string, unknown>
       : null;
@@ -324,6 +376,18 @@ export function Chat() {
       shouldHideStandaloneStreamingAvatar,
     },
   } = transcriptModel;
+  const chatSearchMatches = useMemo(() => (
+    buildChatSearchMatches(chatListItems, activeTurn, chatSearchQuery)
+  ), [activeTurn, chatListItems, chatSearchQuery]);
+  const effectiveActiveChatSearchMatchIndex = activeChatSearchMatchIndex >= 0 && activeChatSearchMatchIndex < chatSearchMatches.length
+    ? activeChatSearchMatchIndex
+    : chatSearchOpen && chatSearchQuery.trim() && chatSearchMatches.length > 0
+      ? 0
+      : -1;
+  const activeChatSearchMatch = effectiveActiveChatSearchMatchIndex >= 0
+    ? chatSearchMatches[effectiveActiveChatSearchMatchIndex] ?? null
+    : null;
+  const activeChatSearchItemKey = chatSearchOpen ? activeChatSearchMatch?.itemKey ?? null : null;
 
   // Keep mutable refs for values that change during streaming, so the
   // renderChatListItem callback stays stable and Virtuoso avoids re-invoking
@@ -366,7 +430,7 @@ export function Chat() {
     : showQueuedMessageNotice
       ? 124
       : 92;
-  const chatToolbarTopInsetPx = CHAT_TOOLBAR_TOP_INSET_PX;
+  const chatToolbarTopInsetPx = CHAT_TOOLBAR_TOP_INSET_PX + (chatSearchOpen ? CHAT_SEARCH_TOP_INSET_PX : 0);
   const chatListContext = useMemo<ChatVirtuosoContext>(() => ({
     // Let the controller own bottom-following. Native anchoring is only useful
     // after the user detaches from the latest output to read older content.
@@ -379,6 +443,114 @@ export function Chat() {
     topInsetPx: chatToolbarTopInsetPx,
     contentColumnMeasureRef: chatContentColumnRef,
   }), [chatToolbarTopInsetPx, contentColumnHorizontalOffsetPx, disableOverflowAnchor, isZh, loadingMoreHistory, setScrollContainerNode]);
+
+  const closeChatSearch = useCallback(() => {
+    setChatSearchOpen(false);
+  }, []);
+
+  const openChatSearch = useCallback(() => {
+    setChatSearchOpen(true);
+    setActiveChatSearchMatchIndex((current) => {
+      if (!chatSearchQuery.trim() || chatSearchMatches.length === 0) {
+        return -1;
+      }
+
+      return current >= 0 && current < chatSearchMatches.length ? current : 0;
+    });
+  }, [chatSearchMatches.length, chatSearchQuery]);
+
+  useEffect(() => {
+    const handleFindShortcut = (event: KeyboardEvent) => {
+      const isFindShortcut = event.key.toLowerCase() === 'f' && (event.metaKey || event.ctrlKey) && !event.altKey;
+      if (isFindShortcut) {
+        event.preventDefault();
+        openChatSearch();
+        return;
+      }
+
+      if (event.key === 'Escape' && chatSearchOpen) {
+        event.preventDefault();
+        closeChatSearch();
+      }
+    };
+
+    window.addEventListener('keydown', handleFindShortcut);
+    return () => window.removeEventListener('keydown', handleFindShortcut);
+  }, [chatSearchOpen, closeChatSearch, openChatSearch]);
+
+  useEffect(() => {
+    if (suppressNextSessionSearchResetRef.current) {
+      suppressNextSessionSearchResetRef.current = false;
+      return;
+    }
+    setChatSearchOpen(false);
+    setChatSearchQuery('');
+    setActiveChatSearchMatchIndex(-1);
+    setChatSearchLocateRequest(0);
+  }, [currentSessionKey]);
+
+  useEffect(() => {
+    if (!chatSearchOpen) {
+      return;
+    }
+
+    if (!chatSearchQuery.trim() || chatSearchMatches.length === 0) {
+      setActiveChatSearchMatchIndex(-1);
+      return;
+    }
+
+    setActiveChatSearchMatchIndex((current) => {
+      if (pendingChatSearchMessageId) {
+        const matchedIndex = chatSearchMatches.findIndex((match) => match.messageIds.includes(pendingChatSearchMessageId));
+        if (matchedIndex >= 0) {
+          return matchedIndex;
+        }
+      }
+      if (current >= 0 && current < chatSearchMatches.length) {
+        return current;
+      }
+      return 0;
+    });
+  }, [chatSearchMatches, chatSearchOpen, chatSearchQuery, pendingChatSearchMessageId]);
+
+  useEffect(() => {
+    if (!pendingChatSearchMessageId || chatSearchMatches.length === 0) return;
+    if (chatSearchMatches.some((match) => match.messageIds.includes(pendingChatSearchMessageId))) {
+      setPendingChatSearchMessageId(null);
+    }
+  }, [chatSearchMatches, pendingChatSearchMessageId]);
+
+  useEffect(() => {
+    if (!activeChatSearchMatch || !chatSearchOpen) return;
+
+    chatListRef.current?.scrollToIndex?.({
+      index: activeChatSearchMatch.itemIndex,
+      align: 'center',
+      behavior: 'smooth',
+    });
+  }, [activeChatSearchMatch, chatListRef, chatSearchLocateRequest, chatSearchOpen]);
+
+  const goToNextChatSearchMatch = useCallback(() => {
+    setPendingChatSearchMessageId(null);
+    setChatSearchLocateRequest((request) => request + 1);
+    setActiveChatSearchMatchIndex((current) => {
+      if (chatSearchMatches.length === 0) return -1;
+      const effectiveCurrent = current >= 0 ? current : effectiveActiveChatSearchMatchIndex;
+      return effectiveCurrent < 0 ? 0 : (effectiveCurrent + 1) % chatSearchMatches.length;
+    });
+  }, [chatSearchMatches.length, effectiveActiveChatSearchMatchIndex]);
+
+  const goToPreviousChatSearchMatch = useCallback(() => {
+    setPendingChatSearchMessageId(null);
+    setChatSearchLocateRequest((request) => request + 1);
+    setActiveChatSearchMatchIndex((current) => {
+      if (chatSearchMatches.length === 0) return -1;
+      const effectiveCurrent = current >= 0 ? current : effectiveActiveChatSearchMatchIndex;
+      return effectiveCurrent < 0
+        ? chatSearchMatches.length - 1
+        : (effectiveCurrent - 1 + chatSearchMatches.length) % chatSearchMatches.length;
+    });
+  }, [chatSearchMatches.length, effectiveActiveChatSearchMatchIndex]);
 
   // 根据顶栏中间留白与正文列相对宽度，切换是否绘制顶栏「框」样式（缩放/分栏时自动更新）
   useLayoutEffect(() => {
@@ -628,11 +800,16 @@ export function Chat() {
     const activeTurnSnapshot = activeTurnRef.current;
     const sendingSnapshot = sendingRef.current;
     const hideAvatarSnapshot = shouldHideStandaloneStreamingAvatarRef.current;
+    const isActiveSearchMatch = activeChatSearchItemKey === item.key;
+    const searchHighlightQuery = chatSearchOpen ? chatSearchQuery : '';
+    const searchHighlightMatchOrdinal = isActiveSearchMatch ? activeChatSearchMatch?.matchOrdinal ?? null : null;
+
+    let content: ReactNode;
 
     switch (item.type) {
       case 'history':
         if (item.item.type === 'turn') {
-          return (
+          content = (
             <CollapsedProcessTurn
               userMessage={item.item.userMessage}
               intermediateMessages={item.item.intermediateMessages}
@@ -644,20 +821,28 @@ export function Chat() {
               onProcessSectionExpand={handleActiveTurnUserInterrupt}
               onOpenAttachmentPreview={handleOpenAttachmentPreview}
               scrollAnchorPrefix={item.key}
+              searchHighlightQuery={searchHighlightQuery}
+              searchHighlightActive={isActiveSearchMatch}
+              searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
             />
           );
+          break;
         }
 
-        return (
+        content = (
           <ChatMessage
             message={item.item.message}
             showThinking={showThinking}
             onOpenAttachmentPreview={handleOpenAttachmentPreview}
             scrollAnchorPrefix={item.key}
+            searchHighlightQuery={searchHighlightQuery}
+            searchHighlightActive={isActiveSearchMatch}
+            searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
           />
         );
+        break;
       case 'active-turn':
-        return activeTurnSnapshot ? (
+        content = activeTurnSnapshot ? (
           <div data-testid="chat-active-turn-anchor" className="min-w-0">
             <ActiveTurn
               key={activeTurnSnapshot.userMessage.id || `active-turn-${currentSessionKey}`}
@@ -669,11 +854,15 @@ export function Chat() {
               onProcessSectionExpand={handleActiveTurnUserInterrupt}
               onOpenAttachmentPreview={handleOpenAttachmentPreview}
               scrollAnchorPrefix={item.key}
+              searchHighlightQuery={searchHighlightQuery}
+              searchHighlightActive={isActiveSearchMatch}
+              searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
             />
           </div>
         ) : null;
+        break;
       case 'streaming-final':
-        return (
+        content = (
           <ChatMessage
             message={item.message}
             showThinking={showThinking}
@@ -681,18 +870,46 @@ export function Chat() {
             hideAvatar={hideAvatarSnapshot}
             onOpenAttachmentPreview={handleOpenAttachmentPreview}
             scrollAnchorPrefix={item.key}
+            searchHighlightQuery={searchHighlightQuery}
+            searchHighlightActive={isActiveSearchMatch}
+            searchHighlightMatchOrdinal={searchHighlightMatchOrdinal}
           />
         );
+        break;
       case 'activity':
-        return <ActivityIndicator phase="tool_processing" />;
+        content = <ActivityIndicator phase="tool_processing" />;
+        break;
       case 'typing':
-        return <TypingIndicator />;
+        content = <TypingIndicator />;
+        break;
       default:
-        return null;
+        content = null;
     }
+
+    return (
+      <div
+        data-testid={isActiveSearchMatch ? 'chat-search-highlight-current' : undefined}
+        data-chat-search-current={isActiveSearchMatch ? 'true' : undefined}
+        className={cn(
+          '-m-1.5 min-w-0 rounded-[20px] p-1.5 transition-[background,box-shadow] duration-200',
+          isActiveSearchMatch && [
+            'bg-[linear-gradient(135deg,rgba(239,246,255,0.72),rgba(219,234,254,0.34)_48%,rgba(248,250,252,0.38))]',
+            'shadow-[0_0_0_1px_rgba(96,165,250,0.38),0_0_0_4px_rgba(147,197,253,0.10),0_14px_36px_-28px_rgba(37,99,235,0.45)]',
+            'dark:bg-[linear-gradient(135deg,rgba(30,64,175,0.18),rgba(59,130,246,0.10)_48%,rgba(15,23,42,0.10))]',
+            'dark:shadow-[0_0_0_1px_rgba(125,211,252,0.32),0_0_0_4px_rgba(59,130,246,0.10),0_14px_36px_-28px_rgba(96,165,250,0.40)]',
+          ],
+        )}
+      >
+        {content}
+      </div>
+    );
   }, [
+    activeChatSearchItemKey,
+    activeChatSearchMatch?.matchOrdinal,
     assistantMessageStyle,
     chatProcessDisplayMode,
+    chatSearchOpen,
+    chatSearchQuery,
     currentSessionKey,
     handleActiveTurnUserInterrupt,
     handleOpenAttachmentPreview,
@@ -756,6 +973,27 @@ export function Chat() {
                   WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 58%, transparent 100%)',
                 }}
                 aria-hidden
+              />
+            ) : null}
+
+            {chatSearchOpen ? (
+              <ChatSearchBar
+                query={chatSearchQuery}
+                totalMatches={chatSearchMatches.length}
+                onChangeQuery={setChatSearchQuery}
+                onClose={closeChatSearch}
+                onNext={goToNextChatSearchMatch}
+                onPrevious={goToPreviousChatSearchMatch}
+                placeholder={t('search.placeholder', 'Search this conversation')}
+                resultLabel={chatSearchMatches.length > 0 && effectiveActiveChatSearchMatchIndex >= 0
+                  ? t('search.count', '{{current}}/{{total}}', {
+                      current: effectiveActiveChatSearchMatchIndex + 1,
+                      total: chatSearchMatches.length,
+                    })
+                  : t('search.noMatches', '0/0')}
+                previousLabel={t('search.previous', 'Previous match')}
+                nextLabel={t('search.next', 'Next match')}
+                closeLabel={t('search.close', 'Close search')}
               />
             ) : null}
 

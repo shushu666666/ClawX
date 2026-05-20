@@ -14,6 +14,7 @@ import { Progress } from './components/ui/progress';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { GatewayImpactConfirmProvider } from '@/components/gateway/GatewayImpactConfirmProvider';
+import { GlobalSessionSearchDialog } from '@/components/search/GlobalSessionSearchDialog';
 import { StartupSecurityWindow } from '@/components/security/StartupSecurityOverlay';
 import { PageLoader } from './components/common/LoadingSpinner';
 import { useSettingsStore } from './stores/settings';
@@ -464,6 +465,7 @@ function App() {
         />
         <UpdateProgressOverlay />
         <UpdateDialogs />
+        {!isFilePreviewWindow && !isStartupSecurityWindow ? <GlobalSessionSearchDialog /> : null}
       </TooltipProvider>
     </ErrorBoundary>
   );

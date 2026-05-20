@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArchiveRestore, Search, Trash2 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { ArchiveRestore, ArrowLeft, Search, Trash2 } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { hostApiFetch } from '@/lib/host-api';
@@ -10,7 +10,9 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useBranding } from '@/lib/branding';
 import { useChatStore } from '@/stores/chat';
+import type { RawMessage } from '@/stores/chat';
 import { cn } from '@/lib/utils';
+import { extractText, extractThinking, extractToolUse } from '@/pages/Chat/message-utils';
 
 type ArchivedSession = {
   key: string;
@@ -18,6 +20,13 @@ type ArchivedSession = {
   displayName?: string;
   archivedAt?: number;
   createdAt?: number;
+};
+
+type ArchiveViewerState = {
+  sessionKey: string;
+  messages: RawMessage[];
+  loading: boolean;
+  error: string | null;
 };
 
 function formatDateTime(value: number | undefined, locale: string): string {
@@ -41,6 +50,7 @@ function formatDateTime(value: number | undefined, locale: string): string {
 export function SessionArchivePage() {
   const { t, i18n } = useTranslation(['settings', 'common']);
   const navigate = useNavigate();
+  const location = useLocation();
   const branding = useBranding();
   const restoreSession = useChatStore((state) => state.restoreSession);
   const deleteSession = useChatStore((state) => state.deleteSession);
@@ -48,6 +58,15 @@ export function SessionArchivePage() {
   const [query, setQuery] = useState('');
   const [sessions, setSessions] = useState<ArchivedSession[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<ArchivedSession | null>(null);
+  const [viewer, setViewer] = useState<ArchiveViewerState | null>(null);
+  const archiveSessionKey = useMemo(() => {
+    const prefix = '/settings/archives/';
+    if (!location.pathname.startsWith(prefix)) return '';
+    return decodeURIComponent(location.pathname.slice(prefix.length));
+  }, [location.pathname]);
+  const viewerSearchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const viewerQuery = viewerSearchParams.get('q')?.trim() ?? '';
+  const viewerMessageId = viewerSearchParams.get('message')?.trim() ?? '';
 
   useEffect(() => {
     let cancelled = false;
@@ -80,6 +99,55 @@ export function SessionArchivePage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!archiveSessionKey) {
+      setViewer(null);
+      return;
+    }
+
+    let cancelled = false;
+    setViewer({
+      sessionKey: archiveSessionKey,
+      messages: [],
+      loading: true,
+      error: null,
+    });
+
+    void hostApiFetch<{
+      success?: boolean;
+      messages?: RawMessage[];
+      error?: string;
+    }>('/api/sessions/history', {
+      method: 'POST',
+      body: JSON.stringify({
+        sessionKey: archiveSessionKey,
+        limit: 1000,
+      }),
+    })
+      .then((result) => {
+        if (cancelled) return;
+        setViewer({
+          sessionKey: archiveSessionKey,
+          messages: Array.isArray(result.messages) ? result.messages : [],
+          loading: false,
+          error: result.success === false ? result.error ?? 'Failed to load session' : null,
+        });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setViewer({
+          sessionKey: archiveSessionKey,
+          messages: [],
+          loading: false,
+          error: String(error),
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [archiveSessionKey]);
+
   const filteredSessions = useMemo(() => {
     const keyword = query.trim().toLowerCase();
     if (!keyword) {
@@ -93,6 +161,88 @@ export function SessionArchivePage() {
   }, [query, sessions]);
 
   const archiveGridClassName = 'grid grid-cols-[minmax(0,2.25fr)_minmax(220px,1.35fr)_160px_168px] gap-x-4';
+
+  if (archiveSessionKey) {
+    const title = sessions.find((session) => session.key === archiveSessionKey)?.label
+      ?? sessions.find((session) => session.key === archiveSessionKey)?.displayName
+      ?? archiveSessionKey;
+
+    return (
+      <div
+        data-testid="session-archive-viewer"
+        className="flex flex-col dark:bg-background overflow-hidden -m-6 h-[calc(100vh-2.5rem)]"
+      >
+        <div className="mx-auto flex h-full w-full max-w-4xl flex-col p-8 pt-12">
+          <div className="mb-6 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => navigate('/settings/archives')}
+                data-testid="session-archive-viewer-back"
+                className="mb-3 h-auto rounded-none p-0 text-sm text-muted-foreground hover:bg-transparent hover:text-foreground"
+              >
+                <ArrowLeft className="mr-1.5 h-4 w-4" />
+                {t('common:actions.back', 'Back')}
+              </Button>
+              <h1 data-testid="session-archive-viewer-title" className="truncate text-2xl font-semibold tracking-tight">
+                {title}
+              </h1>
+              <p className="mt-1 truncate text-sm text-muted-foreground">{archiveSessionKey}</p>
+            </div>
+            <div className="rounded-full bg-amber-500/12 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-200">
+              {t('sessionArchive.archivedBadge', 'Archived')}
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto rounded-[24px] border border-black/8 bg-white p-4 dark:border-white/10 dark:bg-card">
+            {viewer?.loading ? (
+              <div data-testid="session-archive-viewer-loading" className="py-16 text-center text-sm text-muted-foreground">
+                {t('common:status.loading')}
+              </div>
+            ) : viewer?.error ? (
+              <div data-testid="session-archive-viewer-error" className="py-16 text-center text-sm text-destructive">
+                {viewer.error}
+              </div>
+            ) : viewer?.messages.length ? (
+              <div data-testid="session-archive-viewer-messages" className="space-y-3">
+                {viewer.messages.map((message, index) => {
+                  const text = [
+                    extractText(message),
+                    extractThinking(message) ?? '',
+                    ...extractToolUse(message).map((tool) => `${tool.name} ${JSON.stringify(tool.input ?? '')}`),
+                  ].filter(Boolean).join('\n');
+                  const isTarget = (!!viewerMessageId && message.id === viewerMessageId)
+                    || (!!viewerQuery && text.toLowerCase().includes(viewerQuery.toLowerCase()));
+                  return (
+                    <div
+                      key={`${message.id ?? index}:${message.timestamp ?? ''}`}
+                      data-testid={isTarget ? 'session-archive-viewer-highlight-current' : undefined}
+                      className={cn(
+                        'rounded-2xl border border-black/6 bg-background/70 px-4 py-3 text-sm leading-6 dark:border-white/10 dark:bg-background/40',
+                        isTarget && 'bg-amber-400/10 shadow-[0_0_0_2px_rgba(245,158,11,0.45)]',
+                      )}
+                    >
+                      <div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        {message.role}
+                      </div>
+                      <div className="whitespace-pre-wrap break-words">
+                        {text || t('sessionArchive.emptyMessage', '(empty message)')}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div data-testid="session-archive-viewer-empty" className="py-16 text-center text-sm text-muted-foreground">
+                {t('sessionArchive.emptyViewer', 'No messages found in this archived session.')}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

@@ -38,6 +38,23 @@
         "fontSmaller": "Smaller text",
         "fontLarger": "Larger text"
     },
+    "search": {
+        "placeholder": "Search this conversation",
+        "count": "{{current}}/{{total}}",
+        "noMatches": "0/0",
+        "previous": "Previous match",
+        "next": "Next match",
+        "close": "Close search"
+    },
+    "globalSearch": {
+        "title": "Search conversations",
+        "placeholder": "Search all conversations and archives",
+        "prompt": "Type to search across all conversations",
+        "count": "{{count}} results",
+        "empty": "No conversations match this search.",
+        "archived": "Archived conversations",
+        "active": "Recent conversations"
+    },
     "composer": {
         "attachFiles": "Attach files",
         "pickAgent": "Choose role",

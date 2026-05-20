@@ -63,6 +63,9 @@
       "restore": "Unarchive",
       "delete": "Delete Session"
     },
+    "archivedBadge": "Archived",
+    "emptyViewer": "No messages found in this archived session.",
+    "emptyMessage": "(empty message)",
     "unarchiveSuccess": "Session restored",
     "deleteSuccess": "Session deleted",
     "deleteConfirm": "Are you sure you want to delete session \"{{label}}\"?"

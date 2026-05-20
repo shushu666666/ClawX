@@ -1367,4 +1367,281 @@ describe('handleSessionRoutes', () => {
       ],
     }));
   });
+
+  it('searches active and archived session transcripts', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        sessions: [
+          {
+            key: 'agent:main:session-active-search',
+            file: 'session-active-search.jsonl',
+            label: 'Active Search',
+            updatedAt: 300,
+          },
+          {
+            key: 'agent:main:session-archived-search',
+            file: 'session-archived-search.jsonl',
+            label: 'Archived Search',
+            archived: true,
+            archivedAt: 200,
+            updatedAt: 200,
+          },
+        ],
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, 'session-active-search.jsonl'),
+      `${JSON.stringify({
+        message: {
+          id: 'active-message',
+          role: 'user',
+          content: 'Find the lunar keyword in active chat',
+          timestamp: 300,
+        },
+      })}\n`,
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, 'session-archived-search.jsonl'),
+      `${JSON.stringify({
+        message: {
+          id: 'archived-message',
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'The hidden-only phrase lives in archived thinking' },
+            { type: 'text', text: 'The lunar keyword lives in archived visible text' },
+          ],
+          timestamp: 200,
+        },
+      })}\n`,
+      'utf8',
+    );
+    parseJsonBodyMock.mockResolvedValueOnce({
+      query: 'lunar keyword',
+      includeArchived: true,
+      limit: 10,
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/search'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      results: [
+        expect.objectContaining({
+          sessionKey: 'agent:main:session-active-search',
+          sessionLabel: 'Active Search',
+          archived: false,
+          messageId: 'active-message',
+          snippet: expect.stringContaining('lunar keyword'),
+        }),
+        expect.objectContaining({
+          sessionKey: 'agent:main:session-archived-search',
+          sessionLabel: 'Archived Search',
+          archived: true,
+          messageId: 'archived-message',
+          snippet: expect.stringContaining('lunar keyword'),
+        }),
+      ],
+    });
+  });
+
+  it('excludes hidden transcript content from global session search', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        sessions: [
+          {
+            key: 'agent:main:hidden-search',
+            file: 'hidden-search.jsonl',
+            label: 'Hidden Search',
+            updatedAt: 300,
+          },
+        ],
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, 'hidden-search.jsonl'),
+      [
+        JSON.stringify({
+          message: {
+            id: 'hidden-thinking',
+            role: 'assistant',
+            content: [
+              { type: 'thinking', thinking: 'Hidden-only galaxy phrase' },
+              { type: 'tool_use', id: 'tool-1', name: 'hidden_tool_name', input: { query: 'secret moon' } },
+              { type: 'text', text: 'Visible assistant response' },
+            ],
+            toolName: 'hidden_top_level_tool',
+            timestamp: 300,
+          },
+        }),
+        JSON.stringify({
+          type: 'compaction',
+          id: 'hidden-compaction',
+          timestamp: 301,
+        }),
+      ].join('\n'),
+      'utf8',
+    );
+    parseJsonBodyMock.mockResolvedValueOnce({
+      query: 'Hidden-only galaxy phrase',
+      includeArchived: true,
+      limit: 10,
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/search'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      results: [],
+    });
+  });
+
+  it('does not leak unknown assistant content blocks into global session search', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        sessions: [
+          {
+            key: 'agent:main:unknown-block-search',
+            file: 'unknown-block-search.jsonl',
+            label: 'Unknown Block Search',
+            updatedAt: 300,
+          },
+        ],
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, 'unknown-block-search.jsonl'),
+      `${JSON.stringify({
+        message: {
+          id: 'unknown-content-block',
+          role: 'assistant',
+          content: [
+            { type: 'internal_status', content: 'Hidden-only nebula phrase' },
+          ],
+          timestamp: 300,
+        },
+      })}\n`,
+      'utf8',
+    );
+    parseJsonBodyMock.mockResolvedValueOnce({
+      query: 'Hidden-only nebula phrase',
+      includeArchived: true,
+      limit: 10,
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/search'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      results: [],
+    });
+  });
+
+  it('builds global search snippets from Unicode-safe match offsets', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        sessions: [
+          {
+            key: 'agent:main:unicode-search',
+            file: 'unicode-search.jsonl',
+            label: 'Unicode Search',
+            updatedAt: 300,
+          },
+        ],
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, 'unicode-search.jsonl'),
+      `${JSON.stringify({
+        message: {
+          id: 'unicode-message',
+          role: 'assistant',
+          content: `${'İ'.repeat(100)} lunar keyword after expanded lowercase chars`,
+          timestamp: 300,
+        },
+      })}\n`,
+      'utf8',
+    );
+    parseJsonBodyMock.mockResolvedValueOnce({
+      query: 'lunar keyword',
+      includeArchived: true,
+      limit: 10,
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/search'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      results: [
+        expect.objectContaining({
+          messageId: 'unicode-message',
+          snippet: expect.stringContaining('lunar keyword'),
+        }),
+      ],
+    });
+  });
+
+  it('returns an empty global session search result for blank queries', async () => {
+    parseJsonBodyMock.mockResolvedValueOnce({
+      query: '   ',
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/search'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      results: [],
+    });
+  });
 });

@@ -63,6 +63,9 @@
       "restore": "取消归档",
       "delete": "删除会话"
     },
+    "archivedBadge": "已归档",
+    "emptyViewer": "这个归档会话中没有找到消息。",
+    "emptyMessage": "（空消息）",
     "unarchiveSuccess": "取消归档成功",
     "deleteSuccess": "删除成功",
     "deleteConfirm": "确定要删除会话 \"{{label}}\" 吗？"

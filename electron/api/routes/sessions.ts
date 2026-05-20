@@ -21,6 +21,9 @@ import { parseJsonBody, sendJson } from '../route-utils';
 
 const SESSION_NAME_MAX_CHARS = 30;
 const TRANSCRIPT_TAIL_CHUNK_BYTES = 64 * 1024;
+const SESSION_SEARCH_DEFAULT_LIMIT = 50;
+const SESSION_SEARCH_MAX_LIMIT = 100;
+const SESSION_SEARCH_MAX_MATCHES_PER_SESSION = 3;
 function isPreCompactionMemoryFlushPrompt(text: string): boolean {
   const normalized = text.trim();
   return /^Pre-compaction memory flush\./i.test(normalized)
@@ -912,6 +915,158 @@ function createCompactionMessage(parsed: Record<string, unknown>): Record<string
   };
 }
 
+function normalizeSessionSearchLimit(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return SESSION_SEARCH_DEFAULT_LIMIT;
+  }
+  return Math.max(1, Math.min(SESSION_SEARCH_MAX_LIMIT, Math.trunc(value)));
+}
+
+function extractTranscriptMessageText(message: Record<string, unknown>): string {
+  if (message.role !== 'user' && message.role !== 'assistant') {
+    return '';
+  }
+
+  const content = message.content;
+  const isUser = message.role === 'user';
+  const parts: string[] = [];
+
+  if (typeof content === 'string') {
+    parts.push(content);
+  } else if (Array.isArray(content)) {
+    for (const block of content as Array<Record<string, unknown>>) {
+      if (!block || typeof block !== 'object') continue;
+      if (block.type === 'text' && typeof block.text === 'string') {
+        parts.push(block.text);
+      }
+    }
+  }
+
+  if (typeof message.text === 'string') parts.push(message.text);
+
+  const text = parts
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join('\n');
+  return isUser ? cleanUserMessageText(text) : text;
+}
+
+type SearchMatchRange = {
+  start: number;
+  end: number;
+};
+
+function findCaseInsensitiveRange(text: string, query: string): SearchMatchRange | null {
+  const normalizedQuery = query.toLocaleLowerCase();
+  if (!normalizedQuery) return null;
+
+  let normalizedText = '';
+  const normalizedStartToOriginalStart: number[] = [];
+  const normalizedStartToOriginalEnd: number[] = [];
+
+  for (let originalIndex = 0; originalIndex < text.length;) {
+    const codePoint = text.codePointAt(originalIndex);
+    if (typeof codePoint !== 'number') break;
+
+    const originalChar = String.fromCodePoint(codePoint);
+    const originalEnd = originalIndex + originalChar.length;
+    const normalizedChar = originalChar.toLocaleLowerCase();
+
+    for (let offset = 0; offset < normalizedChar.length; offset += 1) {
+      normalizedStartToOriginalStart.push(originalIndex);
+      normalizedStartToOriginalEnd.push(originalEnd);
+    }
+
+    normalizedText += normalizedChar;
+    originalIndex = originalEnd;
+  }
+
+  const index = normalizedText.indexOf(normalizedQuery);
+  if (index < 0) return null;
+
+  const normalizedEndIndex = index + normalizedQuery.length - 1;
+  return {
+    start: normalizedStartToOriginalStart[index] ?? 0,
+    end: normalizedStartToOriginalEnd[normalizedEndIndex] ?? text.length,
+  };
+}
+
+function makeSearchSnippet(text: string, query: string, matchRange = findCaseInsensitiveRange(text, query)): string {
+  const normalizedSingleLine = text.replace(/\s+/g, ' ').trim();
+  if (!matchRange) {
+    return truncateUnicode(normalizedSingleLine, 180);
+  }
+
+  const start = Math.max(0, matchRange.start - 70);
+  const end = Math.min(text.length, matchRange.end + 110);
+  const snippet = text.slice(start, end).replace(/\s+/g, ' ').trim();
+  return `${start > 0 ? '…' : ''}${truncateUnicode(snippet, 180)}${end < text.length ? '…' : ''}`;
+}
+
+async function resolveReadableTranscriptPath(transcriptPath: string | null): Promise<string | null> {
+  if (!transcriptPath) return null;
+  const fsP = await import('node:fs/promises');
+  try {
+    await fsP.access(transcriptPath);
+    return transcriptPath;
+  } catch {
+    const deletedTranscriptPath = transcriptPath.endsWith('.jsonl')
+      ? transcriptPath.replace(/\.jsonl$/i, '.deleted.jsonl')
+      : `${transcriptPath}.deleted.jsonl`;
+    try {
+      await fsP.access(deletedTranscriptPath);
+      return deletedTranscriptPath;
+    } catch {
+      return null;
+    }
+  }
+}
+
+async function searchSessionTranscript(input: {
+  sessionKey: string;
+  sessionLabel: string;
+  archived: boolean;
+  transcriptPath: string;
+  query: string;
+}): Promise<Array<Record<string, unknown>>> {
+  const fsP = await import('node:fs/promises');
+  const raw = await fsP.readFile(input.transcriptPath, 'utf8');
+  const normalizedQuery = input.query.toLocaleLowerCase();
+  const matches: Array<Record<string, unknown>> = [];
+
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const message = normalizeTranscriptMessage(parsed);
+      if (!message) continue;
+
+      const searchText = extractTranscriptMessageText(message);
+      const matchRange = findCaseInsensitiveRange(searchText, normalizedQuery);
+      if (!matchRange) continue;
+
+      matches.push({
+        sessionKey: input.sessionKey,
+        sessionLabel: input.sessionLabel,
+        archived: input.archived,
+        ...(typeof message.id === 'string' ? { messageId: message.id } : {}),
+        ...(typeof message.role === 'string' ? { role: message.role } : {}),
+        ...(typeof message.timestamp === 'number' ? { timestamp: message.timestamp } : {}),
+        snippet: makeSearchSnippet(searchText, input.query, matchRange),
+      });
+
+      if (matches.length >= SESSION_SEARCH_MAX_MATCHES_PER_SESSION) {
+        break;
+      }
+    } catch {
+      // Ignore malformed transcript lines while searching.
+    }
+  }
+
+  return matches;
+}
+
 function trimCarriageReturn(buffer: Buffer): Buffer {
   return buffer.length > 0 && buffer[buffer.length - 1] === 0x0D
     ? buffer.subarray(0, buffer.length - 1)
@@ -1572,6 +1727,76 @@ export async function handleSessionRoutes(
           const rightCreatedAt = normalizeSessionUpdatedAt(right.createdAt) ?? 0;
           return rightCreatedAt - leftCreatedAt;
         }),
+      });
+    } catch (error) {
+      sendJson(res, 500, { success: false, error: String(error) });
+    }
+    return true;
+  }
+
+  if (url.pathname === '/api/sessions/search' && req.method === 'POST') {
+    try {
+      const body = await parseJsonBody<{ query?: string; limit?: number; includeArchived?: boolean }>(req);
+      const query = typeof body.query === 'string' ? body.query.trim() : '';
+      const limit = normalizeSessionSearchLimit(body.limit);
+      const includeArchived = body.includeArchived !== false;
+
+      if (!query) {
+        sendJson(res, 200, { success: true, results: [] });
+        return true;
+      }
+
+      const fsP = await import('node:fs/promises');
+      const agentsRoot = join(getOpenClawConfigDir(), 'agents');
+      const results: Array<Record<string, unknown>> = [];
+
+      try {
+        const agentDirs = await fsP.readdir(agentsRoot, { withFileTypes: true }) as Array<{
+          name: string;
+          isDirectory: () => boolean;
+        }>;
+
+        for (const agentDir of agentDirs) {
+          if (!agentDir.isDirectory()) continue;
+          const sessionsDir = join(agentsRoot, agentDir.name, 'sessions');
+          const sessionsJsonPath = join(sessionsDir, 'sessions.json');
+          const index = await loadSessionStoreIndex(sessionsJsonPath, { repairRecovered: true });
+
+          for (const [sessionKey, entry] of Object.entries(index.entries)) {
+            const row = buildLocalSessionRow(sessionKey, entry);
+            const archived = row.archived === true;
+            if (archived && !includeArchived) continue;
+
+            const transcriptPath = await resolveReadableTranscriptPath(resolveSessionTranscriptPathFromEntry(sessionsDir, entry));
+            if (!transcriptPath) continue;
+
+            const sessionLabel = typeof row.label === 'string'
+              ? row.label
+              : (typeof row.displayName === 'string' ? row.displayName : sessionKey);
+            const matches = await searchSessionTranscript({
+              sessionKey,
+              sessionLabel,
+              archived,
+              transcriptPath,
+              query,
+            });
+            results.push(...matches);
+          }
+        }
+      } catch {
+        sendJson(res, 200, { success: true, results: [] });
+        return true;
+      }
+
+      results.sort((left, right) => {
+        const leftTimestamp = normalizeSessionUpdatedAt(left.timestamp) ?? 0;
+        const rightTimestamp = normalizeSessionUpdatedAt(right.timestamp) ?? 0;
+        return rightTimestamp - leftTimestamp;
+      });
+
+      sendJson(res, 200, {
+        success: true,
+        results: results.slice(0, limit),
       });
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });
