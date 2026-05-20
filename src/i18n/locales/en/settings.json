@@ -124,7 +124,7 @@
       },
       "actions": {
         "add": "Add configuration",
-        "apply": "Apply to OpenClaw",
+        "apply": "Save",
         "cancel": "Cancel",
         "delete": "Delete",
         "deleteConfig": "Delete model configuration",
@@ -198,8 +198,8 @@
         "title": "Automated test result"
       },
       "toast": {
-        "applied": "Applied to OpenClaw",
-        "applyFailed": "Failed to apply: {{error}}",
+        "applied": "Saved successfully",
+        "applyFailed": "Save failed: {{error}}",
         "configMissing": "Configuration not found",
         "defaultFailed": "Failed to set default: {{error}}",
         "defaultUpdated": "Set as global default model",

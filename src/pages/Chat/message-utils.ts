@@ -233,7 +233,9 @@ export function isInternalMaintenanceTurnUserMessage(message: RawMessage | unkno
   const normalized = sanitizeInboundUserText(rawText);
 
   if (!normalized) {
-    return !Array.isArray(msg._attachedFiles) || msg._attachedFiles.length === 0;
+    const hasAttachedFiles = Array.isArray(msg._attachedFiles) && msg._attachedFiles.length > 0;
+    const hasMediaRefs = extractMediaRefs({ role: 'user', content: rawText }).length > 0;
+    return !hasAttachedFiles && !hasMediaRefs;
   }
 
   return isPreCompactionMemoryFlushPrompt(normalized) || isHeartbeatMaintenanceOnlyText(normalized);
@@ -351,10 +353,14 @@ export function extractMediaRefs(message: RawMessage | unknown): Array<{ filePat
   }
 
   const refs: Array<{ filePath: string; mimeType: string }> = [];
-  const regex = /\[media attached:\s*([^\s(]+)\s*\(([^)]+)\)\s*\|[^\]]*\]/g;
+  const regex = /\[media attached(?:\s+\d+\/\d+)?:\s*([\s\S]*?)\s*\(([^()\]]+)\)\s*(?:\|[^\]]*)?\]/gi;
   let match;
   while ((match = regex.exec(text)) !== null) {
-    refs.push({ filePath: match[1], mimeType: match[2] });
+    const filePath = match[1]?.trim();
+    const mimeType = match[2]?.trim();
+    if (filePath && mimeType) {
+      refs.push({ filePath, mimeType });
+    }
   }
   return refs;
 }

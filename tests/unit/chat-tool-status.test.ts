@@ -6,6 +6,7 @@ import {
   enrichWithToolResultFiles,
   extractMediaRefs,
   isFailedToolResultMessage,
+  isInternalMessage,
   shouldContinueAssistantDelta,
   upsertToolStatuses,
 } from '@/stores/chat/helpers';
@@ -52,6 +53,15 @@ describe('chat tool status merging', () => {
       'first image.png',
       'report final.pdf',
     ]);
+  });
+
+  it('does not classify attachment-only media ref user turns as internal', () => {
+    const content = [
+      '[media attached 1/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png (image/png)]',
+      '[media attached 2/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\report final.pdf (application/pdf)]',
+    ].join('\n');
+
+    expect(isInternalMessage({ role: 'user', content })).toBe(false);
   });
 
   it('turns an error followed by a rerun into retrying and preserves the failure reason', () => {

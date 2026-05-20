@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderHook } from '@testing-library/react';
 import {
   buildChatTranscriptModel,
   buildFallbackActiveTurn,
+  useChatTranscriptModel,
 } from '@/pages/Chat/useChatTranscriptModel';
 import type { BuildChatTranscriptModelInput } from '@/pages/Chat/transcript-types';
 import type { ActiveTurnBuffer, RawMessage, ToolStatus } from '@/stores/chat';
@@ -445,5 +447,58 @@ describe('buildFallbackActiveTurn', () => {
     });
 
     expect(fallback.streamingDisplayMessage?.timestamp).toBe(activeUser.timestamp);
+  });
+});
+
+describe('useChatTranscriptModel', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(fixedNow);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keeps idle user-only history messages with attachments in the transcript', () => {
+    const idleUser = userMessage(
+      'idle-user-with-attachments',
+      'Please review these files.',
+      fixedNow / 1000 - 30,
+    );
+    idleUser._attachedFiles = [
+      {
+        fileName: 'first image.png',
+        mimeType: 'image/png',
+        fileSize: 1024,
+        preview: null,
+      },
+      {
+        fileName: 'report final.pdf',
+        mimeType: 'application/pdf',
+        fileSize: 2048,
+        preview: null,
+      },
+    ];
+
+    const { result } = renderHook(() => useChatTranscriptModel(modelInput({
+      messages: [idleUser],
+      sending: false,
+      pendingFinal: false,
+      lastUserMessageAt: null,
+    })));
+
+    expect(result.current.activeTurn).toBeNull();
+    expect(result.current.chatListItems).toEqual([
+      {
+        type: 'history',
+        key: 'idle-user-with-attachments',
+        item: {
+          type: 'message',
+          key: 'idle-user-with-attachments',
+          message: idleUser,
+        },
+      },
+    ]);
   });
 });

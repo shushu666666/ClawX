@@ -287,6 +287,21 @@ describe('chat message utils', () => {
     expect(isInternalMaintenanceTurnUserMessage(message)).toBe(false);
   });
 
+  it('keeps media-ref-only user turns visible before attachments are restored', () => {
+    const message: RawMessage = {
+      id: 'attachment-only-user-turn-history-1',
+      role: 'user',
+      content: [
+        '[media attached 1/2: C:/Users/Administrator/.openclaw/media/inbound/test-image-a.png (image/png)]',
+        '[media attached 2/2: C:/Users/Administrator/.openclaw/media/inbound/test-image-b.webp (image/webp)]',
+      ].join('\n'),
+      timestamp: 1713000010,
+    };
+
+    expect(extractText(message)).toBe('');
+    expect(isInternalMaintenanceTurnUserMessage(message)).toBe(false);
+  });
+
   it('strips injected leading system and conversation metadata from user-visible text', () => {
     const message: RawMessage = {
       id: 'conversation-metadata-system-prefix-1',

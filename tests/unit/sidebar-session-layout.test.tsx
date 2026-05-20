@@ -271,7 +271,7 @@ describe('Sidebar session layout', () => {
     ]);
   });
 
-  it('groups regular and cron sessions into separate sidebar sections', () => {
+  it('renders regular and cron sessions directly without collapsible sections', () => {
     chatState.sessions = [
       {
         key: 'agent:main:main',
@@ -294,24 +294,34 @@ describe('Sidebar session layout', () => {
       </MemoryRouter>,
     );
 
-    const historySection = screen.getByTestId('sidebar-session-section-history');
-    const cronSection = screen.getByTestId('sidebar-session-section-cron');
-
-    expect(historySection).toHaveTextContent('Session History');
-    expect(cronSection).toHaveTextContent('sidebar.cronTasks');
+    expect(screen.getByTestId('sidebar-session-list-title')).toHaveTextContent('Recent Sessions');
+    expect(screen.queryByTestId('sidebar-session-section-history')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidebar-session-section-cron')).not.toBeInTheDocument();
     expect(screen.queryByTestId('sidebar-session-section-dream')).not.toBeInTheDocument();
-    expect(screen.getByTestId('sidebar-session-section-toggle-history')).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('sidebar-session-section-toggle-cron')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByTestId('sidebar-session-agent:main:main')).toBeVisible();
-    expect(screen.queryByTestId('sidebar-session-agent:main:cron:daily-report')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('sidebar-session-section-toggle-cron'));
-
     expect(screen.getByTestId('sidebar-session-agent:main:cron:daily-report')).toBeVisible();
+
+    const sessionButtons = screen.getAllByTestId(/^sidebar-session-button-/);
+    expect(sessionButtons.map((button) => button.getAttribute('data-testid'))).toEqual([
+      'sidebar-session-button-agent:main:main',
+      'sidebar-session-button-agent:main:cron:daily-report',
+    ]);
   });
 
   it('groups dream sessions into the dream section and keeps them there after rename', () => {
     chatState.sessions = [
+      {
+        key: 'agent:main:main',
+        label: 'Main conversation',
+        pinned: false,
+        updatedAt: 4_000,
+      },
+      {
+        key: 'agent:main:cron:daily-report',
+        label: 'Cron: Daily report',
+        pinned: false,
+        updatedAt: 2_000,
+      },
       {
         key: 'agent:main:dream:main',
         label: 'Night memory digest',
@@ -332,6 +342,9 @@ describe('Sidebar session layout', () => {
     expect(dreamSection).toHaveTextContent('Dream');
     expect(screen.getByTestId('sidebar-session-section-toggle-dream')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('sidebar-session-agent:main:dream:main')).not.toBeInTheDocument();
+
+    const sessionList = screen.getByTestId('sidebar-session-list');
+    expect(sessionList.lastElementChild).toBe(dreamSection);
 
     fireEvent.click(screen.getByTestId('sidebar-session-section-toggle-dream'));
 

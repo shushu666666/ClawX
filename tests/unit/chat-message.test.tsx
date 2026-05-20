@@ -60,6 +60,7 @@ const providersState = {
 };
 
 vi.mock('@/stores/settings', () => ({
+  FORCED_ASSISTANT_MESSAGE_STYLE: 'stream',
   useSettingsStore: (selector: (state: typeof settingsState) => unknown) => selector(settingsState),
 }));
 
@@ -378,13 +379,13 @@ describe('ChatMessage', () => {
 
     renderWithTooltip(<ChatMessage message={message} showThinking={false} />);
 
-    const bubble = screen.getByTestId('chat-assistant-message-bubble');
-    expect(bubble).toHaveClass('min-w-0');
-    expect(bubble).toHaveClass('max-w-full');
+    const stream = screen.getByTestId('chat-assistant-message-stream');
+    expect(stream).toHaveClass('min-w-0');
+    expect(stream).toHaveClass('max-w-full');
     expect(
       screen.getByText(/A minimal environmental penalty icon, 28x28 pixels\./).closest('.chat-markdown'),
     ).not.toBeNull();
-    expect(bubble).toHaveTextContent('Gray + blue (#0b7fff)');
+    expect(stream).toHaveTextContent('Gray + blue (#0b7fff)');
   });
 
   it('renders fenced code blocks without language as block code (<pre>)', async () => {
@@ -459,6 +460,66 @@ describe('ChatMessage', () => {
     expect(screen.getByTestId('chat-user-attachments')).toHaveClass('self-end');
     expect(screen.getByTestId('chat-user-attachments')).toHaveClass('justify-end');
     expect(screen.getAllByTestId('chat-file-card')).toHaveLength(2);
+  });
+
+  it('shows one card for the same uploaded image when history also contains a Gateway media alias', () => {
+    const message: RawMessage = {
+      id: 'user-image-alias-1',
+      role: 'user',
+      content: 'Process the attached file(s).',
+      _attachedFiles: [
+        {
+          fileName: 'image---3bc380e4-09ba-4381-aff6-2a33d22f62b4.png',
+          fileSize: 191_283,
+          mimeType: 'image/png',
+          filePath: 'C:\\Users\\Administrator\\.openclaw\\media\\inbound\\image---3bc380e4-09ba-4381-aff6-2a33d22f62b4.png',
+          preview: 'data:image/png;base64,same',
+        },
+        {
+          fileName: 'image.png',
+          fileSize: 191_283,
+          mimeType: 'image/png',
+          filePath: 'D:\\uploads\\image.png',
+          preview: 'data:image/png;base64,same',
+        },
+      ],
+    };
+
+    renderWithTooltip(<ChatMessage message={message} showThinking={false} />);
+
+    expect(screen.getAllByTestId('chat-file-card')).toHaveLength(1);
+    expect(screen.getByText('image.png')).toBeInTheDocument();
+    expect(screen.queryByText(/image---3bc380e4/)).not.toBeInTheDocument();
+  });
+
+  it('keeps two distinct image cards when the uploaded files are different', () => {
+    const message: RawMessage = {
+      id: 'user-image-distinct-1',
+      role: 'user',
+      content: 'Compare these images.',
+      _attachedFiles: [
+        {
+          fileName: 'first.png',
+          fileSize: 191_283,
+          mimeType: 'image/png',
+          filePath: 'D:\\uploads\\first.png',
+          preview: 'data:image/png;base64,first',
+        },
+        {
+          fileName: 'second.png',
+          fileSize: 191_283,
+          mimeType: 'image/png',
+          filePath: 'D:\\uploads\\second.png',
+          preview: 'data:image/png;base64,second',
+        },
+      ],
+    };
+
+    renderWithTooltip(<ChatMessage message={message} showThinking={false} />);
+
+    expect(screen.getAllByTestId('chat-file-card')).toHaveLength(2);
+    expect(screen.getByText('first.png')).toBeInTheDocument();
+    expect(screen.getByText('second.png')).toBeInTheDocument();
   });
 
   it('adds a copy button to the image lightbox', () => {

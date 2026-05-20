@@ -540,7 +540,7 @@ export function Sidebar() {
   }, [i18n.resolvedLanguage]);
 
   const isChinese = i18n.resolvedLanguage?.startsWith('zh') ?? false;
-  const sessionSectionLabel = isChinese ? '会话记录' : 'Session History';
+  const recentSessionsLabel = isChinese ? '最近会话' : 'Recent Sessions';
   const dreamSectionLabel = isChinese ? '梦境' : 'Dream';
   const gatewayStatusHintLabel = formatSidebarGatewayHintLabel(gatewayStatus.state, isChinese);
   const showGatewayStatusHint = gatewayStatus.state !== 'running';
@@ -775,7 +775,7 @@ export function Sidebar() {
     );
   };
 
-  const renderSessionSection = (section: SidebarSessionSection) => {
+  const renderDreamSessionSection = (section: SidebarSessionSection) => {
     const expanded = sectionExpanded[section.key];
     return (
       <div
@@ -801,7 +801,7 @@ export function Sidebar() {
         {expanded && (
           <div
             data-testid={`sidebar-session-section-body-${section.key}`}
-            className="mt-1 space-y-1 pl-4"
+            className="mt-1 space-y-1"
           >
             {section.sessions.map(renderSessionRow)}
           </div>
@@ -821,7 +821,7 @@ export function Sidebar() {
   const unpinnedSessions = useMemo(() => [...sessions]
     .filter((session) => !session.pinned)
     .sort((a, b) => compareSessionsByActivityDesc(a, b, sessionLastActivity)), [sessionLastActivity, sessions]);
-  const sessionSections = useMemo<SidebarSessionSection[]>(() => {
+  const sessionGroups = useMemo(() => {
     const grouped = {
       history: [] as ChatSession[],
       cron: [] as ChatSession[],
@@ -832,14 +832,15 @@ export function Sidebar() {
       grouped[classifySidebarSession(session)].push(session);
     }
 
-    const sections: SidebarSessionSection[] = [
-      { key: 'history', label: sessionSectionLabel, sessions: grouped.history },
-      { key: 'cron', label: t('sidebar.cronTasks'), sessions: grouped.cron },
-      { key: 'dream', label: dreamSectionLabel, sessions: grouped.dream },
-    ];
-
-    return sections.filter((section) => section.sessions.length > 0);
-  }, [dreamSectionLabel, sessionSectionLabel, t, unpinnedSessions]);
+    return grouped;
+  }, [unpinnedSessions]);
+  const regularSessionRows = sessionGroups.history;
+  const cronSessionRows = sessionGroups.cron;
+  const dreamSessionSection = useMemo<SidebarSessionSection | null>(() => (
+    sessionGroups.dream.length > 0
+      ? { key: 'dream', label: dreamSectionLabel, sessions: sessionGroups.dream }
+      : null
+  ), [dreamSectionLabel, sessionGroups.dream]);
 
   const renderedSidebarWidth = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth;
   const activeSessionMenuSession = openSessionMenuKey
@@ -983,11 +984,19 @@ export function Sidebar() {
       {/* Session list */}
       {!sidebarCollapsed && (
         <div className="mt-2 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-2">
+          <div
+            data-testid="sidebar-session-list-title"
+            className="mb-2 px-3 text-[11px] font-medium tracking-[0.01em] text-muted-foreground/70"
+          >
+            {recentSessionsLabel}
+          </div>
           <div data-testid="sidebar-pinned-sessions">
             {pinnedSessions.map(renderSessionRow)}
           </div>
           <div data-testid="sidebar-session-list">
-            {sessionSections.map(renderSessionSection)}
+            {regularSessionRows.map(renderSessionRow)}
+            {cronSessionRows.map(renderSessionRow)}
+            {dreamSessionSection && renderDreamSessionSection(dreamSessionSection)}
           </div>
         </div>
       )}

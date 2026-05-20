@@ -1356,13 +1356,9 @@ function registerGatewayHandlers(
     }
   });
 
-  // Chat send with media — reads staged files from disk and builds attachments.
-  // Raster images (png/jpg/gif/webp) are inlined as base64 vision attachments.
-  // All other files are referenced by path in the message text so the model
-  // can access them via tools (the same format channels use).
-  const VISION_MIME_TYPES = new Set([
-    'image/png', 'image/jpeg', 'image/bmp', 'image/webp',
-  ]);
+  // Chat send with media — use one canonical media reference per upload.
+  // Gateway resolves these refs for vision-capable image input and tool/path
+  // access, while history keeps a single attachment record for the UI.
 
   ipcMain.handle('chat:sendWithMedia', async (_, params: {
     sessionKey: string;
@@ -1373,41 +1369,19 @@ function registerGatewayHandlers(
   }) => {
     try {
       let message = params.message;
-      // The Gateway processes image attachments through TWO parallel paths:
-      // Path A: `attachments` param → parsed via `parseMessageWithAttachments` →
-      //   injected as inline vision content when the model supports images.
-      //   Format: { content: base64, mimeType: string, fileName?: string }
-      // Path B: `[media attached: ...]` in message text → Gateway's native image
-      //   detection (`detectAndLoadPromptImages`) reads the file from disk and
-      //   injects it as inline vision content. Also works for history messages.
-      // We use BOTH paths for maximum reliability.
-      const imageAttachments: Array<Record<string, unknown>> = [];
       const fileReferences: string[] = [];
 
       if (params.media && params.media.length > 0) {
         const fsP = await import('fs/promises');
-        for (const m of params.media) {
+        for (let index = 0; index < params.media.length; index += 1) {
+          const m = params.media[index];
+          if (!m) continue;
           const exists = await fsP.access(m.filePath).then(() => true, () => false);
-          logger.info(`[chat:sendWithMedia] Processing file: ${m.fileName} (${m.mimeType}), path: ${m.filePath}, exists: ${exists}, isVision: ${VISION_MIME_TYPES.has(m.mimeType)}`);
+          logger.info(`[chat:sendWithMedia] Processing file: ${m.fileName} (${m.mimeType}), path: ${m.filePath}, exists: ${exists}`);
 
-          // Always add file path reference so the model can access it via tools
           fileReferences.push(
-            `[media attached: ${m.filePath} (${m.mimeType}) | ${m.filePath}]`,
+            `[media attached ${index + 1}/${params.media.length}: ${m.filePath} (${m.mimeType}) | ${m.filePath}]`,
           );
-
-          if (VISION_MIME_TYPES.has(m.mimeType)) {
-            // Send as base64 attachment in the format the Gateway expects:
-            // { content: base64String, mimeType: string, fileName?: string }
-            // The Gateway normalizer looks for `a.content` (NOT `a.source.data`).
-            const fileBuffer = await fsP.readFile(m.filePath);
-            const base64Data = fileBuffer.toString('base64');
-            logger.info(`[chat:sendWithMedia] Read ${fileBuffer.length} bytes, base64 length: ${base64Data.length}`);
-            imageAttachments.push({
-              content: base64Data,
-              mimeType: m.mimeType,
-              fileName: m.fileName,
-            });
-          }
         }
       }
 
@@ -1424,11 +1398,7 @@ function registerGatewayHandlers(
         idempotencyKey: params.idempotencyKey,
       };
 
-      if (imageAttachments.length > 0) {
-        rpcParams.attachments = imageAttachments;
-      }
-
-      logger.info(`[chat:sendWithMedia] Sending: message="${message.substring(0, 100)}", attachments=${imageAttachments.length}, fileRefs=${fileReferences.length}`);
+      logger.info(`[chat:sendWithMedia] Sending: message="${message.substring(0, 100)}", fileRefs=${fileReferences.length}`);
 
       // Longer timeout for chat sends to tolerate high-latency networks (avoids connect error)
       const timeoutMs = 120000;

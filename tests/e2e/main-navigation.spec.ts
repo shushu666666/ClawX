@@ -47,6 +47,7 @@ test.describe('Deep AI Worker main navigation baseline', () => {
       await expect.poll(async () => await measureChatTopInsetPx(page), { timeout: 10_000 }).toBe(76);
       await expect(page.getByTestId('chat-toolbar-controls')).toBeVisible();
       await expect(page.getByTestId('chat-refresh-button')).toBeVisible();
+      await expect(page.getByTestId('chat-toolbar-reading')).toHaveCount(0);
       await expect(page.getByTestId('chat-thinking-toggle')).toBeVisible();
       await expect(page.getByTestId('chat-toolbar-current-agent')).toContainText('Main Role');
     } finally {

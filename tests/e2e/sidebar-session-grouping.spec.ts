@@ -26,6 +26,11 @@ async function installSidebarSessionMocks(app: ElectronApplication): Promise<voi
                 label: 'Cron: Daily report',
                 updatedAt: Date.now() - 1000,
               },
+              {
+                key: 'agent:main:dream:main',
+                label: 'Night memory digest',
+                updatedAt: Date.now() + 1000,
+              },
             ],
           },
         };
@@ -47,7 +52,7 @@ async function installSidebarSessionMocks(app: ElectronApplication): Promise<voi
 }
 
 test.describe('Sidebar session grouping', () => {
-  test('shows regular and cron sessions under separate collapsible sections', async ({ launchElectronApp }) => {
+  test('renders regular and cron sessions directly and keeps dream collapsed last', async ({ launchElectronApp }) => {
     const app = await launchElectronApp({ skipSetup: true });
 
     try {
@@ -85,17 +90,28 @@ test.describe('Sidebar session grouping', () => {
       const page = await getStableWindow(app);
       await expect(page.getByTestId('main-layout')).toBeVisible();
 
-      await expect(page.getByTestId('sidebar-session-section-history')).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByTestId('sidebar-session-section-cron')).toBeVisible();
-      await expect(page.getByTestId('sidebar-session-section-toggle-history')).toHaveAttribute('aria-expanded', 'true');
-      await expect(page.getByTestId('sidebar-session-section-toggle-cron')).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.getByTestId('sidebar-session-button-agent:main:main')).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId('sidebar-session-section-history')).toHaveCount(0);
+      await expect(page.getByTestId('sidebar-session-section-cron')).toHaveCount(0);
       await expect(page.getByTestId('sidebar-session-agent:main:main')).toBeVisible();
-      await expect(page.getByTestId('sidebar-session-agent:main:cron:daily-report')).toHaveCount(0);
-
-      await page.getByTestId('sidebar-session-section-toggle-cron').click();
-
-      await expect(page.getByTestId('sidebar-session-section-toggle-cron')).toHaveAttribute('aria-expanded', 'true');
       await expect(page.getByTestId('sidebar-session-agent:main:cron:daily-report')).toBeVisible();
+      await expect(page.getByTestId('sidebar-session-section-dream')).toBeVisible();
+      await expect(page.getByTestId('sidebar-session-section-toggle-dream')).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.getByTestId('sidebar-session-agent:main:dream:main')).toHaveCount(0);
+
+      const sessionOrder = await page.getByTestId('sidebar-session-list').evaluate((node) => (
+        Array.from(node.children).map((child) => child.getAttribute('data-testid'))
+      ));
+      expect(sessionOrder).toEqual([
+        'sidebar-session-agent:main:main',
+        'sidebar-session-agent:main:cron:daily-report',
+        'sidebar-session-section-dream',
+      ]);
+
+      await page.getByTestId('sidebar-session-section-toggle-dream').click();
+
+      await expect(page.getByTestId('sidebar-session-section-toggle-dream')).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.getByTestId('sidebar-session-agent:main:dream:main')).toBeVisible();
     } finally {
       await closeElectronApp(app);
     }

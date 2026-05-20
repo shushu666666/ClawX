@@ -1,15 +1,13 @@
 import { useMemo, type RefObject } from 'react';
-import { RefreshCw, Brain, Bot, Type, Minus, Plus } from 'lucide-react';
+import { RefreshCw, Brain, Bot } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useChatStore } from '@/stores/chat';
 import { useAgentsStore } from '@/stores/agents';
-import { useSettingsStore } from '@/stores/settings';
 import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 
 type ChatToolbarV2Props = {
-  /** 测量工具栏中间留白宽度（角色与右侧控件之间的 flex 区域） */
   toolbarLeftMeasureRef?: RefObject<HTMLDivElement | null>;
   toolbarMiddleMeasureRef?: RefObject<HTMLDivElement | null>;
   toolbarRightMeasureRef?: RefObject<HTMLDivElement | null>;
@@ -26,8 +24,6 @@ export function ChatToolbarV2({
   const toggleThinking = useChatStore((s) => s.toggleThinking);
   const currentAgentId = useChatStore((s) => s.currentAgentId);
   const agents = useAgentsStore((s) => s.agents);
-  const chatFontScale = useSettingsStore((s) => s.chatFontScale);
-  const setChatFontScale = useSettingsStore((s) => s.setChatFontScale);
   const { t } = useTranslation('chat');
 
   const currentAgentName = useMemo(
@@ -86,51 +82,6 @@ export function ChatToolbarV2({
         </div>
 
         <div data-testid="chat-toolbar-divider-1" className={dividerClassName} />
-
-        <div
-          data-testid="chat-toolbar-reading"
-          className="flex items-center gap-1"
-          aria-label={t('toolbar.readingLabel', '阅读')}
-        >
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className={toolbarButtonClassName}
-                onClick={() => setChatFontScale(chatFontScale - 5)}
-                disabled={chatFontScale <= 85}
-              >
-                <Minus className="h-3.5 w-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              <p>{t('toolbar.fontSmaller')}</p>
-            </TooltipContent>
-          </Tooltip>
-          <div className="flex min-w-[64px] items-center justify-center gap-1 px-1 text-[13px] font-semibold leading-none text-foreground/76">
-            <Type className="h-3.5 w-3.5 text-muted-foreground/90" />
-            <span>{chatFontScale}%</span>
-          </div>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className={toolbarButtonClassName}
-                onClick={() => setChatFontScale(chatFontScale + 5)}
-                disabled={chatFontScale >= 120}
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              <p>{t('toolbar.fontLarger')}</p>
-            </TooltipContent>
-          </Tooltip>
-        </div>
-
-        <div data-testid="chat-toolbar-divider-2" className={dividerClassName} />
 
         <div data-testid="chat-toolbar-actions" className="flex items-center">
           <Tooltip>

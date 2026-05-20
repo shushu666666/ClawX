@@ -50,7 +50,7 @@ vi.mock('@/lib/gateway-impact-confirm', () => ({
 vi.mock('react-i18next', () => {
   const translations: Record<string, string> = {
     'aiProviders.modelsConfig.actions.add': '新增配置',
-    'aiProviders.modelsConfig.actions.apply': '应用到 OpenClaw',
+    'aiProviders.modelsConfig.actions.apply': '保存',
     'aiProviders.modelsConfig.actions.cancel': '取消',
     'aiProviders.modelsConfig.actions.delete': '删除',
     'aiProviders.modelsConfig.actions.deleteConfig': '删除模型配置',
@@ -115,8 +115,8 @@ vi.mock('react-i18next', () => {
     'aiProviders.modelsConfig.testCard.latency': '回复延迟：{{value}}',
     'aiProviders.modelsConfig.testCard.title': '自动化测试结果',
     'aiProviders.modelsConfig.title': '模型配置',
-    'aiProviders.modelsConfig.toast.applied': '已应用到 OpenClaw',
-    'aiProviders.modelsConfig.toast.applyFailed': '应用失败: {{error}}',
+    'aiProviders.modelsConfig.toast.applied': '保存成功',
+    'aiProviders.modelsConfig.toast.applyFailed': '保存失败: {{error}}',
     'aiProviders.modelsConfig.toast.configMissing': '配置不存在',
     'aiProviders.modelsConfig.toast.defaultFailed': '设置失败: {{error}}',
     'aiProviders.modelsConfig.toast.defaultUpdated': '已设为全局默认模型',

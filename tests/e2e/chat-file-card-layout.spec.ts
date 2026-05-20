@@ -1,76 +1,109 @@
-import type { ElectronApplication } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   closeElectronApp,
   expect,
   getStableWindow,
+  installIpcMocks,
   test,
 } from './fixtures/electron';
 
 const SESSION_KEY = 'agent:main:file-card-layout';
+const MAIN_SESSION_KEY = 'agent:main:main';
 
-async function installGatewaySessionMocks(
-  app: ElectronApplication,
-  payload: {
-    sessionKey: string;
-    messages: Array<Record<string, unknown>>;
-  },
+function hostApiKey(path: string, method = 'GET'): string {
+  return JSON.stringify([path, method]);
+}
+
+function okJson(json: unknown) {
+  return {
+    ok: true,
+    data: {
+      status: 200,
+      ok: true,
+      json,
+    },
+  };
+}
+
+function createHostApiMocks(
+  sessionKey: string,
+  label: string,
+  messages: Array<Record<string, unknown>>,
+  thumbnails: Record<string, { preview: string | null; fileSize: number }> = {},
 ) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      await app.evaluate(({ ipcMain }, { messages, sessionKey }) => {
-        ipcMain.removeHandler('gateway:status');
-        ipcMain.handle('gateway:status', async () => ({
-          state: 'running',
-          port: 18789,
-          pid: 12345,
-          connectedAt: Date.now(),
-        }));
+  const sessionRow = {
+    key: sessionKey,
+    id: `${sessionKey}-id`,
+    label,
+    updatedAt: Date.now(),
+  };
 
-        ipcMain.removeHandler('gateway:rpc');
-        ipcMain.handle('gateway:rpc', async (_event, method: string) => {
-          if (method === 'sessions.list') {
-            return {
-              success: true,
-              result: {
-                sessions: [{
-                  key: sessionKey,
-                  id: `${sessionKey}-id`,
-                  label: 'File Card Layout',
-                  updatedAt: Date.now(),
-                }],
-              },
-            };
-          }
-
-          if (method === 'chat.history') {
-            return {
-              success: true,
-              result: { messages },
-            };
-          }
-
-          if (method === 'chat.abort') {
-            return {
-              success: true,
-              result: { ok: true },
-            };
-          }
-
-          return {
-            success: true,
-            result: {},
-          };
-        });
-      }, payload);
-      return;
-    } catch (error) {
-      if (attempt === 2 || !String(error).includes('Execution context was destroyed')) {
-        throw error;
-      }
-    }
-  }
+  return {
+    [hostApiKey('/api/settings')]: okJson({
+      setupComplete: true,
+      language: 'zh',
+      theme: 'system',
+      sidebarCollapsed: false,
+      sidebarWidth: 256,
+      assistantMessageStyle: 'stream',
+      chatProcessDisplayMode: 'all',
+      hideInternalRoutineProcesses: true,
+      chatFontScale: 100,
+    }),
+    [hostApiKey('/api/settings/openclaw-generated-output-root')]: okJson({
+      value: '',
+    }),
+    [hostApiKey('/api/gateway/status')]: okJson({
+      state: 'running',
+      port: 18789,
+      pid: 12345,
+      connectedAt: Date.now(),
+    }),
+    [hostApiKey('/api/agents')]: okJson({
+      success: true,
+      agents: [
+        {
+          id: 'main',
+          name: 'Main Role',
+          default: true,
+          mainSessionKey: MAIN_SESSION_KEY,
+        },
+      ],
+    }),
+    [hostApiKey('/api/provider-accounts')]: okJson([]),
+    [hostApiKey('/api/provider-account-statuses')]: okJson([]),
+    [hostApiKey('/api/provider-vendors')]: okJson([]),
+    [hostApiKey('/api/provider-accounts/default')]: okJson(null),
+    [hostApiKey('/api/sessions/catalog')]: okJson({
+      success: true,
+      sessions: [sessionRow],
+      previews: {},
+    }),
+    [hostApiKey('/api/sessions/list')]: okJson({
+      success: true,
+      sessions: [sessionRow],
+    }),
+    [hostApiKey('/api/sessions/metadata', 'POST')]: okJson({
+      success: true,
+      metadata: {},
+    }),
+    [hostApiKey('/api/sessions/previews', 'POST')]: okJson({
+      success: true,
+      previews: {},
+    }),
+    [hostApiKey('/api/sessions/history', 'POST')]: okJson({
+      success: true,
+      resolved: true,
+      thinkingLevel: null,
+      messages,
+    }),
+    [hostApiKey('/api/sessions/auto-label', 'POST')]: okJson({
+      success: true,
+      label,
+    }),
+    [hostApiKey('/api/files/thumbnails', 'POST')]: okJson(thumbnails),
+  };
 }
 
 test.describe('Chat file card layout', () => {
@@ -89,25 +122,29 @@ test.describe('Chat file card layout', () => {
     ]);
 
     const app = await launchElectronApp({ skipSetup: true });
-    const page = await getStableWindow(app);
 
     try {
-      await installGatewaySessionMocks(app, {
-        sessionKey,
-        messages: [
-          {
-            id: 'user-file-multi-history',
-            role: 'user',
-            content: [
-              `Please review these files.`,
-              `[media attached 1/2: ${firstPath} (text/plain) | ${firstPath}]`,
-              `[media attached 2/2: ${secondPath} (text/markdown) | ${secondPath}]`,
-            ].join('\n'),
-            timestamp: Math.floor(Date.now() / 1000),
-          },
-        ],
+      await installIpcMocks(app, {
+        gatewayStatus: { state: 'running', port: 18789, pid: 12345, connectedAt: Date.now() },
+        hostApi: createHostApiMocks(
+          sessionKey,
+          'File Card Layout',
+          [
+            {
+              id: 'user-file-multi-history',
+              role: 'user',
+              content: [
+                `Please review these files.`,
+                `[media attached 1/2: ${firstPath} (text/plain) | ${firstPath}]`,
+                `[media attached 2/2: ${secondPath} (text/markdown) | ${secondPath}]`,
+              ].join('\n'),
+              timestamp: Math.floor(Date.now() / 1000),
+            },
+          ],
+        ),
       });
 
+      const page = await getStableWindow(app);
       await expect(page.getByTestId('main-layout')).toBeVisible({ timeout: 60_000 });
       await app.evaluate(({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows().at(-1);
@@ -119,13 +156,76 @@ test.describe('Chat file card layout', () => {
         });
       });
 
-      await page.getByTestId(`sidebar-session-${sessionKey}`).click({ force: true });
+      const sessionButton = page.getByTestId(`sidebar-session-${sessionKey}`).locator('button').first();
+      await expect(sessionButton).toBeVisible({ timeout: 20_000 });
+      await sessionButton.click({ force: true });
 
       const attachmentList = page.getByTestId('chat-user-attachments');
       await expect(attachmentList).toBeVisible({ timeout: 20_000 });
       await expect(attachmentList.getByTestId('chat-file-card')).toHaveCount(2);
       await expect(attachmentList).toContainText(firstFileName);
       await expect(attachmentList).toContainText(secondFileName);
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
+  test('collapses a Gateway internal image alias and original upload ref into one user card', async ({ launchElectronApp, homeDir }) => {
+    test.setTimeout(120_000);
+
+    const sessionKey = 'agent:main:file-card-image-alias';
+    const originalPath = join(homeDir, 'image.png');
+    const internalPath = join(homeDir, '.openclaw', 'media', 'inbound', 'image---3bc380e4-09ba-4381-aff6-2a33d22f62b4.png');
+    const sharedPreview = 'data:image/png;base64,iVBORw0KGgo=';
+
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      await installIpcMocks(app, {
+        gatewayStatus: { state: 'running', port: 18789, pid: 12345, connectedAt: Date.now() },
+        hostApi: createHostApiMocks(
+          sessionKey,
+          'File Card Image Alias',
+          [
+            {
+              id: 'user-file-image-alias',
+              role: 'user',
+              content: [
+                'Process the attached file(s).',
+                `[media attached 1/2: ${internalPath} (image/png) | ${internalPath}]`,
+                `[media attached 2/2: ${originalPath} (image/png) | ${originalPath}]`,
+              ].join('\n'),
+              timestamp: Math.floor(Date.now() / 1000),
+            },
+          ],
+          {
+            [internalPath]: { preview: sharedPreview, fileSize: 191_283 },
+            [originalPath]: { preview: sharedPreview, fileSize: 191_283 },
+          },
+        ),
+      });
+
+      const page = await getStableWindow(app);
+      await expect(page.getByTestId('main-layout')).toBeVisible({ timeout: 60_000 });
+      await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows().at(-1);
+        window?.webContents.send('gateway:status-changed', {
+          state: 'running',
+          port: 18789,
+          pid: 12345,
+          connectedAt: Date.now(),
+        });
+      });
+
+      const sessionButton = page.getByTestId(`sidebar-session-${sessionKey}`).locator('button').first();
+      await expect(sessionButton).toBeVisible({ timeout: 20_000 });
+      await sessionButton.click({ force: true });
+
+      const attachmentList = page.getByTestId('chat-user-attachments');
+      await expect(attachmentList).toBeVisible({ timeout: 20_000 });
+      await expect(attachmentList.getByTestId('chat-file-card')).toHaveCount(1, { timeout: 20_000 });
+      await expect(attachmentList).toContainText('image.png');
+      await expect(attachmentList).not.toContainText('image---3bc380e4');
     } finally {
       await closeElectronApp(app);
     }
@@ -145,43 +245,47 @@ test.describe('Chat file card layout', () => {
     ]);
 
     const app = await launchElectronApp({ skipSetup: true });
-    const page = await getStableWindow(app);
 
     try {
-      await installGatewaySessionMocks(app, {
-        sessionKey: SESSION_KEY,
-        messages: [
-          {
-            id: 'assistant-file-layout-intro',
-            role: 'assistant',
-            content: 'Open this session and verify the attachment card layout.',
-            timestamp: Math.floor(Date.now() / 1000) - 10,
-          },
-          {
-            id: 'user-file-layout-request',
-            role: 'user',
-            content: 'Please check how the file cards align in the session view.',
-            timestamp: Math.floor(Date.now() / 1000),
-            _attachedFiles: [
-              {
-                fileName: longCardFileName,
-                mimeType: 'text/markdown',
-                fileSize: 96,
-                preview: null,
-                filePath: longPath,
-              },
-              {
-                fileName: shortCardFileName,
-                mimeType: 'text/markdown',
-                fileSize: 96,
-                preview: null,
-                filePath: shortPath,
-              },
-            ],
-          },
-        ],
+      await installIpcMocks(app, {
+        gatewayStatus: { state: 'running', port: 18789, pid: 12345, connectedAt: Date.now() },
+        hostApi: createHostApiMocks(
+          SESSION_KEY,
+          'File Card Layout',
+          [
+            {
+              id: 'assistant-file-layout-intro',
+              role: 'assistant',
+              content: 'Open this session and verify the attachment card layout.',
+              timestamp: Math.floor(Date.now() / 1000) - 10,
+            },
+            {
+              id: 'user-file-layout-request',
+              role: 'user',
+              content: 'Please check how the file cards align in the session view.',
+              timestamp: Math.floor(Date.now() / 1000),
+              _attachedFiles: [
+                {
+                  fileName: longCardFileName,
+                  mimeType: 'text/markdown',
+                  fileSize: 96,
+                  preview: null,
+                  filePath: longPath,
+                },
+                {
+                  fileName: shortCardFileName,
+                  mimeType: 'text/markdown',
+                  fileSize: 96,
+                  preview: null,
+                  filePath: shortPath,
+                },
+              ],
+            },
+          ],
+        ),
       });
 
+      const page = await getStableWindow(app);
       await expect(page.getByTestId('main-layout')).toBeVisible({ timeout: 60_000 });
       await app.evaluate(({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows().at(-1);
@@ -193,7 +297,9 @@ test.describe('Chat file card layout', () => {
         });
       });
 
-      await page.getByTestId(`sidebar-session-${SESSION_KEY}`).click({ force: true });
+      const sessionButton = page.getByTestId(`sidebar-session-${SESSION_KEY}`).locator('button').first();
+      await expect(sessionButton).toBeVisible({ timeout: 20_000 });
+      await sessionButton.click({ force: true });
 
       const attachmentList = page.getByTestId('chat-user-attachments');
       await expect(attachmentList).toBeVisible({ timeout: 20_000 });

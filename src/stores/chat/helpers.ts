@@ -970,9 +970,11 @@ function isInternalMessage(msg: { role?: unknown; content?: unknown }): boolean 
   if (msg.role === 'user') {
     const text = getMessageText(msg.content);
     const sanitizedText = sanitizeInboundUserText(text);
+    const hasMediaRefs = extractMediaRefs(text).length > 0;
     if (
       text.trim()
       && !sanitizedText
+      && !hasMediaRefs
       && !((msg as { _attachedFiles?: unknown[] })._attachedFiles?.length)
     ) {
       return true;

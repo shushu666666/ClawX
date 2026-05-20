@@ -94,23 +94,12 @@ export async function handleGatewayRoutes(
         idempotencyKey: string;
         media?: Array<{ filePath: string; mimeType: string; fileName: string }>;
       }>(req);
-      const VISION_MIME_TYPES = new Set([
-        'image/png', 'image/jpeg', 'image/bmp', 'image/webp',
-      ]);
-      const imageAttachments: Array<{ content: string; mimeType: string; fileName: string }> = [];
       const fileReferences: string[] = [];
       if (body.media && body.media.length > 0) {
-        const fsP = await import('node:fs/promises');
-        for (const m of body.media) {
-          fileReferences.push(`[media attached: ${m.filePath} (${m.mimeType}) | ${m.filePath}]`);
-          if (VISION_MIME_TYPES.has(m.mimeType)) {
-            const fileBuffer = await fsP.readFile(m.filePath);
-            imageAttachments.push({
-              content: fileBuffer.toString('base64'),
-              mimeType: m.mimeType,
-              fileName: m.fileName,
-            });
-          }
+        for (let index = 0; index < body.media.length; index += 1) {
+          const m = body.media[index];
+          if (!m) continue;
+          fileReferences.push(`[media attached ${index + 1}/${body.media.length}: ${m.filePath} (${m.mimeType}) | ${m.filePath}]`);
         }
       }
 
@@ -123,9 +112,6 @@ export async function handleGatewayRoutes(
         deliver: body.deliver ?? false,
         idempotencyKey: body.idempotencyKey,
       };
-      if (imageAttachments.length > 0) {
-        rpcParams.attachments = imageAttachments;
-      }
       const result = await ctx.gatewayManager.rpc('chat.send', rpcParams, 120000);
       sendJson(res, 200, { success: true, result });
     } catch (error) {

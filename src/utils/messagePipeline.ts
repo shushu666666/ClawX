@@ -26,9 +26,11 @@ function isInternalMessage(msg: { role?: unknown; content?: unknown }): boolean 
   if (msg.role === 'user') {
     const text = getMessageText(msg.content);
     const sanitizedText = sanitizeInboundUserText(text);
+    const hasMediaRefs = extractMediaRefs(text).length > 0;
     if (
       text.trim()
       && !sanitizedText
+      && !hasMediaRefs
       && !((msg as { _attachedFiles?: unknown[] })._attachedFiles?.length)
     ) {
       return true;
@@ -75,13 +77,14 @@ function extractTextFromContent(content: unknown): string {
 
 function extractMediaRefs(text: string): Array<{ filePath: string; mimeType: string }> {
   const refs: Array<{ filePath: string; mimeType: string }> = [];
-  const pattern = /\[media attached:\s*([^)\s]+)(?:\s*\(([^)]*)\))?\s*(?:\|[^)]*)?\]/g;
+  const pattern = /\[media attached(?:\s+\d+\/\d+)?:\s*([\s\S]*?)\s*\(([^()\]]+)\)\s*(?:\|[^\]]*)?\]/gi;
   let match;
   while ((match = pattern.exec(text)) !== null) {
-    refs.push({
-      filePath: match[1],
-      mimeType: match[2] || 'application/octet-stream',
-    });
+    const filePath = match[1]?.trim();
+    const mimeType = match[2]?.trim() || 'application/octet-stream';
+    if (filePath) {
+      refs.push({ filePath, mimeType });
+    }
   }
   return refs;
 }
@@ -146,6 +149,81 @@ function makeAttachedFile(ref: { filePath: string; mimeType: string }): Attached
 
 function cloneAttachedFiles(files: AttachedFileMeta[] | undefined): AttachedFileMeta[] | undefined {
   return files?.map((file) => ({ ...file }));
+}
+
+const INTERNAL_MEDIA_ALIAS_RE = /^(?:image|file)---[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+function normalizeAttachmentPath(filePath: string | undefined): string {
+  return filePath ? filePath.replace(/\\/g, '/') : '';
+}
+
+function getAttachmentExtension(file: AttachedFileMeta): string {
+  const name = file.fileName || file.filePath || '';
+  const match = /\.([a-z0-9]+)$/i.exec(name);
+  return match?.[1]?.toLowerCase() ?? '';
+}
+
+function isInternalMediaAlias(file: AttachedFileMeta): boolean {
+  if (INTERNAL_MEDIA_ALIAS_RE.test(file.fileName)) return true;
+  const filePath = normalizeAttachmentPath(file.filePath).toLowerCase();
+  const basename = filePath.split('/').pop() ?? '';
+  return filePath.includes('/media/inbound/') && INTERNAL_MEDIA_ALIAS_RE.test(basename);
+}
+
+function areEquivalentAttachedFiles(left: AttachedFileMeta, right: AttachedFileMeta): boolean {
+  const leftPath = normalizeAttachmentPath(left.filePath);
+  const rightPath = normalizeAttachmentPath(right.filePath);
+  if (leftPath && rightPath && leftPath === rightPath) return true;
+
+  const hasInternalAlias = isInternalMediaAlias(left) || isInternalMediaAlias(right);
+  if (!hasInternalAlias || left.mimeType !== right.mimeType) return false;
+
+  if (left.preview && right.preview && left.preview === right.preview) return true;
+  if (left.fileSize > 0 && right.fileSize > 0 && left.fileSize === right.fileSize) {
+    const leftExt = getAttachmentExtension(left);
+    const rightExt = getAttachmentExtension(right);
+    return !leftExt || !rightExt || leftExt === rightExt;
+  }
+
+  return false;
+}
+
+function mergeAttachedFileMeta(preferred: AttachedFileMeta, fallback: AttachedFileMeta): AttachedFileMeta {
+  return {
+    ...preferred,
+    mimeType: preferred.mimeType || fallback.mimeType,
+    fileSize: preferred.fileSize > 0 ? preferred.fileSize : fallback.fileSize,
+    preview: preferred.preview ?? fallback.preview ?? null,
+    filePath: preferred.filePath ?? fallback.filePath,
+  };
+}
+
+function preferAttachedFileForDisplay(left: AttachedFileMeta, right: AttachedFileMeta): AttachedFileMeta {
+  const leftInternal = isInternalMediaAlias(left);
+  const rightInternal = isInternalMediaAlias(right);
+  if (leftInternal !== rightInternal) {
+    return leftInternal
+      ? mergeAttachedFileMeta(right, left)
+      : mergeAttachedFileMeta(left, right);
+  }
+  if (!left.preview && right.preview) return mergeAttachedFileMeta(right, left);
+  if (left.fileSize === 0 && right.fileSize > 0) return mergeAttachedFileMeta(right, left);
+  return mergeAttachedFileMeta(left, right);
+}
+
+export function mergeEquivalentAttachedFiles(files: AttachedFileMeta[] | undefined): AttachedFileMeta[] {
+  if (!files || files.length === 0) return [];
+
+  const merged: AttachedFileMeta[] = [];
+  for (const file of files) {
+    const existingIndex = merged.findIndex((existing) => areEquivalentAttachedFiles(existing, file));
+    if (existingIndex < 0) {
+      merged.push({ ...file });
+      continue;
+    }
+    merged[existingIndex] = preferAttachedFileForDisplay(merged[existingIndex], file);
+  }
+  return merged;
 }
 
 function normalizeToolName(name: string | undefined): string {
@@ -420,7 +498,7 @@ export function enrichCachedAttachments(
       const fileName = ref.filePath.split(/[\\/]/).pop() || 'file';
       return { fileName, mimeType: ref.mimeType, fileSize: 0, preview: null, filePath: ref.filePath };
     });
-    return { ...msg, _attachedFiles: files };
+    return { ...msg, _attachedFiles: mergeEquivalentAttachedFiles(files) };
   });
 }
 
@@ -687,12 +765,21 @@ function getAssistantContentRichnessScore(message: RawMessage): number {
 function mergeAttachedFilesForDuplicate(preferred: RawMessage, duplicate: RawMessage): RawMessage {
   const preferredFiles = preferred._attachedFiles || [];
   const duplicateFiles = duplicate._attachedFiles || [];
-  const existingPaths = new Set(preferredFiles.map((f) => f.filePath).filter(Boolean));
-  const newFiles = duplicateFiles.filter((f) => !f.filePath || !existingPaths.has(f.filePath));
-  if (newFiles.length === 0) return preferred;
+  const mergedFiles = mergeEquivalentAttachedFiles([...preferredFiles, ...duplicateFiles]);
+  const unchanged = mergedFiles.length === preferredFiles.length
+    && mergedFiles.every((file, index) => {
+      const current = preferredFiles[index];
+      return current
+        && current.fileName === file.fileName
+        && current.mimeType === file.mimeType
+        && current.fileSize === file.fileSize
+        && current.preview === file.preview
+        && current.filePath === file.filePath;
+    });
+  if (unchanged) return preferred;
   return {
     ...preferred,
-    _attachedFiles: [...preferredFiles, ...newFiles],
+    _attachedFiles: mergedFiles,
   };
 }
 

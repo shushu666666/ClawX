@@ -12,6 +12,8 @@ import {
   filterMessagePipeline,
   dedupeMessagePipeline,
   isSettledFinalAssistantMessage,
+  extractMediaRefs,
+  mergeEquivalentAttachedFiles,
 } from '@/utils/messagePipeline';
 import type { ContentBlock, RawMessage } from '@/stores/chat/types';
 
@@ -96,6 +98,15 @@ describe('isInternalMessage', () => {
   it('does not mark regular messages as internal', () => {
     expect(isInternalMessage({ role: 'user', content: 'Hello world' })).toBe(false);
     expect(isInternalMessage({ role: 'assistant', content: 'I am an assistant' })).toBe(false);
+  });
+
+  it('keeps attachment-only user messages with media refs visible for later enrichment', () => {
+    const text = [
+      '[media attached 1/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png (image/png)]',
+      '[media attached 2/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\report final.pdf (application/pdf)]',
+    ].join('\n');
+
+    expect(isInternalMessage({ role: 'user', content: text })).toBe(false);
   });
 });
 
@@ -293,6 +304,56 @@ describe('dedupeAssistantMessages', () => {
   });
 });
 
+describe('mergeEquivalentAttachedFiles', () => {
+  it('collapses Gateway internal media aliases into the original uploaded file card', () => {
+    const preview = 'data:image/png;base64,abc123';
+    const files = mergeEquivalentAttachedFiles([
+      {
+        fileName: 'image---3bc380e4-09ba-4381-aff6-2a33d22f62b4.png',
+        mimeType: 'image/png',
+        fileSize: 191_283,
+        preview,
+        filePath: 'C:\\Users\\Administrator\\.openclaw\\media\\inbound\\image---3bc380e4-09ba-4381-aff6-2a33d22f62b4.png',
+      },
+      {
+        fileName: 'image.png',
+        mimeType: 'image/png',
+        fileSize: 191_283,
+        preview,
+        filePath: 'D:\\AI\\Deep AI Worker\\ClawX\\uploads\\image.png',
+      },
+    ]);
+
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({
+      fileName: 'image.png',
+      filePath: 'D:\\AI\\Deep AI Worker\\ClawX\\uploads\\image.png',
+      preview,
+    });
+  });
+
+  it('keeps distinct user files even when their metadata is similar', () => {
+    const files = mergeEquivalentAttachedFiles([
+      {
+        fileName: 'first.png',
+        mimeType: 'image/png',
+        fileSize: 191_283,
+        preview: 'data:image/png;base64,first',
+        filePath: 'D:\\uploads\\first.png',
+      },
+      {
+        fileName: 'second.png',
+        mimeType: 'image/png',
+        fileSize: 191_283,
+        preview: 'data:image/png;base64,second',
+        filePath: 'D:\\uploads\\second.png',
+      },
+    ]);
+
+    expect(files.map((file) => file.fileName)).toEqual(['first.png', 'second.png']);
+  });
+});
+
 describe('isSettledFinalAssistantMessage', () => {
   it('treats stream-delta-snapshot-* messages as unsettled', () => {
     const msg: RawMessage = {
@@ -400,6 +461,24 @@ describe('enrichToolResultAttachments', () => {
 });
 
 describe('enrichCachedAttachments', () => {
+  it('extracts every numbered media ref with spaced and parenthesized paths', () => {
+    const refs = extractMediaRefs([
+      '[media attached 1/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png (image/png)]',
+      '[media attached 2/2: C:\\Users\\Administrator\\Desktop\\slides (draft).pptx (application/vnd.openxmlformats-officedocument.presentationml.presentation) | C:\\Users\\Administrator\\Desktop\\slides (draft).pptx]',
+    ].join('\n'));
+
+    expect(refs).toEqual([
+      {
+        filePath: 'D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png',
+        mimeType: 'image/png',
+      },
+      {
+        filePath: 'C:\\Users\\Administrator\\Desktop\\slides (draft).pptx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      },
+    ]);
+  });
+
   it('extracts media refs from message text', () => {
     const messages: RawMessage[] = [
       {
@@ -412,6 +491,48 @@ describe('enrichCachedAttachments', () => {
     expect(enriched[0]._attachedFiles).toBeDefined();
     expect(enriched[0]._attachedFiles).toHaveLength(1);
     expect(enriched[0]._attachedFiles![0].fileName).toBe('file.pdf');
+  });
+
+  it('restores every media attachment from numbered history refs', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'u1',
+        role: 'user',
+        content: [
+          'Please compare these media files.',
+          '[media attached 1/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png (image/png)]',
+          '[media attached 2/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\report final.pdf (application/pdf)]',
+        ].join('\n'),
+      },
+    ];
+
+    const enriched = enrichCachedAttachments(messages);
+    expect(enriched[0]._attachedFiles?.map((file) => file.fileName)).toEqual([
+      'first image.png',
+      'report final.pdf',
+    ]);
+  });
+
+  it('keeps and restores attachment-only history messages before display filtering', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'u1',
+        role: 'user',
+        content: [
+          '[media attached 1/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png (image/png)]',
+          '[media attached 2/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\report final.pdf (application/pdf)]',
+        ].join('\n'),
+      },
+    ];
+
+    const filtered = filterMessagePipeline(normalizeMessagePipeline(messages));
+    const enriched = enrichCachedAttachments(filtered);
+
+    expect(enriched).toHaveLength(1);
+    expect(enriched[0]._attachedFiles?.map((file) => file.fileName)).toEqual([
+      'first image.png',
+      'report final.pdf',
+    ]);
   });
 
   it('skips messages that already have attachments', () => {

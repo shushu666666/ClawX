@@ -124,7 +124,7 @@
       },
       "actions": {
         "add": "新增配置",
-        "apply": "应用到 OpenClaw",
+        "apply": "保存",
         "cancel": "取消",
         "delete": "删除",
         "deleteConfig": "删除模型配置",
@@ -198,8 +198,8 @@
         "title": "自动化测试结果"
       },
       "toast": {
-        "applied": "已应用到 OpenClaw",
-        "applyFailed": "应用失败: {{error}}",
+        "applied": "保存成功",
+        "applyFailed": "保存失败: {{error}}",
         "configMissing": "配置不存在",
         "defaultFailed": "设置失败: {{error}}",
         "defaultUpdated": "已设为全局默认模型",

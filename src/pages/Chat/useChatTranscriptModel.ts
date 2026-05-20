@@ -138,17 +138,6 @@ function findLastUserMessageIndex(messages: RawMessage[]): number {
   return -1;
 }
 
-/** Last user message that is not an internal maintenance turn (for deferred-history trim). */
-function findLastVisibleUserMessage(messages: RawMessage[]): RawMessage | null {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const msg = messages[index];
-    if (msg?.role === 'user' && !isInternalMaintenanceTurnUserMessage(msg)) {
-      return msg;
-    }
-  }
-  return null;
-}
-
 function isSameActiveTurnUserMessage(
   historyMessage: RawMessage | null | undefined,
   activeTurnUserMessage: RawMessage | null | undefined,
@@ -526,32 +515,36 @@ export function buildChatTranscriptModel(input: BuildChatTranscriptModelInput): 
 }
 
 export function useChatTranscriptModel(input: Omit<BuildChatTranscriptModelInput, 'deferredHistoryMessages'>): ChatTranscriptModel {
-  const fallbackHistoryMessages = useMemo(() => {
-    if (input.activeTurnBuffer != null) {
-      return EMPTY_MESSAGES;
-    }
-    return buildFallbackActiveTurn({
-      messages: input.messages,
-      streamingMessage: input.streamingMessage,
-      lastUserMessageAt: input.lastUserMessageAt,
-      sending: input.sending,
-    }).historyMessages;
-  }, [
-    input.activeTurnBuffer,
+  const fallbackActiveTurnSource = useMemo(() => buildFallbackActiveTurn({
+    messages: input.messages,
+    streamingMessage: input.streamingMessage,
+    lastUserMessageAt: input.lastUserMessageAt,
+    sending: input.sending,
+  }), [
     input.lastUserMessageAt,
     input.messages,
     input.sending,
     input.streamingMessage,
   ]);
+
+  const fallbackHistoryMessages = useMemo(() => {
+    if (input.activeTurnBuffer != null) return EMPTY_MESSAGES;
+    return fallbackActiveTurnSource.historyMessages;
+  }, [fallbackActiveTurnSource.historyMessages, input.activeTurnBuffer]);
+
+  const activeTurnUserMessage = useMemo(() => (
+    input.activeTurnBuffer?.userMessage ?? fallbackActiveTurnSource.userMessage
+  ), [
+    fallbackActiveTurnSource.userMessage,
+    input.activeTurnBuffer,
+  ]);
+
   const historyMessages = input.activeTurnBuffer?.historyMessages ?? fallbackHistoryMessages;
   const deferredHistoryMessages = useDeferredValue(historyMessages);
 
-  const activeTurnUserMessage = useMemo(
-    () => findLastVisibleUserMessage(Array.isArray(input.messages) ? input.messages : EMPTY_MESSAGES),
-    [input.messages],
-  );
-
-  // Trim deferred history to remove the active turn's user message (avoids duplicate).
+  // Trim deferred history only when a real active turn exists. An idle history
+  // session can legitimately end with a user-only turn, such as an attachment
+  // upload that has not received an assistant reply yet.
   const displayHistoryMessages = useMemo(
     () => trimDeferredHistoryForActiveTurn(deferredHistoryMessages, activeTurnUserMessage),
     [deferredHistoryMessages, activeTurnUserMessage],

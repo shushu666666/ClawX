@@ -16,6 +16,7 @@ import { hostApiFetch } from '@/lib/host-api';
 import { useChatStore, type RawMessage, type AttachedFileMeta } from '@/stores/chat';
 import { useProviderStore } from '@/stores/providers';
 import { FORCED_ASSISTANT_MESSAGE_STYLE, useSettingsStore, type AssistantMessageStyle } from '@/stores/settings';
+import { mergeEquivalentAttachedFiles } from '@/utils/messagePipeline';
 import type { ProviderAccount } from '@/lib/providers';
 import { buildProviderListItems } from '@/lib/provider-accounts';
 import { extractText, extractThinking, extractImages, extractToolUse, formatTimestamp, extractAssistantRuntimeErrorText } from './message-utils';
@@ -345,7 +346,7 @@ function ChatMessageInner({
   );
 
   const attachedFiles = useMemo(() => {
-    const files = message._attachedFiles || [];
+    const files = mergeEquivalentAttachedFiles(message._attachedFiles);
     if (isUser) return files;
     return files.filter((file) => file.preview || file.fileSize > 0);
   }, [isUser, message._attachedFiles]);
