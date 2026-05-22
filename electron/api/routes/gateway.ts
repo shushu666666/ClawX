@@ -1,3 +1,4 @@
+import { readFile } from 'fs/promises';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { PORTS } from '../../utils/config';
 import { buildOpenClawControlUiUrl } from '../../utils/openclaw-control-ui';
@@ -94,24 +95,30 @@ export async function handleGatewayRoutes(
         idempotencyKey: string;
         media?: Array<{ filePath: string; mimeType: string; fileName: string }>;
       }>(req);
-      const fileReferences: string[] = [];
+
+      const attachmentsForRpc: Array<{ content: string; mimeType: string; fileName: string }> = [];
       if (body.media && body.media.length > 0) {
-        for (let index = 0; index < body.media.length; index += 1) {
-          const m = body.media[index];
+        for (const m of body.media) {
           if (!m) continue;
-          fileReferences.push(`[media attached ${index + 1}/${body.media.length}: ${m.filePath} (${m.mimeType}) | ${m.filePath}]`);
+          try {
+            const fileBuffer = await readFile(m.filePath);
+            attachmentsForRpc.push({ content: fileBuffer.toString('base64'), mimeType: m.mimeType, fileName: m.fileName });
+          } catch {
+            // skip unreadable files
+          }
         }
       }
 
-      const message = fileReferences.length > 0
-        ? [body.message, ...fileReferences].filter(Boolean).join('\n')
-        : body.message;
       const rpcParams: Record<string, unknown> = {
         sessionKey: body.sessionKey,
-        message,
+        message: body.message,
         deliver: body.deliver ?? false,
         idempotencyKey: body.idempotencyKey,
       };
+      if (attachmentsForRpc.length > 0) {
+        rpcParams.attachments = attachmentsForRpc;
+      }
+
       const result = await ctx.gatewayManager.rpc('chat.send', rpcParams, 120000);
       sendJson(res, 200, { success: true, result });
     } catch (error) {

@@ -1356,10 +1356,6 @@ function registerGatewayHandlers(
     }
   });
 
-  // Chat send with media — use one canonical media reference per upload.
-  // Gateway resolves these refs for vision-capable image input and tool/path
-  // access, while history keeps a single attachment record for the UI.
-
   ipcMain.handle('chat:sendWithMedia', async (_, params: {
     sessionKey: string;
     message: string;
@@ -1368,41 +1364,36 @@ function registerGatewayHandlers(
     media?: Array<{ filePath: string; mimeType: string; fileName: string }>;
   }) => {
     try {
-      let message = params.message;
-      const fileReferences: string[] = [];
+      const fsP = await import('fs/promises');
+      const attachmentsForRpc: Array<{ content: string; mimeType: string; fileName: string }> = [];
 
       if (params.media && params.media.length > 0) {
-        const fsP = await import('fs/promises');
-        for (let index = 0; index < params.media.length; index += 1) {
-          const m = params.media[index];
+        for (const m of params.media) {
           if (!m) continue;
-          const exists = await fsP.access(m.filePath).then(() => true, () => false);
-          logger.info(`[chat:sendWithMedia] Processing file: ${m.fileName} (${m.mimeType}), path: ${m.filePath}, exists: ${exists}`);
-
-          fileReferences.push(
-            `[media attached ${index + 1}/${params.media.length}: ${m.filePath} (${m.mimeType}) | ${m.filePath}]`,
-          );
+          try {
+            const fileBuffer = await fsP.readFile(m.filePath);
+            const base64 = fileBuffer.toString('base64');
+            attachmentsForRpc.push({ content: base64, mimeType: m.mimeType, fileName: m.fileName });
+            logger.info(`[chat:sendWithMedia] Loaded file: ${m.fileName} (${m.mimeType}), size: ${fileBuffer.length}`);
+          } catch (readErr) {
+            logger.error(`[chat:sendWithMedia] Failed to read file ${m.filePath}: ${String(readErr)}`);
+          }
         }
-      }
-
-      // Append file references to message text so the model knows about them
-      if (fileReferences.length > 0) {
-        const refs = fileReferences.join('\n');
-        message = message ? `${message}\n\n${refs}` : refs;
       }
 
       const rpcParams: Record<string, unknown> = {
         sessionKey: params.sessionKey,
-        message,
+        message: params.message,
         deliver: params.deliver ?? false,
         idempotencyKey: params.idempotencyKey,
       };
+      if (attachmentsForRpc.length > 0) {
+        rpcParams.attachments = attachmentsForRpc;
+      }
 
-      logger.info(`[chat:sendWithMedia] Sending: message="${message.substring(0, 100)}", fileRefs=${fileReferences.length}`);
+      logger.info(`[chat:sendWithMedia] Sending: message="${params.message.substring(0, 100)}", attachments=${attachmentsForRpc.length}`);
 
-      // Longer timeout for chat sends to tolerate high-latency networks (avoids connect error)
-      const timeoutMs = 120000;
-      const result = await gatewayManager.rpc('chat.send', rpcParams, timeoutMs);
+      const result = await gatewayManager.rpc('chat.send', rpcParams, 120000);
       logger.info(`[chat:sendWithMedia] RPC result: ${JSON.stringify(result)}`);
       return { success: true, result };
     } catch (error) {
