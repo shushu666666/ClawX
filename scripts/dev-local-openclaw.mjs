@@ -42,25 +42,31 @@ if (!existsSync(openclawPkg)) {
   process.exit(1);
 }
 
+const skipBuild = argv['skip-build'] || argv['s'];
+
 echo``;
 echo`🔧 openclaw dir : ${openclawDir}`;
 echo`📦 ClawX dir    : ${CLAWX_ROOT}`;
+if (skipBuild) echo`⏩ --skip-build: skipping openclaw build`;
 echo``;
 
 // Step 1: build openclaw (gateway code + control UI)
-echo`━━━ Step 1/2: building openclaw ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`;
-await within(async () => {
-  cd(openclawDir);
-  await $`pnpm build`;
-  await $`pnpm ui:build`;
-});
+if (!skipBuild) {
+  echo`━━━ Step 1/2: building openclaw ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`;
+  await within(async () => {
+    cd(openclawDir);
+    await $`pnpm build`;
+    await $`pnpm ui:build`;
+  });
+}
 
 // Verify required output files exist
 const requiredFiles = ['openclaw.mjs', join('dist', 'entry.js'), join('dist', 'control-ui', 'index.html')];
 const missing = requiredFiles.filter((f) => !existsSync(join(openclawDir, f)));
 if (missing.length > 0) {
-  echo`❌ openclaw build succeeded but expected output files are missing:`;
+  echo`❌ openclaw build output files are missing:`;
   for (const f of missing) echo`   ${f}`;
+  if (skipBuild) echo`   Tip: run without --skip-build to rebuild first`;
   process.exit(1);
 }
 
@@ -71,6 +77,7 @@ echo`   CLAWX_OPENCLAW_LOCAL_DIR=${openclawDir}`;
 echo``;
 await within(async () => {
   cd(CLAWX_ROOT);
-  process.env.CLAWX_OPENCLAW_LOCAL_DIR = openclawDir;
-  await $`pnpm dev`;
+  // Pass the env var explicitly in the shell command so it's inherited by
+  // Vite and all grandchild processes (including the Electron main process).
+  await $`CLAWX_OPENCLAW_LOCAL_DIR=${openclawDir} pnpm dev`;
 });

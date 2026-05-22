@@ -53,7 +53,7 @@
         "build:vite": "vite build",
         "bundle:openclaw": "zx scripts/bundle-openclaw.mjs",
         "bundle:openclaw-plugins": "zx scripts/bundle-openclaw-plugins.mjs",
-        "dev:local": "CLAWX_OPENCLAW_LOCAL_DIR=${CLAWX_OPENCLAW_LOCAL_DIR:-$(cd ../openclaw && pwd)} pnpm dev",
+        "dev:local": "zx scripts/dev-local-openclaw.mjs --skip-build",
         "dev:local:rebuild": "zx scripts/dev-local-openclaw.mjs",
         "bundle:preinstalled-skills": "zx scripts/bundle-preinstalled-skills.mjs",
         "fresh": "node scripts/fresh.mjs",
