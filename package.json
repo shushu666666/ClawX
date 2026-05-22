@@ -79,7 +79,7 @@
         "prep:win-binaries:x64": "pnpm run uv:download:win:x64 && pnpm run node:download:win:x64",
         "icons": "zx scripts/generate-icons.mjs",
         "release-notes": "node scripts/generate-release-notes.mjs",
-        "package": "pnpm run release-notes && vite build && zx scripts/bundle-openclaw.mjs && zx scripts/bundle-openclaw-plugins.mjs && zx scripts/bundle-preinstalled-skills.mjs",
+        "package": "pnpm install --frozen-lockfile && pnpm run release-notes && vite build && zx scripts/bundle-openclaw.mjs && zx scripts/bundle-openclaw-plugins.mjs && zx scripts/bundle-preinstalled-skills.mjs",
         "package:mac": "pnpm run package && electron-builder --mac --publish never",
         "package:mac:arm64": "pnpm run package && electron-builder --mac --arm64 --publish never",
         "package:mac:local": "SKIP_PREINSTALLED_SKILLS=1 pnpm run package && electron-builder --mac --publish never",
