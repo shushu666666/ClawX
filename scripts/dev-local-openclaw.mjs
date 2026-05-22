@@ -47,15 +47,16 @@ echo`🔧 openclaw dir : ${openclawDir}`;
 echo`📦 ClawX dir    : ${CLAWX_ROOT}`;
 echo``;
 
-// Step 1: build openclaw
+// Step 1: build openclaw (gateway code + control UI)
 echo`━━━ Step 1/2: building openclaw ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`;
 await within(async () => {
   cd(openclawDir);
   await $`pnpm build`;
+  await $`pnpm ui:build`;
 });
 
 // Verify required output files exist
-const requiredFiles = ['openclaw.mjs', join('dist', 'entry.js')];
+const requiredFiles = ['openclaw.mjs', join('dist', 'entry.js'), join('dist', 'control-ui', 'index.html')];
 const missing = requiredFiles.filter((f) => !existsSync(join(openclawDir, f)));
 if (missing.length > 0) {
   echo`❌ openclaw build succeeded but expected output files are missing:`;
