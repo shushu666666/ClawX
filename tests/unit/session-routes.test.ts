@@ -612,6 +612,52 @@ describe('handleSessionRoutes', () => {
     });
   });
 
+  it('sorts the local session catalog by updatedAt with minute granularity', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        sessions: [
+          {
+            // createdAt is older but updatedAt is in minute 2 — should sort first
+            key: 'agent:main:updated-newer',
+            file: 'updated-newer.jsonl',
+            createdAt: 1_000,
+            updatedAt: 120_000,
+          },
+          {
+            // createdAt is newer but updatedAt is in minute 1 — should sort second
+            key: 'agent:main:updated-older',
+            file: 'updated-older.jsonl',
+            createdAt: 200_000,
+            updatedAt: 60_000,
+          },
+        ],
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(join(sessionsDir, 'updated-newer.jsonl'), '', 'utf8');
+    await writeFile(join(sessionsDir, 'updated-older.jsonl'), '', 'utf8');
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'GET' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/catalog'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    const payload = sendJsonMock.mock.calls.at(-1)?.[2] as {
+      sessions?: Array<{ key?: string }>;
+    };
+    expect(payload.sessions?.map((session) => session.key)).toEqual([
+      'agent:main:updated-newer',
+      'agent:main:updated-older',
+    ]);
+  });
+
   it('omits metadata-only sessions that cannot hydrate history', async () => {
     const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
     await mkdir(sessionsDir, { recursive: true });

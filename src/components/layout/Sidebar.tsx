@@ -55,27 +55,21 @@ interface SidebarSessionSection {
   sessions: ChatSession[];
 }
 
-function getSessionActivitySortValue(
-  session: Pick<ChatSession, 'key' | 'updatedAt'>,
-  sessionLastActivity: Record<string, number>,
+function getSessionUpdatedAtSortValue(
+  session: Pick<ChatSession, 'updatedAt'>,
 ): number {
-  const localActivity = sessionLastActivity[session.key];
-  if (typeof localActivity === 'number' && Number.isFinite(localActivity)) {
-    return localActivity;
-  }
-  return typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
+  const ms = typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
     ? session.updatedAt
     : 0;
+  return Math.floor(ms / 60_000);
 }
 
-function compareSessionsByActivityDesc(
+function compareSessionsByUpdatedAtDesc(
   left: ChatSession,
   right: ChatSession,
-  sessionLastActivity: Record<string, number>,
 ): number {
-  const activityDiff = getSessionActivitySortValue(right, sessionLastActivity)
-    - getSessionActivitySortValue(left, sessionLastActivity);
-  if (activityDiff !== 0) return activityDiff;
+  const updatedAtDiff = getSessionUpdatedAtSortValue(right) - getSessionUpdatedAtSortValue(left);
+  if (updatedAtDiff !== 0) return updatedAtDiff;
   return left.key.localeCompare(right.key);
 }
 
@@ -285,7 +279,6 @@ export function Sidebar() {
   const currentSessionKey = useChatStore((s) => s.currentSessionKey);
   const sessionRunningState = useChatStore((s) => s.sessionRunningState ?? {});
   const sessionLabels = useChatStore((s) => s.sessionLabels);
-  const sessionLastActivity = useChatStore((s) => s.sessionLastActivity);
   const switchSession = useChatStore((s) => s.switchSession);
   const newSession = useChatStore((s) => s.newSession);
   const deleteSession = useChatStore((s) => s.deleteSession);
@@ -815,12 +808,12 @@ export function Sidebar() {
     .sort((a, b) => {
       const pinOrderDiff = (a.pinOrder ?? Number.MAX_SAFE_INTEGER) - (b.pinOrder ?? Number.MAX_SAFE_INTEGER);
       if (pinOrderDiff !== 0) return pinOrderDiff;
-      return compareSessionsByActivityDesc(a, b, sessionLastActivity);
-    }), [sessionLastActivity, sessions]);
+      return compareSessionsByUpdatedAtDesc(a, b);
+    }), [sessions]);
 
   const unpinnedSessions = useMemo(() => [...sessions]
     .filter((session) => !session.pinned)
-    .sort((a, b) => compareSessionsByActivityDesc(a, b, sessionLastActivity)), [sessionLastActivity, sessions]);
+    .sort(compareSessionsByUpdatedAtDesc), [sessions]);
   const sessionGroups = useMemo(() => {
     const grouped = {
       history: [] as ChatSession[],

@@ -89,9 +89,10 @@ function parseSessionArchivedAt(value: unknown): number | undefined {
 }
 
 function getSessionUpdatedAtSortValue(session: Pick<ChatSession, 'updatedAt'>): number {
-  return typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
+  const ms = typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
     ? session.updatedAt
     : 0;
+  return Math.floor(ms / 60_000);
 }
 
 function compareSessionsByUpdatedAtDesc(left: ChatSession, right: ChatSession): number {
@@ -232,11 +233,9 @@ export function createSessionActions(
           }
 
           const shouldMaterializeCurrentSession = !currentIsUnusedDraft && !isUnusedDraftSession(get(), nextSessionKey);
+          const now = Date.now();
           const sessionsWithCurrent = !dedupedSessions.find((s) => s.key === nextSessionKey) && nextSessionKey && shouldMaterializeCurrentSession
-            ? [
-              ...dedupedSessions,
-              { key: nextSessionKey, displayName: nextSessionKey },
-            ]
+            ? [...dedupedSessions, { key: nextSessionKey, displayName: nextSessionKey, createdAt: now, updatedAt: now }]
             : dedupedSessions;
 
           const discoveredActivity = Object.fromEntries(

@@ -1,12 +1,9 @@
 /**
  * Tests for openclaw.json config sanitization before Gateway start.
  *
- * The sanitizeOpenClawConfig() function in openclaw-auth.ts relies on
- * Electron-specific helpers (readOpenClawJson / writeOpenClawJson) that
- * read from ~/.openclaw/openclaw.json.  To avoid mocking Electron + the
- * real HOME directory, this test uses a standalone version of the
- * sanitization logic that mirrors the production code exactly, operating
- * on a temp directory with real file I/O.
+ * These tests cover the ClawX compatibility cleanup subset of
+ * sanitizeOpenClawConfig(). The official OpenClaw schema unknown-key pass
+ * is covered separately in openclaw-config-schema-sanitizer.test.ts.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, writeFile, readFile, rm, access } from 'fs/promises';
@@ -27,8 +24,8 @@ async function readConfig(): Promise<Record<string, unknown>> {
 }
 
 /**
- * Standalone mirror of the sanitization logic in openclaw-auth.ts.
- * Uses the same blocklist approach as the production code.
+ * Standalone copy of the ClawX compatibility cleanup rules. It intentionally
+ * does not run the official OpenClaw schema unknown-key pass.
  */
 async function sanitizeConfig(
   filePath: string,
@@ -67,7 +64,7 @@ async function sanitizeConfig(
     }
   }
 
-  // Mirror of the production blocklist logic
+  // Compatibility cleanup: remove legacy misplaced skills keys.
   const skills = config.skills;
   if (skills && typeof skills === 'object' && !Array.isArray(skills)) {
     const skillsObj = skills as Record<string, unknown>;
@@ -146,7 +143,7 @@ async function sanitizeConfig(
       }
     }
 
-    // Mirror production logic: exclude both built-in channels AND bundled
+    // Compatibility cleanup: exclude both built-in channels AND bundled
     // extension IDs from the "external" set. Only core bundled runtime
     // plugins and explicitly enabled bundled plugins are kept.
     const bundledAll = new Set(bundledPlugins?.all ?? []);
@@ -240,7 +237,7 @@ afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
 
-describe('sanitizeOpenClawConfig (blocklist approach)', () => {
+describe('sanitizeOpenClawConfig compatibility cleanup', () => {
   it('removes skills.enabled at the root level of skills', async () => {
     await writeConfig({
       skills: {
@@ -323,9 +320,9 @@ describe('sanitizeOpenClawConfig (blocklist approach)', () => {
     expect(result).toEqual(original);
   });
 
-  it('preserves unknown valid keys (forward-compatible)', async () => {
-    // If OpenClaw adds new valid keys to skills in the future,
-    // the blocklist approach should NOT strip them.
+  it('leaves non-blocklisted keys to the schema sanitizer', async () => {
+    // This standalone helper only covers ClawX compatibility rules. The
+    // production schema sanitizer decides whether futureNewKey is valid.
     const original = {
       skills: {
         entries: { 'x': { enabled: true } },

@@ -241,22 +241,95 @@ describe('Sidebar session layout', () => {
     expect(backgroundButton).toHaveClass('pr-10');
   });
 
-  it('orders sessions by updatedAt before activity timestamps are hydrated', () => {
+  it('orders sessions by updatedAt, ignoring sessionLastActivity', () => {
     chatState.sessions = [
       {
         key: 'agent:main:sidebar-layout-a',
-        label: 'Older title',
+        label: 'Higher updatedAt',
         pinned: false,
-        updatedAt: 1_000,
+        // createdAt is older, but updatedAt is in minute 2 — should sort first
+        createdAt: 1_000,
+        updatedAt: 120_001,
       },
       {
         key: 'agent:research:sidebar-layout-b',
-        label: 'Newer title',
+        label: 'Lower updatedAt',
         pinned: false,
-        updatedAt: 3_000,
+        // createdAt is newer, but updatedAt is in minute 1 — should sort second
+        createdAt: 200_000,
+        updatedAt: 60_001,
+      },
+    ];
+    // sessionLastActivity is opposite to updatedAt order — must have no effect
+    chatState.sessionLastActivity = {
+      'agent:main:sidebar-layout-a': 1,
+      'agent:research:sidebar-layout-b': 9_000,
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    const sessionButtons = screen.getAllByTestId(/^sidebar-session-button-/);
+    expect(sessionButtons.map((button) => button.getAttribute('data-testid'))).toEqual([
+      'sidebar-session-button-agent:main:sidebar-layout-a',
+      'sidebar-session-button-agent:research:sidebar-layout-b',
+    ]);
+  });
+
+  it('uses key as tie-breaker when updatedAt falls within the same minute', () => {
+    chatState.sessions = [
+      {
+        key: 'agent:research:sidebar-layout-b',
+        label: 'Later within minute',
+        pinned: false,
+        updatedAt: 60_500,
+      },
+      {
+        key: 'agent:main:sidebar-layout-a',
+        label: 'Earlier within minute',
+        pinned: false,
+        updatedAt: 60_001,
       },
     ];
     chatState.sessionLastActivity = {};
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    // Both are in minute 1; key alphabetical order decides: 'agent:main' < 'agent:research'
+    const sessionButtons = screen.getAllByTestId(/^sidebar-session-button-/);
+    expect(sessionButtons.map((button) => button.getAttribute('data-testid'))).toEqual([
+      'sidebar-session-button-agent:main:sidebar-layout-a',
+      'sidebar-session-button-agent:research:sidebar-layout-b',
+    ]);
+  });
+
+  it('sorts by updatedAt even when createdAt is absent', () => {
+    chatState.sessions = [
+      {
+        key: 'agent:main:sidebar-layout-a',
+        label: 'Older',
+        pinned: false,
+        updatedAt: 60_001,
+      },
+      {
+        key: 'agent:research:sidebar-layout-b',
+        label: 'Newer',
+        pinned: false,
+        updatedAt: 180_001,
+      },
+    ];
+    // sessionLastActivity is opposite — must have no effect
+    chatState.sessionLastActivity = {
+      'agent:main:sidebar-layout-a': 9_000,
+      'agent:research:sidebar-layout-b': 1,
+    };
 
     render(
       <MemoryRouter initialEntries={['/']}>
@@ -268,6 +341,52 @@ describe('Sidebar session layout', () => {
     expect(sessionButtons.map((button) => button.getAttribute('data-testid'))).toEqual([
       'sidebar-session-button-agent:research:sidebar-layout-b',
       'sidebar-session-button-agent:main:sidebar-layout-a',
+    ]);
+  });
+
+  it('keeps pinned sessions ordered by pinOrder then updatedAt', () => {
+    chatState.sessions = [
+      {
+        key: 'agent:main:pinned-old',
+        label: 'Pinned older',
+        pinned: true,
+        pinOrder: 1,
+        updatedAt: 60_001,
+      },
+      {
+        key: 'agent:research:pinned-new',
+        label: 'Pinned newer',
+        pinned: true,
+        pinOrder: 1,
+        updatedAt: 180_001,
+      },
+      {
+        key: 'agent:main:pinned-second',
+        label: 'Pinned second',
+        pinned: true,
+        pinOrder: 2,
+        updatedAt: 300_001,
+      },
+    ];
+    chatState.sessionLastActivity = {
+      'agent:main:pinned-old': 9_000,
+      'agent:research:pinned-new': 1,
+      'agent:main:pinned-second': 10_000,
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    const pinnedButtons = Array.from(
+      screen.getByTestId('sidebar-pinned-sessions').querySelectorAll('[data-testid^="sidebar-session-button-"]'),
+    );
+    expect(pinnedButtons.map((button) => button.getAttribute('data-testid'))).toEqual([
+      'sidebar-session-button-agent:research:pinned-new',
+      'sidebar-session-button-agent:main:pinned-old',
+      'sidebar-session-button-agent:main:pinned-second',
     ]);
   });
 

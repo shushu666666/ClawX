@@ -1755,9 +1755,10 @@ function parseSessionArchivedAt(value: unknown): number | undefined {
 }
 
 function getSessionUpdatedAtSortValue(session: Pick<ChatSession, 'updatedAt'>): number {
-  return typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
+  const ms = typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
     ? session.updatedAt
     : 0;
+  return Math.floor(ms / 60_000);
 }
 
 function compareSessionsByUpdatedAtDesc(left: ChatSession, right: ChatSession): number {
@@ -2000,7 +2001,8 @@ function ensureSessionEntry(sessions: ChatSession[], sessionKey: string): ChatSe
   if (sessions.some((session) => session.key === sessionKey)) {
     return sessions;
   }
-  return [...sessions, { key: sessionKey, displayName: sessionKey }];
+  const createdAt = Date.now();
+  return [...sessions, { key: sessionKey, displayName: sessionKey, createdAt, updatedAt: createdAt }];
 }
 
 function buildAgentExecutionMetadataForSession(
@@ -3141,11 +3143,8 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           }
 
           const shouldMaterializeCurrentSession = !currentIsUnusedDraft && !isUnusedDraftSession(get(), nextSessionKey);
-          const sessionsWithCurrent = !dedupedSessions.find((s) => s.key === nextSessionKey) && nextSessionKey && shouldMaterializeCurrentSession
-            ? [
-              ...dedupedSessions,
-              { key: nextSessionKey, displayName: nextSessionKey },
-            ]
+          const sessionsWithCurrent = nextSessionKey && shouldMaterializeCurrentSession
+            ? ensureSessionEntry(dedupedSessions, nextSessionKey)
             : dedupedSessions;
 
           const discoveredActivity = Object.fromEntries(

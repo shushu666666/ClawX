@@ -596,6 +596,17 @@ function buildLocalSessionRow(sessionKey: string, entry: Record<string, unknown>
   };
 }
 
+function getSessionUpdatedAtSortValue(session: Record<string, unknown>): number {
+  const ms = normalizeSessionUpdatedAt(session.updatedAt) ?? 0;
+  return Math.floor(ms / 60_000);
+}
+
+function compareSessionsByUpdatedAtDesc(left: Record<string, unknown>, right: Record<string, unknown>): number {
+  const updatedAtDiff = getSessionUpdatedAtSortValue(right) - getSessionUpdatedAtSortValue(left);
+  if (updatedAtDiff !== 0) return updatedAtDiff;
+  return String(left.key ?? '').localeCompare(String(right.key ?? ''));
+}
+
 type LocalSessionCatalog = {
   sessions: Array<Record<string, unknown>>;
   previews: Record<string, { firstUserMessage: string | null }>;
@@ -732,11 +743,7 @@ async function collectLocalSessionsCatalog(options?: {
   }
 
   const result: LocalSessionCatalog = {
-    sessions: Array.from(sessions.values()).sort((left, right) => {
-      const leftUpdatedAt = normalizeSessionUpdatedAt(left.updatedAt) ?? 0;
-      const rightUpdatedAt = normalizeSessionUpdatedAt(right.updatedAt) ?? 0;
-      return rightUpdatedAt - leftUpdatedAt;
-    }),
+    sessions: Array.from(sessions.values()).sort(compareSessionsByUpdatedAtDesc),
     previews,
   };
 

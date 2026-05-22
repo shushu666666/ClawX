@@ -430,7 +430,7 @@ describe('sanitizeOpenClawConfig', () => {
     logSpy.mockRestore();
   });
 
-  it('preserves user config (memory, agents, channels) when enforcing tools settings', async () => {
+  it('preserves valid user config and removes schema-unknown sections when enforcing tools settings', async () => {
     await writeOpenClawJson({
       agents: { defaults: { model: { primary: 'openai/gpt-4' } } },
       channels: { discord: { token: 'tok', enabled: true } },
@@ -445,8 +445,9 @@ describe('sanitizeOpenClawConfig', () => {
     const configPath = join(testHome, '.openclaw', 'openclaw.json');
     const result = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>;
 
-    // User-owned sections must survive the sanitize pass
-    expect(result.memory).toEqual({ enabled: true, limit: 100 });
+    // Official OpenClaw schema keeps memory as a strict object, so legacy
+    // ad-hoc memory settings are removed before Gateway startup.
+    expect(result.memory).toEqual({});
     expect(result.channels).toEqual({ discord: { token: 'tok', enabled: true } });
     expect((result.agents as Record<string, unknown>).defaults).toEqual({
       model: { primary: 'openai/gpt-4' },
@@ -454,6 +455,39 @@ describe('sanitizeOpenClawConfig', () => {
     // tools settings should now be enforced
     const tools = result.tools as Record<string, unknown>;
     expect(tools.profile).toBe('full');
+
+    logSpy.mockRestore();
+  });
+
+  it('removes schema-unknown agent description fields during sanitize', async () => {
+    await writeOpenClawJson({
+      agents: {
+        list: [
+          {
+            id: 'main',
+            name: 'Main',
+            description: 'legacy description',
+            workspace: '~/.openclaw/workspace',
+          },
+        ],
+      },
+    });
+
+    const { sanitizeOpenClawConfig } = await import('@electron/utils/openclaw-auth');
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await sanitizeOpenClawConfig();
+
+    const result = await readOpenClawJson();
+    const agents = result.agents as { list: Array<Record<string, unknown>> };
+    expect(agents.list[0]).toEqual({
+      id: 'main',
+      name: 'Main',
+      workspace: '~/.openclaw/workspace',
+    });
+    expect(logSpy).toHaveBeenCalledWith(
+      '[sanitize] Removed 1 unknown OpenClaw config key(s): agents.list.0.description',
+    );
 
     logSpy.mockRestore();
   });
@@ -520,10 +554,8 @@ describe('sanitizeOpenClawConfig', () => {
     const tools = (result.tools as Record<string, unknown> | undefined) || {};
     const web = (tools.web as Record<string, unknown> | undefined) || {};
     const search = (web.search as Record<string, unknown> | undefined) || {};
-    const kimi = (search.kimi as Record<string, unknown> | undefined) || {};
 
-    expect(kimi).not.toHaveProperty('apiKey');
-    expect(kimi.baseUrl).toBe('https://api.moonshot.cn/v1');
+    expect(search).not.toHaveProperty('kimi');
   });
 
   it('mirrors telegram default account credentials to top level during sanitize', async () => {

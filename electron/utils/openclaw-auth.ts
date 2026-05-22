@@ -32,6 +32,7 @@ import {
   writeManagedProvidersState,
   writeOpenClawRuntimeConfig,
 } from './openclaw-config-assembler';
+import { removeUnknownOpenClawConfigKeys } from './openclaw-config-schema-sanitizer';
 
 const AUTH_STORE_VERSION = 1;
 const AUTH_PROFILE_FILENAME = 'auth-profiles.json';
@@ -1378,19 +1379,13 @@ export async function updateSingleAgentModelProvider(
 /**
  * Sanitize ~/.openclaw/openclaw.json before Gateway start.
  *
- * Removes known-invalid keys that cause OpenClaw's strict Zod validation
- * to reject the entire config on startup.  Uses a conservative **blocklist**
- * approach: only strips keys that are KNOWN to be misplaced by older
- * OpenClaw/ClawX versions or external tools.
- *
- * Why blocklist instead of allowlist?
- *   • Allowlist (e.g. `VALID_SKILLS_KEYS`) would strip any NEW valid keys
- *     added by future OpenClaw releases — a forward-compatibility hazard.
- *   • Blocklist only removes keys we positively know are wrong, so new
- *     valid keys are never touched.
+ * Removes invalid keys that cause OpenClaw's strict Zod validation
+ * to reject the entire config on startup.  First asks the bundled
+ * OpenClaw schema to identify unknown keys, then applies ClawX-specific
+ * compatibility cleanup for legacy shapes that need migration.
  *
  * This is a fast, file-based pre-check.  For comprehensive repair of
- * unknown or future config issues, the reactive auto-repair mechanism
+ * type/value errors, the reactive auto-repair mechanism
  * (`runOpenClawDoctorRepair`) runs `openclaw doctor --fix` as a fallback.
  */
 export async function sanitizeOpenClawConfig(): Promise<void> {
@@ -1414,6 +1409,18 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
     }
     const config: Record<string, unknown> = rawConfig;
     let modified = false;
+
+    try {
+      const schemaSanitize = await removeUnknownOpenClawConfigKeys(config);
+      if (schemaSanitize.modified) {
+        modified = true;
+        console.log(
+          `[sanitize] Removed ${schemaSanitize.removedPaths.length} unknown OpenClaw config key(s): ${schemaSanitize.removedPaths.join(', ')}`,
+        );
+      }
+    } catch (err) {
+      console.warn('[sanitize] Failed to sanitize openclaw.json with OpenClaw schema:', err);
+    }
 
     // ── skills section ──────────────────────────────────────────────
     // OpenClaw's Zod schema uses .strict() on the skills object, accepting
