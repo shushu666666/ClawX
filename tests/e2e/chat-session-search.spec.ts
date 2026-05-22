@@ -220,6 +220,7 @@ test.describe('Chat session search', () => {
       await expect(searchInput).toBeVisible();
       await searchInput.fill('unique');
       await expect(page.getByTestId('chat-search-count')).toHaveText('1/1');
+      await page.getByTestId('chat-search-next').click();
       await expect(page.getByTestId('chat-search-highlight-current')).toContainText('Only one unique target appears here');
 
       await page.getByTestId('chat-scroll-container').evaluate((element) => {
@@ -230,6 +231,114 @@ test.describe('Chat session search', () => {
       await page.getByTestId('chat-search-next').click();
       await expect(page.getByTestId('chat-search-count')).toHaveText('1/1');
       await expect(page.getByTestId('chat-search-highlight-current')).toContainText('Only one unique target appears here');
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
+  test('closes search when the composer receives focus', async ({ launchElectronApp }) => {
+    const historyMessages = [
+      {
+        id: 'dismiss-user-1',
+        role: 'user',
+        content: 'Find this dismissible query',
+        timestamp: 1_800_010_000,
+      },
+      {
+        id: 'dismiss-assistant-1',
+        role: 'assistant',
+        content: 'Dismissible search result',
+        timestamp: 1_800_010_001,
+      },
+    ];
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      await installIpcMocks(app, {
+        gatewayStatus: { state: 'running', port: 18789, pid: 12345, connectedAt: Date.now() },
+        hostApi: {
+          [hostApiKey('/api/settings')]: okJson({
+            setupComplete: true,
+            language: 'en',
+            theme: 'system',
+            sidebarCollapsed: false,
+            sidebarWidth: 256,
+            assistantMessageStyle: 'bubble',
+            chatProcessDisplayMode: 'all',
+            hideInternalRoutineProcesses: true,
+            chatFontScale: 100,
+          }),
+          [hostApiKey('/api/gateway/status')]: okJson({
+            state: 'running',
+            port: 18789,
+            pid: 12345,
+            connectedAt: Date.now(),
+          }),
+          [hostApiKey('/api/agents')]: okJson({
+            success: true,
+            agents: [
+              {
+                id: 'main',
+                name: 'Main Role',
+                default: true,
+                mainSessionKey: MAIN_SESSION_KEY,
+              },
+            ],
+          }),
+          [hostApiKey('/api/provider-accounts')]: okJson([]),
+          [hostApiKey('/api/provider-account-statuses')]: okJson([]),
+          [hostApiKey('/api/provider-vendors')]: okJson([]),
+          [hostApiKey('/api/provider-accounts/default')]: okJson(null),
+          [hostApiKey('/api/sessions/catalog')]: okJson({
+            success: true,
+            sessions: [
+              {
+                key: SESSION_KEY,
+                label: SESSION_LABEL,
+                updatedAt: Date.now(),
+              },
+            ],
+            previews: {},
+          }),
+          [hostApiKey('/api/sessions/list')]: okJson({
+            success: true,
+            sessions: [
+              {
+                key: SESSION_KEY,
+                label: SESSION_LABEL,
+                updatedAt: Date.now(),
+              },
+            ],
+          }),
+          [hostApiKey('/api/sessions/metadata', 'POST')]: okJson({
+            success: true,
+            metadata: {},
+          }),
+          [hostApiKey('/api/sessions/history', 'POST')]: okJson({
+            success: true,
+            resolved: true,
+            thinkingLevel: null,
+            messages: historyMessages,
+          }),
+        },
+      });
+
+      const page = await getStableWindow(app);
+      await expect(page.getByTestId('main-layout')).toBeVisible({ timeout: 30_000 });
+
+      const sessionButton = page.getByTestId(`sidebar-session-${SESSION_KEY}`).locator('button').first();
+      await expect(sessionButton).toBeVisible({ timeout: 20_000 });
+      await sessionButton.click({ force: true });
+      await expect(page.getByText('Dismissible search result')).toBeVisible({ timeout: 30_000 });
+
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+F' : 'Control+F');
+      const searchInput = page.getByTestId('chat-search-input');
+      await expect(searchInput).toBeVisible();
+      await searchInput.fill('dismissible');
+      await expect(page.getByTestId('chat-search-count')).toHaveText('1/2');
+
+      await page.getByTestId('chat-composer').locator('textarea').click();
+      await expect(page.getByTestId('chat-search-bar')).toHaveCount(0);
     } finally {
       await closeElectronApp(app);
     }

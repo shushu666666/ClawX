@@ -1185,6 +1185,7 @@ export function Chat() {
       <ChatInput
         onSend={handleSendMessage}
         onQueueOfflineMessage={queueOfflineMessage}
+        onUserStartChat={closeChatSearch}
         onStop={abortRun}
         disabled={!isGatewayRunning}
         sending={sending}

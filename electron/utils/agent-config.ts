@@ -386,7 +386,7 @@ function sortOpenClawBackupNames(left: string, right: string): number {
 }
 
 async function readAgentStudioFromOpenClawBackups(): Promise<Record<string, AgentStudioConfig>> {
-  let backupNames: string[] = [];
+  let backupNames: string[];
   try {
     backupNames = (await readdir(getOpenClawConfigDir()))
       .filter((name) => /^openclaw\.json\.bak(?:\.|$)/.test(name))
@@ -413,7 +413,7 @@ async function readAgentStudioFromOpenClawBackups(): Promise<Record<string, Agen
 }
 
 async function readAgentStudioMetadata(): Promise<AgentStudioMetadataReadResult> {
-  let storedStudio: Record<string, AgentStudioConfig> = {};
+  let storedStudio: Record<string, AgentStudioConfig>;
   try {
     const raw = await readFile(getAgentStudioMetadataPath(), 'utf-8');
     const parsed = JSON.parse(raw) as AgentStudioMetadataDocument;

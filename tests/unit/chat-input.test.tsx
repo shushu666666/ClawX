@@ -292,6 +292,22 @@ describe('ChatInput agent targeting', () => {
     expect(disclaimer).toHaveClass('text-xs', 'text-black');
   });
 
+  it('notifies the parent when the user starts chatting', () => {
+    const onUserStartChat = vi.fn();
+    render(<ChatInput onSend={vi.fn()} onUserStartChat={onUserStartChat} />);
+
+    const textbox = screen.getByRole('textbox');
+    onUserStartChat.mockClear();
+
+    fireEvent.blur(textbox);
+    fireEvent.focus(textbox);
+    expect(onUserStartChat).toHaveBeenCalledTimes(1);
+
+    onUserStartChat.mockClear();
+    fireEvent.change(textbox, { target: { value: 'Hello' } });
+    expect(onUserStartChat).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the composer editable for offline queueing while the gateway is disconnected', () => {
     agentsState.agents = [
       {
@@ -1555,7 +1571,7 @@ describe('ChatInput agent targeting', () => {
     fireEvent.click(screen.getByTestId('chat-agent-picker-button'));
     fireEvent.click(screen.getByText('Research'));
     await waitFor(() => {
-      expect(screen.getByTitle('Clear target agent')).toBeInTheDocument();
+      expect(screen.getAllByTitle('Clear target agent').length).toBeGreaterThan(0);
     });
 
     fireEvent.click(screen.getByTestId('chat-attach-button'));

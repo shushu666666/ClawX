@@ -50,6 +50,7 @@ interface ChatInputProps {
     targetAgentId?: string | null,
     options?: ChatMessageDispatchOptions,
   ) => void;
+  onUserStartChat?: () => void;
   onStop?: () => void;
   disabled?: boolean;
   sending?: boolean;
@@ -170,6 +171,7 @@ function readFileAsBase64(file: globalThis.File): Promise<string> {
 export function ChatInput({
   onSend,
   onQueueOfflineMessage,
+  onUserStartChat,
   onStop,
   disabled = false,
   sending = false,
@@ -349,6 +351,14 @@ export function ChatInput({
         : nextTargetAgentId,
     }));
   }, [updateCurrentComposerDraft]);
+
+  const handleTextareaChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    onUserStartChat?.();
+    updateCurrentComposerDraft((draft) => ({
+      ...draft,
+      text: e.target.value,
+    }));
+  }, [onUserStartChat, updateCurrentComposerDraft]);
 
   useLayoutEffect(() => {
     const measuredLabelWidth = modelLabelMeasureRef.current?.offsetWidth ?? 0;
@@ -842,6 +852,7 @@ export function ChatInput({
 
   const handleSubmitDraft = useCallback(async () => {
     if (!canSend && !canQueueDraft) return;
+    onUserStartChat?.();
     const modelRefForDispatch = (activeModelRef || '').trim();
     if (!modelRefForDispatch) {
       toast.error(getMissingModelErrorMessage());
@@ -898,6 +909,7 @@ export function ChatInput({
     isZh,
     onQueueOfflineMessage,
     onSend,
+    onUserStartChat,
     targetAgentId,
   ]);
 
@@ -1034,10 +1046,8 @@ export function ChatInput({
               <Textarea
                 ref={textareaRef}
                 value={input}
-                onChange={(e) => updateCurrentComposerDraft((draft) => ({
-                  ...draft,
-                  text: e.target.value,
-                }))}
+                onFocus={() => onUserStartChat?.()}
+                onChange={handleTextareaChange}
                 onKeyDown={handleKeyDown}
                 onCompositionStart={() => {
                   isComposingRef.current = true;
