@@ -1,5 +1,6 @@
 import { Fragment, memo, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { MarkdownCodeBlock } from '@/components/markdown/MarkdownCodeBlock';
 
 type StreamingMarkdownPreviewProps = {
   anchorPrefix?: string;
@@ -311,14 +312,15 @@ export const StreamingMarkdownPreview = memo(function StreamingMarkdownPreview({
 
         if (block.kind === 'code') {
           return (
-            <pre
+            <MarkdownCodeBlock
               key={block.key}
-              className="max-w-full overflow-x-auto rounded-lg border border-slate-300/70 bg-slate-200/85 px-3.5 py-3 text-[12px] leading-6 text-slate-800 shadow-sm dark:border-slate-600/60 dark:bg-slate-800/45 dark:text-slate-100"
-              {...buildBlockAnchorProps(anchorPrefix, block.key, 'code')}
+              copyContent={block.text}
+              preClassName="text-[12px] leading-6"
+              anchorProps={buildBlockAnchorProps(anchorPrefix, block.key, 'code')}
             >
               {block.text}
               {showCursor ? <span data-testid="chat-streaming-cursor" className="ml-0.5 inline-block h-4 w-2 animate-pulse rounded-sm bg-foreground/45 align-[-2px]" /> : null}
-            </pre>
+            </MarkdownCodeBlock>
           );
         }
 

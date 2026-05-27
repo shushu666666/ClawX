@@ -22,6 +22,7 @@ import { buildProviderListItems } from '@/lib/provider-accounts';
 import { extractText, extractThinking, extractImages, extractToolUse, formatTimestamp, extractAssistantRuntimeErrorText } from './message-utils';
 import { StreamingMarkdownPreview } from './StreamingMarkdownPreview';
 import type { MarkdownComponents } from '@/components/markdown/MarkdownRenderer';
+import { MarkdownCodeBlock } from '@/components/markdown/MarkdownCodeBlock';
 import { normalizeExternalHttpUrl } from '@/components/markdown/markdown-links';
 import { ClampedFileName } from './ClampedFileName';
 import { toast } from 'sonner';
@@ -863,14 +864,14 @@ function createMarkdownComponentOverrides(
       }
 
       return (
-        <pre
-          className="max-w-full overflow-x-auto rounded-lg border border-slate-300/70 bg-slate-200/85 p-4 text-slate-800 shadow-sm dark:border-slate-600/60 dark:bg-slate-800/45 dark:text-slate-100"
-          {...buildAnchor('code', children)}
+        <MarkdownCodeBlock
+          anchorProps={buildAnchor('code', children)}
+          codeClassName={cn('text-sm font-[var(--font-ui)] text-inherit', className)}
+          codeProps={props}
+          copyContent={textContent}
         >
-          <code className={cn('text-sm font-[var(--font-ui)] text-inherit', className)} {...props}>
-            {children}
-          </code>
-        </pre>
+          {children}
+        </MarkdownCodeBlock>
       );
     },
     pre({ children }) {

@@ -3013,6 +3013,9 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
 
     _loadSessionsInFlight = (async () => {
       try {
+        // 孤儿 transcript 的合并由服务端 catalog 在缓存未命中时按 agent 自动完成，
+        // 这里无需再发额外的 reconcile 请求，避免双倍 I/O 与启动期网络往返。
+
         let data: Record<string, unknown> | null = null;
         let aggregatedPreviews: Record<string, { firstUserMessage: string | null }> = {};
         let usedLocalCatalog = false;

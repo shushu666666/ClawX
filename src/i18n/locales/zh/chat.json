@@ -55,6 +55,10 @@
         "archived": "已归档会话",
         "active": "近期会话"
     },
+    "markdown": {
+        "copyCode": "复制代码",
+        "copyCodeFailed": "复制代码失败：{{error}}"
+    },
     "composer": {
         "attachFiles": "添加文件",
         "role": "岗位",

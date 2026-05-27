@@ -55,6 +55,10 @@
         "archived": "Archived conversations",
         "active": "Recent conversations"
     },
+    "markdown": {
+        "copyCode": "Copy code",
+        "copyCodeFailed": "Could not copy code: {{error}}"
+    },
     "composer": {
         "attachFiles": "Attach files",
         "pickAgent": "Choose role",

@@ -37,7 +37,8 @@ const { settingsState, chatState, gatewayState, agentsState, updateState } = vi.
       'agent:main:sidebar-layout-a': 2,
       'agent:research:sidebar-layout-b': 1,
     } as Record<string, number>,
-    messages: [],
+    messages: [] as Array<Record<string, unknown>>,
+    composerDrafts: {} as Record<string, { text: string; attachments: unknown[]; targetAgentId: string | null }>,
     switchSession: vi.fn(),
     newSession: vi.fn(),
     deleteSession: vi.fn(),
@@ -147,6 +148,8 @@ describe('Sidebar session layout', () => {
       'agent:main:sidebar-layout-a': 2,
       'agent:research:sidebar-layout-b': 1,
     };
+    chatState.messages = [];
+    chatState.composerDrafts = {};
     gatewayState.status = { state: 'stopped' };
     updateState.currentVersion = '2026.4.9';
   });
@@ -279,7 +282,7 @@ describe('Sidebar session layout', () => {
     ]);
   });
 
-  it('uses key as tie-breaker when updatedAt falls within the same minute', () => {
+  it('sorts by millisecond updatedAt within the same minute', () => {
     chatState.sessions = [
       {
         key: 'agent:research:sidebar-layout-b',
@@ -302,11 +305,11 @@ describe('Sidebar session layout', () => {
       </MemoryRouter>,
     );
 
-    // Both are in minute 1; key alphabetical order decides: 'agent:main' < 'agent:research'
+    // Both are in minute 1, but ms-level updatedAt still orders them
     const sessionButtons = screen.getAllByTestId(/^sidebar-session-button-/);
     expect(sessionButtons.map((button) => button.getAttribute('data-testid'))).toEqual([
-      'sidebar-session-button-agent:main:sidebar-layout-a',
       'sidebar-session-button-agent:research:sidebar-layout-b',
+      'sidebar-session-button-agent:main:sidebar-layout-a',
     ]);
   });
 
@@ -559,6 +562,40 @@ describe('Sidebar session layout', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('highlights new chat before the first message is sent, including while composer draft text exists', () => {
+    chatState.currentSessionKey = 'agent:main:session-draft-highlight';
+    chatState.messages = [];
+    chatState.composerDrafts = {
+      'agent:main:session-draft-highlight': {
+        text: 'typing but not sent yet',
+        attachments: [],
+        targetAgentId: null,
+      },
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId('sidebar-new-chat')).toHaveClass('ring-1');
+  });
+
+  it('does not highlight new chat when the active session already has messages', () => {
+    chatState.currentSessionKey = 'agent:main:sidebar-layout-a';
+    chatState.messages = [{ id: 'm1', role: 'user', content: 'hello' }];
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId('sidebar-new-chat')).not.toHaveClass('ring-1');
+    expect(screen.getByTestId('sidebar-session-button-agent:main:sidebar-layout-a')).toHaveClass('ring-1');
   });
 
   it('shows a disconnected gateway hint without elapsed time when the gateway is stopped', () => {

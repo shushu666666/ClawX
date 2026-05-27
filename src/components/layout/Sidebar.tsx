@@ -61,16 +61,8 @@ function getSessionUpdatedAtSortValue(
   const ms = typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt)
     ? session.updatedAt
     : 0;
-  return Math.floor(ms / 60_000);
-}
-
-function compareSessionsByUpdatedAtDesc(
-  left: ChatSession,
-  right: ChatSession,
-): number {
-  const updatedAtDiff = getSessionUpdatedAtSortValue(right) - getSessionUpdatedAtSortValue(left);
-  if (updatedAtDiff !== 0) return updatedAtDiff;
-  return left.key.localeCompare(right.key);
+  // 使用毫秒级，避免同一分钟内大量会话并列导致顺序抖动
+  return ms;
 }
 
 function sanitizeSkillsSearch(search: string): string {
@@ -88,28 +80,36 @@ interface NavItemProps {
   collapsed?: boolean;
   onClick?: () => void;
   testId?: string;
+  /** 仅 pathname 完全匹配时高亮（首页 `/` 需开启，避免所有路由都命中） */
+  end?: boolean;
+  /** 覆盖 NavLink 默认的 isActive（用于「新对话」等需结合会话状态判断的入口） */
+  isActiveOverride?: boolean;
 }
 
-function NavItem({ to, icon, label, badge, collapsed, onClick, testId }: NavItemProps) {
+function NavItem({ to, icon, label, badge, collapsed, onClick, testId, end, isActiveOverride }: NavItemProps) {
   return (
     <NavLink
       to={to}
+      end={end}
       onClick={onClick}
       data-testid={testId}
-      className={({ isActive }) =>
-        cn(
+      className={({ isActive }) => {
+        const highlighted = typeof isActiveOverride === 'boolean' ? isActiveOverride : isActive;
+        return cn(
           'flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-[14px] font-medium transition-all duration-200',
           'text-foreground/78 hover:bg-[#eef3fb] hover:text-foreground dark:hover:bg-white/5',
-          isActive
+          highlighted
             ? 'bg-white text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.05)] ring-1 ring-black/5 dark:bg-white/10 dark:ring-white/10'
             : '',
-          collapsed && 'justify-center px-0'
-        )
-      }
+          collapsed && 'justify-center px-0',
+        );
+      }}
     >
-      {({ isActive }) => (
+      {({ isActive }) => {
+        const highlighted = typeof isActiveOverride === 'boolean' ? isActiveOverride : isActive;
+        return (
         <>
-          <div className={cn("flex shrink-0 items-center justify-center", isActive ? "text-primary" : "text-muted-foreground")}>
+          <div className={cn("flex shrink-0 items-center justify-center", highlighted ? "text-primary" : "text-muted-foreground")}>
             {icon}
           </div>
           {!collapsed && (
@@ -123,7 +123,8 @@ function NavItem({ to, icon, label, badge, collapsed, onClick, testId }: NavItem
             </>
           )}
         </>
-      )}
+        );
+      }}
     </NavLink>
   );
 }
@@ -277,6 +278,8 @@ export function Sidebar() {
 
   const sessions = useChatStore((s) => s.sessions);
   const currentSessionKey = useChatStore((s) => s.currentSessionKey);
+  // 只订阅消息条数，避免流式输出时 messages 数组身份变化引发整个 Sidebar 重渲染
+  const hasMessagesInCurrentSession = useChatStore((s) => s.messages.length > 0);
   const sessionRunningState = useChatStore((s) => s.sessionRunningState ?? {});
   const sessionLabels = useChatStore((s) => s.sessionLabels);
   const switchSession = useChatStore((s) => s.switchSession);
@@ -340,6 +343,8 @@ export function Sidebar() {
 
   const navigate = useNavigate();
   const isOnChat = location.pathname === '/';
+  // 仅在当前会话尚未发出任何消息时高亮「新对话」；输入框草稿不算已发送
+  const isNewChatNavActive = isOnChat && !hasMessagesInCurrentSession;
   const [lastSkillsSearch, setLastSkillsSearch] = useState(lastSkillsSearchSnapshot);
 
   useEffect(() => {
@@ -550,6 +555,30 @@ export function Sidebar() {
   const gatewayRestartElapsedLabel = showGatewayStatusElapsed
     ? formatGatewayRestartElapsed(gatewayRestartElapsedSeconds, isChinese)
     : '';
+
+  // 为避免会话在 updatedAt 相同或数据源数组顺序变化时“跳动”，
+  // 记录会话首次出现在 UI 中的稳定顺序作为最终兜底排序键。
+  const sessionStableOrderRef = useRef<Map<string, number>>(new Map());
+  const nextSessionStableOrderRef = useRef(0);
+  useMemo(() => {
+    for (const s of sessions) {
+      if (!sessionStableOrderRef.current.has(s.key)) {
+        sessionStableOrderRef.current.set(s.key, nextSessionStableOrderRef.current++);
+      }
+    }
+  }, [sessions]);
+
+  const compareSessionsStable = useCallback((left: ChatSession, right: ChatSession): number => {
+    const updatedAtDiff = getSessionUpdatedAtSortValue(right) - getSessionUpdatedAtSortValue(left);
+    if (updatedAtDiff !== 0) return updatedAtDiff;
+
+    const leftOrder = sessionStableOrderRef.current.get(left.key) ?? Number.MAX_SAFE_INTEGER;
+    const rightOrder = sessionStableOrderRef.current.get(right.key) ?? Number.MAX_SAFE_INTEGER;
+    const orderDiff = leftOrder - rightOrder;
+    if (orderDiff !== 0) return orderDiff;
+
+    return left.key.localeCompare(right.key);
+  }, []);
   const startRenamingSession = (sessionKey: string, currentLabel: string) => {
     isSubmittingRenameRef.current = false;
     setEditingSessionKey(sessionKey);
@@ -808,12 +837,12 @@ export function Sidebar() {
     .sort((a, b) => {
       const pinOrderDiff = (a.pinOrder ?? Number.MAX_SAFE_INTEGER) - (b.pinOrder ?? Number.MAX_SAFE_INTEGER);
       if (pinOrderDiff !== 0) return pinOrderDiff;
-      return compareSessionsByUpdatedAtDesc(a, b);
-    }), [sessions]);
+      return compareSessionsStable(a, b);
+    }), [compareSessionsStable, sessions]);
 
   const unpinnedSessions = useMemo(() => [...sessions]
     .filter((session) => !session.pinned)
-    .sort(compareSessionsByUpdatedAtDesc), [sessions]);
+    .sort(compareSessionsStable), [compareSessionsStable, sessions]);
   const sessionGroups = useMemo(() => {
     const grouped = {
       history: [] as ChatSession[],
@@ -930,8 +959,14 @@ export function Sidebar() {
             </div>
           </div>
         )}
-        <button
-          data-testid="sidebar-new-chat"
+        <NavItem
+          to="/"
+          end
+          isActiveOverride={isNewChatNavActive}
+          icon={<Plus className="h-[18px] w-[18px]" strokeWidth={2} />}
+          label={t('sidebar.newChat')}
+          collapsed={sidebarCollapsed}
+          testId="sidebar-new-chat"
           onClick={() => {
             const {
               messages,
@@ -943,20 +978,8 @@ export function Sidebar() {
             if (messages.length > 0 || hasPersistedCurrentSession) {
               newSession();
             }
-            navigate('/');
           }}
-          className={cn(
-            'group mb-2 flex w-full items-center gap-2.5 rounded-[16px] px-3.5 py-3 text-[14px] font-semibold transition-all duration-200',
-            'border-0 bg-[linear-gradient(135deg,#4f8df7_0%,#2f6fe4_100%)] text-white shadow-[0_14px_34px_rgba(47,111,228,0.28)]',
-            'hover:-translate-y-0.5 hover:bg-[linear-gradient(135deg,#5b97fb_0%,#3169d6_100%)] hover:shadow-[0_18px_38px_rgba(47,111,228,0.34)] active:translate-y-0',
-            sidebarCollapsed && 'justify-center px-0',
-          )}
-        >
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/16 ring-1 ring-white/20 transition group-hover:bg-white/20">
-            <Plus className="h-[18px] w-[18px]" strokeWidth={2.2} />
-          </div>
-          {!sidebarCollapsed && <span className="flex-1 overflow-hidden text-left text-ellipsis whitespace-nowrap">{t('sidebar.newChat')}</span>}
-        </button>
+        />
 
         {navItems.map((item) => (
           <NavItem

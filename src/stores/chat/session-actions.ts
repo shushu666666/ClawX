@@ -131,6 +131,8 @@ export function createSessionActions(
   return {
     loadSessions: async () => {
       try {
+        // 孤儿 transcript 的合并由服务端 catalog 自动完成，前端不再重复触发。
+
         const result = await invokeIpc(
           'gateway:rpc',
           'sessions.list',

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ChatMessage } from '@/pages/Chat/ChatMessage';
@@ -405,6 +405,39 @@ describe('ChatMessage', () => {
     const pre = codeText.closest('pre');
     expect(pre).not.toBeNull();
     expect(pre?.textContent).toContain('const a = 1;');
+    expect(screen.getByTestId('markdown-code-copy')).toBeInTheDocument();
+  });
+
+  it('copies fenced code block content from the sidebar copy button', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { writeText },
+    });
+
+    const message: RawMessage = {
+      id: 'assistant-codeblock-copy-1',
+      role: 'assistant',
+      content: [
+        '```json',
+        '{',
+        '  "reminder_times": ["09:00", "12:00", "18:00"]',
+        '}',
+        '```',
+      ].join('\n'),
+    };
+
+    renderWithTooltip(<ChatMessage message={message} showThinking={false} />);
+
+    fireEvent.click(await screen.findByTestId('markdown-code-copy'));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith([
+        '{',
+        '  "reminder_times": ["09:00", "12:00", "18:00"]',
+        '}',
+      ].join('\n'));
+    });
   });
 
   it('renders assistant file attachments with the richer file card treatment', () => {

@@ -66,6 +66,7 @@ resources/libreoffice/
 
 build/
 artifacts/
+outputs/
 
 .cursor/
 .codex-temp/

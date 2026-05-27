@@ -8,6 +8,7 @@ import { getOpenClawConfigDir } from '../../utils/paths';
 import { logger } from '../../utils/logger';
 import { isSessionTranscriptPath } from '../../utils/session-transcript-path';
 import { atomicWriteJsonWithBackup } from '../../utils/atomic-json-file';
+import { reconcileOrphanTranscriptsForSessionsDir } from '../../utils/session-store-reconcile';
 import {
   CHAT_HISTORY_MAX_LIMIT,
   buildHistoryCursor,
@@ -678,6 +679,13 @@ async function collectLocalSessionsCatalog(options?: {
     if (!agentDir.isDirectory()) continue;
     const sessionsDir = join(agentsRoot, agentDir.name, 'sessions');
     const sessionsJsonPath = join(sessionsDir, 'sessions.json');
+    const reconcileResult = await reconcileOrphanTranscriptsForSessionsDir(agentDir.name, sessionsDir);
+    if (reconcileResult.added > 0) {
+      invalidateSessionCatalogCache(`orphan-reconcile:${agentDir.name}:+${reconcileResult.added}`);
+      logger.info(
+        `[SessionsReconcile] agent=${agentDir.name} added=${reconcileResult.added} keys=${reconcileResult.sessionKeys.join(', ')}`,
+      );
+    }
     dependencies.push({
       path: sessionsJsonPath,
       mtimeMs: await getPathMtimeMs(sessionsJsonPath),
@@ -1631,6 +1639,25 @@ export async function handleSessionRoutes(
 
       await writeSessionStoreDocument(resolved.sessionsJsonPath, sessionsJson);
       sendJson(res, 200, { success: true, modelRef: normalizedModelRef || null });
+    } catch (error) {
+      sendJson(res, 500, { success: false, error: String(error) });
+    }
+    return true;
+  }
+
+  if (url.pathname === '/api/sessions/reconcile' && req.method === 'POST') {
+    try {
+      const { reconcileAllAgentOrphanTranscripts } = await import('../../utils/session-store-reconcile');
+      const results = await reconcileAllAgentOrphanTranscripts();
+      const added = results.reduce((sum, result) => sum + result.added, 0);
+      if (added > 0) {
+        invalidateSessionCatalogCache(`orphan-reconcile-api:+${added}`);
+      }
+      sendJson(res, 200, {
+        success: true,
+        added,
+        agents: results,
+      });
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });
     }
