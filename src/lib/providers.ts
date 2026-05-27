@@ -141,6 +141,7 @@ export interface ProviderAccount {
     customModels?: string[];
     modelProtocols?: Record<string, 'openai-completions' | 'openai-responses' | 'anthropic-messages'>;
     modelUsageTags?: Record<string, string[]>;
+    modelInputCapabilities?: Record<string, Array<'text' | 'image'>>;
   };
   createdAt: string;
   updatedAt: string;

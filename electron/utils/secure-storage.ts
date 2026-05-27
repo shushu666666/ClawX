@@ -43,6 +43,7 @@ export interface ProviderConfig {
     customModels?: string[];
     modelProtocols?: Record<string, 'openai-completions' | 'openai-responses' | 'anthropic-messages'>;
     modelUsageTags?: Record<string, string[]>;
+    modelInputCapabilities?: Record<string, Array<'text' | 'image'>>;
   };
   fallbackModels?: string[];
   fallbackProviderIds?: string[];

@@ -143,7 +143,8 @@
         "baseUrl": "Base URL",
         "modelId": "Model ID",
         "protocol": "Protocol",
-        "vendor": "Model vendor"
+        "vendor": "Model vendor",
+        "supportsImages": "Supports image input"
       },
       "help": {
         "accountName": "Only used for local identification. It follows the model vendor by default and can be customized.",
@@ -158,7 +159,8 @@
         "modelRecommended": "Enter a model ID directly or choose a recommendation: {{models}}",
         "protocolCustom": "Choose the compatible service API format. Custom services usually use OpenAI Completions.",
         "protocolVendor": "Selected automatically for {{vendor}} to avoid a protocol/vendor mismatch.",
-        "vendor": "Choose the model service provider first. Protocol, endpoint, and recommended models will update with the vendor."
+        "vendor": "Choose the model service provider first. Protocol, endpoint, and recommended models will update with the vendor.",
+        "supportsImages": "When enabled, image attachments sent to this model will be passed directly to it"
       },
       "placeholders": {
         "apiKey": "Enter {{vendor}} API Key",
@@ -212,6 +214,18 @@
       },
       "tooltips": {
         "currentGlobalDefault": "Current global default model"
+      },
+      "discardDialog": {
+        "title": "Discard unsaved changes?",
+        "message": "Your edits have not been saved and will be lost if you close now.",
+        "confirmLabel": "Discard changes",
+        "cancelLabel": "Keep editing"
+      },
+      "capabilityRefreshDialog": {
+        "title": "Restart gateway to apply now?",
+        "message": "This model's image input capability changed. Restart the gateway and the new setting takes effect immediately for chats; choose \"Not now\" and the config is saved but only takes effect after the next Deep AI Worker restart.",
+        "confirmLabel": "Restart now",
+        "cancelLabel": "Not now"
       }
     },
     "authModes": {

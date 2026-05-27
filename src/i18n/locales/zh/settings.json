@@ -143,7 +143,8 @@
         "baseUrl": "Base URL（接口地址）",
         "modelId": "模型 ID",
         "protocol": "协议（接口格式）",
-        "vendor": "模型厂商"
+        "vendor": "模型厂商",
+        "supportsImages": "支持图片输入"
       },
       "help": {
         "accountName": "仅用于本地识别，默认跟随模型厂商，可自定义。",
@@ -158,7 +159,8 @@
         "modelRecommended": "可直接输入模型 ID，也可选择推荐：{{models}}",
         "protocolCustom": "选择服务接口兼容格式，自定义服务通常使用 OpenAI Completions",
         "protocolVendor": "已根据 {{vendor}} 自动选择，避免协议和厂商不匹配",
-        "vendor": "先选择模型服务提供商，协议、接口地址和推荐模型会随厂商自动联动。"
+        "vendor": "先选择模型服务提供商，协议、接口地址和推荐模型会随厂商自动联动。",
+        "supportsImages": "开启后，发送给该模型的图片附件将被直接传入模型"
       },
       "placeholders": {
         "apiKey": "输入 {{vendor}} API Key",
@@ -212,6 +214,18 @@
       },
       "tooltips": {
         "currentGlobalDefault": "当前全局默认模型"
+      },
+      "discardDialog": {
+        "title": "放弃未保存的更改？",
+        "message": "当前的修改尚未保存，关闭后将丢失。",
+        "confirmLabel": "放弃修改",
+        "cancelLabel": "继续编辑"
+      },
+      "capabilityRefreshDialog": {
+        "title": "重启网关让能力立即生效？",
+        "message": "检测到该模型的图片输入能力已变化。立即重启网关后，新设置会马上对聊天生效；若选择「暂不重启」，配置会先保存，等下次重启 Deep AI Worker 后才生效。",
+        "confirmLabel": "立即重启",
+        "cancelLabel": "暂不重启"
       }
     },
     "authModes": {

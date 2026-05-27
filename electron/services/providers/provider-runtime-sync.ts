@@ -52,6 +52,7 @@ type RuntimeProviderModelEntry = {
   id: string;
   name: string;
   api?: string;
+  input?: Array<'text' | 'image'>;
 };
 type ProviderProtocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages';
 const SUPPORTED_PROVIDER_PROTOCOLS: ProviderProtocol[] = ['openai-completions', 'openai-responses', 'anthropic-messages'];
@@ -95,6 +96,10 @@ function buildRuntimeProviderModelEntries(
     const api = resolveProviderApiProtocol(config, fallbackApi, modelId);
     if (api) {
       entry.api = api;
+    }
+    const inputCaps = config.metadata?.modelInputCapabilities?.[modelId];
+    if (inputCaps && inputCaps.length > 0) {
+      entry.input = inputCaps;
     }
     return entry;
   });
@@ -604,6 +609,7 @@ async function buildAgentModelProviderEntry(
     }
   }
 
+  const inputCaps = config.metadata?.modelInputCapabilities?.[modelId];
   return {
     baseUrl,
     api,
@@ -611,6 +617,7 @@ async function buildAgentModelProviderEntry(
       id: modelId,
       name: modelId,
       ...(api ? { api } : {}),
+      ...(inputCaps && inputCaps.length > 0 ? { input: inputCaps } : {}),
     }],
     apiKey,
     authHeader,

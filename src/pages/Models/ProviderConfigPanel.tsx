@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAgentsStore } from '@/stores/agents';
 import { useProviderStore, type ProviderAccount } from '@/stores/providers';
@@ -30,6 +31,7 @@ type ProviderConnectionTestResult = {
   model?: string;
   output?: string;
   latencyMs?: number;
+  supportsImages?: boolean;
 };
 
 type ResultType = 'chat' | 'reasoning' | 'code' | 'embedding' | 'vision' | 'general';
@@ -59,8 +61,11 @@ type DraftState = {
   modelId: string;
   apiKey: string;
   authMode: ProviderAuthMode;
+  supportsImages: boolean;
   originalModelId?: string;
   wasDefault?: boolean;
+  originalConnectionSignature?: string;
+  originalSupportsImages: boolean;
 };
 
 type TestStatus = {
@@ -73,6 +78,7 @@ type TestStatus = {
   error?: string;
   testedAt?: string;
   applied?: boolean;
+  supportsImages?: boolean;
 };
 
 const DEFAULT_PROTOCOL: NonNullable<ProviderAccount['apiProtocol']> = 'openai-completions';
@@ -353,7 +359,9 @@ function formatTimestamp(t: TFunction<'settings'>, value?: string): string {
 }
 
 function buildRowDraft(row: ModelRow): DraftState {
-  return {
+  const caps = row.account.metadata?.modelInputCapabilities?.[row.modelId];
+  const supportsImages = Array.isArray(caps) && caps.includes('image');
+  const draft: DraftState = {
     mode: 'edit',
     accountId: row.account.id,
     vendorId: row.vendorId,
@@ -363,9 +371,13 @@ function buildRowDraft(row: ModelRow): DraftState {
     modelId: row.modelId,
     apiKey: '',
     authMode: row.authMode,
+    supportsImages,
     originalModelId: row.modelId,
     wasDefault: row.isDefault,
+    originalSupportsImages: supportsImages,
   };
+  draft.originalConnectionSignature = getConnectionSignature(draft);
+  return draft;
 }
 
 function buildCreateDraft(vendorId: ProviderType, vendors: ProviderVendorInfo[] = []): DraftState {
@@ -380,6 +392,8 @@ function buildCreateDraft(vendorId: ProviderType, vendors: ProviderVendorInfo[] 
     modelId: defaults.modelId,
     apiKey: '',
     authMode: defaults.authMode,
+    supportsImages: false,
+    originalSupportsImages: false,
   };
 }
 
@@ -387,6 +401,19 @@ function getDraftSignature(draft: DraftState): string {
   return JSON.stringify({
     vendorId: draft.vendorId,
     label: draft.label.trim(),
+    baseUrl: draft.baseUrl.trim(),
+    apiProtocol: draft.apiProtocol,
+    modelId: draft.modelId.trim(),
+    apiKey: draft.apiKey.trim(),
+    authMode: draft.authMode,
+  });
+}
+
+function getConnectionSignature(
+  draft: Pick<DraftState, 'vendorId' | 'baseUrl' | 'apiProtocol' | 'modelId' | 'apiKey' | 'authMode'>,
+): string {
+  return JSON.stringify({
+    vendorId: draft.vendorId,
     baseUrl: draft.baseUrl.trim(),
     apiProtocol: draft.apiProtocol,
     modelId: draft.modelId.trim(),
@@ -517,6 +544,21 @@ function applyModelChangeToAccount(account: ProviderAccount, draft: DraftState):
   nextProtocols[nextModelId] = draft.apiProtocol;
   nextMetadata.modelProtocols = nextProtocols;
 
+  const nextInputCaps = { ...(account.metadata?.modelInputCapabilities ?? {}) };
+  if (originalModelId && originalModelId !== nextModelId) {
+    delete nextInputCaps[originalModelId];
+  }
+  if (draft.supportsImages) {
+    nextInputCaps[nextModelId] = ['text', 'image'];
+  } else {
+    delete nextInputCaps[nextModelId];
+  }
+  if (Object.keys(nextInputCaps).length > 0) {
+    nextMetadata.modelInputCapabilities = nextInputCaps;
+  } else {
+    delete nextMetadata.modelInputCapabilities;
+  }
+
   return {
     label: draft.label.trim(),
     baseUrl: draft.baseUrl.trim() || undefined,
@@ -540,6 +582,14 @@ function removeModelFromAccount(account: ProviderAccount, modelId: string): Part
   const nextProtocols = { ...(account.metadata?.modelProtocols ?? {}) };
   delete nextProtocols[modelId];
   nextMetadata.modelProtocols = nextProtocols;
+
+  const nextInputCaps = { ...(account.metadata?.modelInputCapabilities ?? {}) };
+  delete nextInputCaps[modelId];
+  if (Object.keys(nextInputCaps).length > 0) {
+    nextMetadata.modelInputCapabilities = nextInputCaps;
+  } else {
+    delete nextMetadata.modelInputCapabilities;
+  }
 
   return {
     model: remaining[0],
@@ -571,6 +621,9 @@ export function ProviderConfigPanel() {
   const [testingRowKey, setTestingRowKey] = useState<string | null>(null);
   const [resultsByRow, setResultsByRow] = useState<Record<string, TestStatus>>(() => readCachedTestResults());
   const [deletingRowKeys, setDeletingRowKeys] = useState<string[]>([]);
+  const [initialDraftSignature, setInitialDraftSignature] = useState('');
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [capabilityRefreshConfirmOpen, setCapabilityRefreshConfirmOpen] = useState(false);
 
   useEffect(() => {
     void refreshProviderSnapshot();
@@ -587,11 +640,19 @@ export function ProviderConfigPanel() {
   );
 
   const draftSignature = draft ? getDraftSignature(draft) : '';
+  const connectionUnchangedSinceEdit = Boolean(
+    draft
+    && draft.mode === 'edit'
+    && draft.originalConnectionSignature
+    && draft.originalConnectionSignature === getConnectionSignature(draft),
+  );
   const canApplyDraft = Boolean(
     draft
-    && draftTest.state === 'success'
-    && draftTest.signature === draftSignature
-    && !saving,
+    && !saving
+    && (
+      connectionUnchangedSinceEdit
+      || (draftTest.state === 'success' && draftTest.signature === draftSignature)
+    ),
   );
   const draftVendorId = draft?.vendorId;
   const draftBaseUrl = draft?.baseUrl;
@@ -630,6 +691,7 @@ export function ProviderConfigPanel() {
       error: result.error,
       testedAt: new Date().toISOString(),
       applied: false,
+      supportsImages: result.supportsImages,
     };
   };
 
@@ -658,6 +720,7 @@ export function ProviderConfigPanel() {
   const handleOpenCreate = () => {
     const nextDraft = buildCreateDraft(vendorOptions[0]?.id || 'custom', vendorOptions);
     setDraft(nextDraft);
+    setInitialDraftSignature(getDraftSignature(nextDraft));
     setDraftTest({ state: 'idle' });
     setSheetOpen(true);
   };
@@ -665,8 +728,37 @@ export function ProviderConfigPanel() {
   const handleOpenEdit = (row: ModelRow) => {
     const rowDraft = buildRowDraft(row);
     setDraft(rowDraft);
+    setInitialDraftSignature(getDraftSignature(rowDraft));
     setDraftTest(getCachedResult(resultsByRow[getRowCacheKey(row)], getResultCacheSignature(rowDraft)) || { state: 'idle' });
     setSheetOpen(true);
+  };
+
+  const finalizeSheetClose = () => {
+    setSheetOpen(false);
+    setDraft(null);
+    setInitialDraftSignature('');
+    setDiscardConfirmOpen(false);
+  };
+
+  const isDraftDirty = Boolean(
+    draft && initialDraftSignature && (
+      getDraftSignature(draft) !== initialDraftSignature
+      || draft.supportsImages !== draft.originalSupportsImages
+    ),
+  );
+
+  const attemptCloseSheet = (open: boolean) => {
+    if (open) {
+      setSheetOpen(true);
+      return;
+    }
+    if (saving) return;
+    if (capabilityRefreshConfirmOpen) return;
+    if (isDraftDirty) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    finalizeSheetClose();
   };
 
   const handleTestRow = async (row: ModelRow) => {
@@ -772,6 +864,9 @@ export function ProviderConfigPanel() {
       setDraftTest(result);
       if (result.state === 'success') {
         toast.success(t('aiProviders.modelsConfig.toast.testSuccess', { latency: result.latencyMs ?? '-' }));
+        if (result.supportsImages && draft.vendorId === 'custom' && !draft.supportsImages) {
+          updateDraft('supportsImages', true);
+        }
       } else {
         toast.error(result.error || t('aiProviders.modelsConfig.toast.testFailed'));
       }
@@ -795,6 +890,18 @@ export function ProviderConfigPanel() {
       toast.error(duplicateModelMessage(t, duplicate));
       return;
     }
+    if (draft.supportsImages !== draft.originalSupportsImages) {
+      setCapabilityRefreshConfirmOpen(true);
+      return;
+    }
+    await performApplyDraft(false);
+  };
+
+  const performApplyDraft = async (refreshGateway: boolean) => {
+    if (!draft) return;
+    const mutationOptions: { skipImpactConfirm: true; skipGatewayRefresh?: boolean } = refreshGateway
+      ? { skipImpactConfirm: true }
+      : MODEL_CONFIG_MUTATION_OPTIONS;
     setSaving(true);
     try {
       const trimmedKey = draft.apiKey.trim();
@@ -819,11 +926,16 @@ export function ProviderConfigPanel() {
             modelProtocols: {
               [draft.modelId.trim()]: draft.apiProtocol,
             },
+            ...(draft.supportsImages ? {
+              modelInputCapabilities: {
+                [draft.modelId.trim()]: ['text', 'image'] as Array<'text' | 'image'>,
+              },
+            } : {}),
           },
-        }, effectiveKey, MODEL_CONFIG_MUTATION_OPTIONS);
+        }, effectiveKey, mutationOptions);
         if (!created) return;
         if (!defaultAccountId) {
-          const setDefault = await setDefaultAccount(accountId, MODEL_CONFIG_MUTATION_OPTIONS);
+          const setDefault = await setDefaultAccount(accountId, mutationOptions);
           if (!setDefault) return;
         }
         appliedRowKey = `${accountId}:${draft.modelId.trim()}`;
@@ -835,7 +947,7 @@ export function ProviderConfigPanel() {
           draft.accountId,
           updates,
           trimmedKey || undefined,
-          MODEL_CONFIG_MUTATION_OPTIONS,
+          mutationOptions,
         );
         if (!updated) return;
         if (draft.originalModelId && draft.originalModelId !== draft.modelId.trim()) {
@@ -844,15 +956,12 @@ export function ProviderConfigPanel() {
         appliedRowKey = `${draft.accountId}:${draft.modelId.trim()}`;
       }
 
-      const nextResult: TestStatus = {
-        ...draftTest,
-        applied: true,
-      };
-      if (appliedRowKey) {
-        setCachedRowResult(appliedRowKey, nextResult);
+      if (appliedRowKey && draftTest.state === 'success') {
+        setCachedRowResult(appliedRowKey, { ...draftTest, applied: true });
       }
       setSheetOpen(false);
       setDraft(null);
+      setInitialDraftSignature('');
       await fetchAgents();
       await loadSessions();
       toast.success(t('aiProviders.modelsConfig.toast.applied'));
@@ -1058,7 +1167,7 @@ export function ProviderConfigPanel() {
         </div>
       )}
 
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+      <Sheet open={sheetOpen} onOpenChange={attemptCloseSheet}>
         <SheetContent data-testid="models-config-sheet" side="right" className="w-[540px] max-w-[540px] overflow-y-auto border-l border-black/10 px-5 py-5 dark:border-white/10">
           <SheetHeader>
             <SheetTitle>{draft?.mode === 'create' ? t('aiProviders.modelsConfig.sheet.createTitle') : t('aiProviders.modelsConfig.sheet.editTitle')}</SheetTitle>
@@ -1162,6 +1271,23 @@ export function ProviderConfigPanel() {
                 </div>
               )}
 
+              {draft.vendorId === 'custom' && (
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-black/8 px-4 py-3 dark:border-white/8">
+                  <div>
+                    <p className="text-[13px] font-medium text-foreground">{t('aiProviders.modelsConfig.fields.supportsImages')}</p>
+                    <p className="text-[12px] text-muted-foreground">{t('aiProviders.modelsConfig.help.supportsImages')}</p>
+                  </div>
+                  <input
+                    id="draft-supports-images"
+                    data-testid="models-config-sheet-supports-images-checkbox"
+                    type="checkbox"
+                    checked={draft.supportsImages}
+                    onChange={(event) => updateDraft('supportsImages', event.target.checked)}
+                    className="h-4 w-4 rounded border-gray-300 accent-foreground"
+                  />
+                </div>
+              )}
+
               <div className="rounded-2xl border border-black/10 bg-black/[0.02] p-4 dark:border-white/10 dark:bg-white/[0.03]">
                 <div className="flex items-start justify-between gap-4">
                   <div>
@@ -1191,7 +1317,7 @@ export function ProviderConfigPanel() {
           )}
 
           <SheetFooter className="mt-6 gap-2 border-t border-black/10 pt-4 dark:border-white/10">
-            <Button variant="outline" onClick={() => setSheetOpen(false)}>{t('aiProviders.modelsConfig.actions.cancel')}</Button>
+            <Button variant="outline" onClick={() => attemptCloseSheet(false)}>{t('aiProviders.modelsConfig.actions.cancel')}</Button>
             <Button
               data-testid="models-config-sheet-test-button"
               variant="outline"
@@ -1207,6 +1333,35 @@ export function ProviderConfigPanel() {
           </SheetFooter>
         </SheetContent>
       </Sheet>
+      <ConfirmDialog
+        open={discardConfirmOpen}
+        title={t('aiProviders.modelsConfig.discardDialog.title')}
+        message={t('aiProviders.modelsConfig.discardDialog.message')}
+        confirmLabel={t('aiProviders.modelsConfig.discardDialog.confirmLabel')}
+        cancelLabel={t('aiProviders.modelsConfig.discardDialog.cancelLabel')}
+        variant="destructive"
+        overlayClassName="z-[70] pointer-events-auto"
+        onConfirm={finalizeSheetClose}
+        onCancel={() => setDiscardConfirmOpen(false)}
+        testId="models-config-discard-confirm"
+      />
+      <ConfirmDialog
+        open={capabilityRefreshConfirmOpen}
+        title={t('aiProviders.modelsConfig.capabilityRefreshDialog.title')}
+        message={t('aiProviders.modelsConfig.capabilityRefreshDialog.message')}
+        confirmLabel={t('aiProviders.modelsConfig.capabilityRefreshDialog.confirmLabel')}
+        cancelLabel={t('aiProviders.modelsConfig.capabilityRefreshDialog.cancelLabel')}
+        overlayClassName="z-[70] pointer-events-auto"
+        onConfirm={() => {
+          setCapabilityRefreshConfirmOpen(false);
+          void performApplyDraft(true);
+        }}
+        onCancel={() => {
+          setCapabilityRefreshConfirmOpen(false);
+          void performApplyDraft(false);
+        }}
+        testId="models-config-capability-refresh-confirm"
+      />
       </section>
     </TooltipProvider>
   );

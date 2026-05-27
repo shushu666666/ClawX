@@ -137,6 +137,7 @@ export interface ProviderAccount {
     customModels?: string[];
     modelProtocols?: Record<string, ProviderProtocol>;
     modelUsageTags?: Record<string, string[]>;
+    modelInputCapabilities?: Record<string, Array<'text' | 'image'>>;
   };
   createdAt: string;
   updatedAt: string;

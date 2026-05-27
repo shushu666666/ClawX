@@ -18,7 +18,12 @@ export type ProviderConnectionTestResult = {
   model?: string;
   output?: string;
   latencyMs?: number;
+  supportsImages?: boolean;
 };
+
+const IMAGE_PROBE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=';
+const IMAGE_PROBE_PNG_DATA_URL = `data:image/png;base64,${IMAGE_PROBE_PNG_BASE64}`;
+const IMAGE_PROBE_PROMPT = 'describe';
 
 function logValidationStatus(provider: string, status: number): void {
   console.log(`[clawx-validate] ${provider} HTTP ${status}`);
@@ -607,6 +612,145 @@ export async function testProviderConnection(
     return { valid: false, error: 'API key is required' };
   }
 
+  const result = await dispatchTextProbe(profile, providerType, trimmedKey, resolvedBaseUrl, model);
+
+  if (result.valid && profile !== 'none') {
+    const supportsImages = await probeImageSupport(profile, providerType, trimmedKey, resolvedBaseUrl, model);
+    if (supportsImages === true) {
+      result.supportsImages = true;
+    }
+  }
+
+  return result;
+}
+
+async function postImageProbe(
+  providerLabel: string,
+  url: string,
+  init: RequestInit,
+): Promise<boolean | undefined> {
+  try {
+    logValidationRequest(providerLabel, `${init.method || 'POST'} [image-probe]`, url, (init.headers as Record<string, string>) || {});
+    const response = await proxyAwareFetch(url, { ...init, redirect: 'manual' });
+    logValidationStatus(`${providerLabel} [image-probe]`, response.status);
+    if (response.status >= 200 && response.status < 300) {
+      return true;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function probeImageSupport(
+  profile: ValidationProfile,
+  providerType: string,
+  trimmedKey: string,
+  resolvedBaseUrl: string | undefined,
+  model: string,
+): Promise<boolean | undefined> {
+  if (profile === 'openai-completions' || profile === 'openrouter') {
+    if (!resolvedBaseUrl) return undefined;
+    const { probeUrl } = resolveOpenAiProbeUrls(resolvedBaseUrl, 'openai-completions');
+    return await postImageProbe(providerType, probeUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${trimmedKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: IMAGE_PROBE_PROMPT },
+            { type: 'image_url', image_url: { url: IMAGE_PROBE_PNG_DATA_URL } },
+          ],
+        }],
+        max_tokens: 8,
+        temperature: 0,
+      }),
+    });
+  }
+
+  if (profile === 'openai-responses') {
+    if (!resolvedBaseUrl) return undefined;
+    const { probeUrl } = resolveOpenAiProbeUrls(resolvedBaseUrl, 'openai-responses');
+    return await postImageProbe(providerType, probeUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${trimmedKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        input: [{
+          role: 'user',
+          content: [
+            { type: 'input_text', text: IMAGE_PROBE_PROMPT },
+            { type: 'input_image', image_url: IMAGE_PROBE_PNG_DATA_URL },
+          ],
+        }],
+        max_output_tokens: 16,
+      }),
+    });
+  }
+
+  if (profile === 'anthropic-header') {
+    const rawBase = normalizeBaseUrl(resolvedBaseUrl || 'https://api.anthropic.com/v1');
+    const base = rawBase.endsWith('/v1') ? rawBase : `${rawBase}/v1`;
+    return await postImageProbe(providerType, `${base}/messages`, {
+      method: 'POST',
+      headers: {
+        'x-api-key': trimmedKey,
+        'anthropic-version': '2023-06-01',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 16,
+        messages: [{
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/png', data: IMAGE_PROBE_PNG_BASE64 },
+            },
+            { type: 'text', text: IMAGE_PROBE_PROMPT },
+          ],
+        }],
+      }),
+    });
+  }
+
+  if (profile === 'google-query-key') {
+    const base = normalizeBaseUrl(resolvedBaseUrl || 'https://generativelanguage.googleapis.com/v1beta');
+    const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
+    return await postImageProbe(providerType, url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{
+          parts: [
+            { inline_data: { mime_type: 'image/png', data: IMAGE_PROBE_PNG_BASE64 } },
+            { text: IMAGE_PROBE_PROMPT },
+          ],
+        }],
+        generationConfig: { maxOutputTokens: 16 },
+      }),
+    });
+  }
+
+  return undefined;
+}
+
+async function dispatchTextProbe(
+  profile: ValidationProfile,
+  providerType: string,
+  trimmedKey: string,
+  resolvedBaseUrl: string | undefined,
+  model: string,
+): Promise<ProviderConnectionTestResult> {
   if (profile === 'openai-completions' || profile === 'openrouter') {
     if (!resolvedBaseUrl) return { valid: false, error: `Base URL is required for provider "${providerType}" test` };
     const headers = {

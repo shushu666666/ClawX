@@ -768,6 +768,7 @@ type RuntimeProviderModelInput = string | {
   id: string;
   name?: string;
   api?: string;
+  input?: Array<'text' | 'image'>;
 };
 
 function normalizeModelRef(provider: string, modelOverride?: string): string | undefined {
@@ -834,6 +835,10 @@ function normalizeRuntimeModelEntries(
 
     if (entry.api?.trim()) {
       normalized.api = entry.api.trim();
+    }
+
+    if (entry.input && entry.input.length > 0) {
+      normalized.input = entry.input;
     }
 
     return [normalized];
