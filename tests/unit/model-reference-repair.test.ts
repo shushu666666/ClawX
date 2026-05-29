@@ -126,7 +126,7 @@ describe('repairInvalidModelReferences', () => {
     };
     expect(config.agents?.defaults?.model?.primary).toBe('openai/gpt-5.4');
     expect(config.agents?.defaults?.model?.fallbacks).toEqual(['openai/gpt-5.4-mini']);
-    expect(config.agents?.list?.find((agent) => agent.id === 'main')?.model).toBeUndefined();
+    expect(config.agents?.list?.find((agent) => agent.id === 'main')?.model?.primary).toBe('openai/gpt-5.4');
     expect(config.agents?.list?.find((agent) => agent.id === 'research')?.model?.primary).toBe('openai/gpt-5.4-mini');
 
     const mainSessions = JSON.parse(await readFile(join(mainSessionsDir, 'sessions.json'), 'utf8')) as Record<string, Record<string, string>>;
@@ -192,7 +192,7 @@ describe('repairInvalidModelReferences', () => {
       };
     };
     expect(config.agents?.defaults?.model?.primary).toBe('openai/gpt-5.4-mini');
-    expect(config.agents?.list?.find((agent) => agent.id === 'main')?.model).toBeUndefined();
+    expect(config.agents?.list?.find((agent) => agent.id === 'main')?.model?.primary).toBe('openai/gpt-5.4-mini');
 
     const mainSessions = JSON.parse(await readFile(join(mainSessionsDir, 'sessions.json'), 'utf8')) as Record<string, Record<string, string>>;
     expect(mainSessions['agent:main:main']).toMatchObject({
@@ -201,5 +201,46 @@ describe('repairInvalidModelReferences', () => {
       providerOverride: 'openai',
       modelOverride: 'gpt-5.4-mini',
     });
+  });
+
+  it('rewrites stale agent model overrides to the replacement model instead of dropping the override', async () => {
+    await writeOpenClawJson({
+      agents: {
+        defaults: {
+          model: {
+            primary: 'deepseek/deepseek-v4-pro',
+          },
+        },
+        list: [
+          { id: 'agent', name: '塔喵', model: { primary: 'deepseek/deepseek-v4-flash' } },
+          { id: 'agent-2', name: '园区客服', model: { primary: 'deepseek/deepseek-v4-flash' } },
+        ],
+      },
+    });
+
+    const { repairInvalidModelReferences } = await import('@electron/utils/model-reference-repair');
+    const result = await repairInvalidModelReferences([
+      makeAccount({
+        id: 'deepseek-account',
+        vendorId: 'deepseek' as ProviderAccount['vendorId'],
+        label: 'DeepSeek',
+        model: 'deepseek-v4-pro',
+      }),
+    ], 'deepseek-account');
+
+    expect(result).toMatchObject({
+      changed: true,
+      globalModelChanged: false,
+      agentModelFixes: 2,
+      sessionModelFixes: 0,
+    });
+
+    const config = await readOpenClawJson() as {
+      agents?: {
+        list?: Array<{ id: string; model?: { primary?: string } }>;
+      };
+    };
+    expect(config.agents?.list?.find((agent) => agent.id === 'agent')?.model?.primary).toBe('deepseek/deepseek-v4-pro');
+    expect(config.agents?.list?.find((agent) => agent.id === 'agent-2')?.model?.primary).toBe('deepseek/deepseek-v4-pro');
   });
 });

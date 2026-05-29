@@ -94,14 +94,13 @@ function repairAgentModel(
   entry: AgentEntry,
   availableRefs: Set<string>,
   replacementRef: string | null,
-  globalDefaultRef: string | null,
 ): boolean {
   const currentRef = resolveModelRef(entry.model);
   if (!currentRef || availableRefs.has(currentRef)) {
     return false;
   }
 
-  if (!replacementRef || replacementRef === globalDefaultRef) {
+  if (!replacementRef) {
     delete entry.model;
     return true;
   }
@@ -270,7 +269,7 @@ export async function repairInvalidModelReferences(
     for (const entry of entries) {
       const agentId = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : null;
       if (!agentId) continue;
-      const changed = repairAgentModel(entry, availableRefs, globalDefaultRef, globalDefaultRef);
+      const changed = repairAgentModel(entry, availableRefs, globalDefaultRef);
       if (changed) {
         changedConfig = true;
         agentModelFixes += 1;

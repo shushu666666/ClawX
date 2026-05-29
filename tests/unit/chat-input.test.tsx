@@ -1198,6 +1198,85 @@ describe('ChatInput agent targeting', () => {
     expect(screen.getByTestId('chat-model-switch')).toHaveTextContent('OpenAI / gpt-5.4');
   });
 
+  it('uses the active agent model before the global default model when no session model is stored', () => {
+    agentsState.agents = [
+      {
+        id: 'main',
+        name: 'Main',
+        isDefault: true,
+        modelDisplay: 'GPT-5.4',
+        modelRef: 'openai/gpt-5.4',
+        overrideModelRef: null,
+        inheritedModel: true,
+        workspace: '~/.openclaw/workspace',
+        agentDir: '~/.openclaw/agents/main/agent',
+        mainSessionKey: 'agent:main:main',
+        channelTypes: [],
+        skillIds: [],
+        workflowSteps: [],
+        triggerModes: [],
+      },
+      {
+        id: 'writer',
+        name: 'Writer',
+        isDefault: false,
+        modelDisplay: 'Kimi K2.5',
+        modelRef: 'moonshot/kimi-k2.5',
+        overrideModelRef: 'moonshot/kimi-k2.5',
+        inheritedModel: false,
+        workspace: '~/.openclaw/workspace-writer',
+        agentDir: '~/.openclaw/agents/writer/agent',
+        mainSessionKey: 'agent:writer:main',
+        channelTypes: [],
+        skillIds: [],
+        workflowSteps: [],
+        triggerModes: [],
+      },
+    ];
+    providerState.accounts = [
+      {
+        id: 'openai',
+        vendorId: 'openai',
+        label: 'OpenAI',
+        authMode: 'api_key',
+        model: 'gpt-5.4',
+        enabled: true,
+        isDefault: true,
+        createdAt: '2026-04-13T00:00:00.000Z',
+        updatedAt: '2026-04-13T00:00:00.000Z',
+      },
+      {
+        id: 'moonshot',
+        vendorId: 'moonshot',
+        label: 'Moonshot',
+        authMode: 'api_key',
+        model: 'kimi-k2.5',
+        enabled: true,
+        isDefault: false,
+        createdAt: '2026-04-12T00:00:00.000Z',
+        updatedAt: '2026-04-12T00:00:00.000Z',
+      },
+    ];
+    providerState.statuses = [
+      { id: 'openai', hasKey: true, model: 'gpt-5.4' },
+      { id: 'moonshot', hasKey: true, model: 'kimi-k2.5' },
+    ];
+    providerState.vendors = [
+      { id: 'openai', name: 'OpenAI' },
+      { id: 'moonshot', name: 'Moonshot' },
+    ];
+    providerState.defaultAccountId = 'openai';
+    chatState.currentAgentId = 'writer';
+    chatState.currentSessionKey = 'agent:writer:session-new';
+    chatState.sessions = [];
+    chatState.sessionModels = {};
+    agentsState.defaultModelRef = 'openai/gpt-5.4';
+
+    render(<ChatInput onSend={vi.fn()} />);
+
+    expect(screen.getByTestId('chat-model-switch')).toHaveTextContent('Moonshot / kimi-k2.5');
+  });
+
   it('uses the first configured model when neither the session nor the global default has a model', () => {
     agentsState.agents = [
       {

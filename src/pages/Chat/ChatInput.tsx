@@ -109,6 +109,12 @@ function resolveComposerSessionKey(
     || `agent:${normalizedTargetAgentId}:main`;
 }
 
+function getAgentIdFromSessionKey(sessionKey: string): string {
+  if (!sessionKey.startsWith('agent:')) return 'main';
+  const [, agentId] = sessionKey.split(':');
+  return (agentId || 'main').trim().toLowerCase() || 'main';
+}
+
 
 // ── Helpers ──────────────────────────────────────────────────────
 
@@ -238,6 +244,14 @@ export function ChatInput({
     () => resolveComposerSessionKey(agents ?? [], currentSessionKey, targetAgentId),
     [agents, currentSessionKey, targetAgentId],
   );
+  const activeComposerAgentId = useMemo(
+    () => getAgentIdFromSessionKey(activeComposerSessionKey),
+    [activeComposerSessionKey],
+  );
+  const activeComposerAgent = useMemo(
+    () => (agents ?? []).find((agent) => agent.id === activeComposerAgentId) ?? null,
+    [activeComposerAgentId, agents],
+  );
   const activeComposerSession = useMemo(
     () => (sessions ?? []).find((session) => session.key === activeComposerSessionKey) ?? null,
     [activeComposerSessionKey, sessions],
@@ -273,15 +287,20 @@ export function ChatInput({
     || ''
   ).trim();
   const defaultModelRefRaw = (defaultModelRef || '').trim();
+  const agentModelRefRaw = (activeComposerAgent?.modelRef || '').trim();
   const firstAvailableModelRef = modelOptions[0]?.value || '';
   const sessionBackedModelRef = hasModelOptions && sessionBackedModelRefRaw && !modelOptionValues.has(sessionBackedModelRefRaw)
     ? ''
     : sessionBackedModelRefRaw;
+  const agentModelRef = hasModelOptions && agentModelRefRaw && !modelOptionValues.has(agentModelRefRaw)
+    ? ''
+    : agentModelRefRaw;
   const staleSessionBackedModelRef = hasModelOptions && sessionBackedModelRefRaw && !modelOptionValues.has(sessionBackedModelRefRaw)
     ? sessionBackedModelRefRaw
     : '';
   const effectiveModelRef = (
     sessionBackedModelRef
+    || agentModelRef
     || (hasModelOptions && defaultModelRefRaw && !modelOptionValues.has(defaultModelRefRaw) ? '' : defaultModelRefRaw)
     || (hasModelOptions ? firstAvailableModelRef : '')
     || ''

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { defaultAgentStoreState } = vi.hoisted(() => ({
   defaultAgentStoreState: {
     defaultAgentId: 'main',
+    agents: [] as Array<{ id: string }>,
   },
 }));
 
@@ -74,6 +75,7 @@ describe('chat session actions', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     defaultAgentStoreState.defaultAgentId = 'main';
+    defaultAgentStoreState.agents = [];
     invokeIpcMock.mockResolvedValue({ success: true });
     hostApiFetchMock.mockResolvedValue({ success: true, label: 'Renamed session' });
   });
@@ -162,9 +164,10 @@ describe('chat session actions', () => {
     expect(h.read().loadHistory).not.toHaveBeenCalled();
   });
 
-  it('newSession creates a draft session for the current session role without adding it to history yet', async () => {
+  it('newSession keeps the current session agent so a subagent can spawn more sessions', async () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1711111111111);
     defaultAgentStoreState.defaultAgentId = 'ops';
+    defaultAgentStoreState.agents = [{ id: 'foo' }, { id: 'ops' }];
     const { createSessionActions } = await import('@/stores/chat/session-actions');
     const h = makeHarness({
       currentSessionKey: 'agent:foo:main',
@@ -188,6 +191,26 @@ describe('chat session actions', () => {
     expect(next.streamingText).toBe('');
     expect(next.activeRunId).toBeNull();
     expect(next.pendingFinal).toBe(false);
+    nowSpy.mockRestore();
+  });
+
+  it('newSession falls back to the first configured agent when neither the current nor the default agent is available', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1711111111111);
+    defaultAgentStoreState.defaultAgentId = 'missing';
+    defaultAgentStoreState.agents = [{ id: 'ops' }, { id: 'foo' }];
+    const { createSessionActions } = await import('@/stores/chat/session-actions');
+    const h = makeHarness({
+      currentSessionKey: 'agent:gone:main',
+      currentAgentId: 'gone',
+      sessions: [{ key: 'agent:gone:main' }],
+      messages: [{ role: 'assistant' }],
+    });
+    const actions = createSessionActions(h.set as never, h.get as never);
+
+    actions.newSession();
+
+    expect(h.read().currentSessionKey).toBe('agent:ops:session-1711111111111');
+    expect(h.read().currentAgentId).toBe('ops');
     nowSpy.mockRestore();
   });
 

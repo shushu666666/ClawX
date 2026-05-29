@@ -41,6 +41,7 @@ import {
 } from '../utils/messagePipeline';
 import { validateMessageArray } from '../utils/messageValidation';
 import { buildCronSessionHistoryPath, isCronSessionKey } from './chat/cron-session-utils';
+import { normalizeAgentId, resolveNewSessionPrefix } from './chat/session-agent';
 import {
   CHAT_HISTORY_LABEL_PREFETCH_LIMIT,
   CHAT_HISTORY_DEFAULT_LIMIT,
@@ -1865,10 +1866,6 @@ function shouldUseLocalHistoryDuringActiveSend(
   return hasCurrentTurnHistoryActivity(messages, state.lastUserMessageAt);
 }
 
-function normalizeAgentId(value: string | undefined | null): string {
-  return (value ?? '').trim().toLowerCase() || 'main';
-}
-
 function isColdStartDefaultSessionState(
   state: Pick<
     ChatState,
@@ -2215,13 +2212,6 @@ function buildSessionSwitchPatch(
     ...restoredView,
     ...(restoredInFlightMessages?.length ? { messages: restoredInFlightMessages } : {}),
   };
-}
-
-function getCanonicalPrefixFromSessionKey(sessionKey: string): string | null {
-  if (!sessionKey.startsWith('agent:')) return null;
-  const parts = sessionKey.split(':');
-  if (parts.length < 2) return null;
-  return `${parts[0]}:${parts[1]}`;
 }
 
 function bindRunToSession(
@@ -3462,10 +3452,11 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       : null;
     const prefix = explicitAgentId
       ? `agent:${explicitAgentId}`
-      : getCanonicalPrefixFromSessionKey(currentSessionKey)
-        || getCanonicalPrefixFromSessions(sessions)
-        || resolveDefaultCanonicalPrefix()
-        || DEFAULT_CANONICAL_PREFIX;
+      : resolveNewSessionPrefix(
+          currentSessionKey,
+          useAgentsStore.getState().defaultAgentId,
+          useAgentsStore.getState().agents,
+        ) || DEFAULT_CANONICAL_PREFIX;
     const newKey = `${prefix}:session-${Date.now()}`;
     const newAgentId = getAgentIdFromSessionKey(newKey);
     clearHistoryIncompleteRetry(currentSessionKey);

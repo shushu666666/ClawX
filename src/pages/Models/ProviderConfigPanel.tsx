@@ -640,19 +640,11 @@ export function ProviderConfigPanel() {
   );
 
   const draftSignature = draft ? getDraftSignature(draft) : '';
-  const connectionUnchangedSinceEdit = Boolean(
-    draft
-    && draft.mode === 'edit'
-    && draft.originalConnectionSignature
-    && draft.originalConnectionSignature === getConnectionSignature(draft),
-  );
   const canApplyDraft = Boolean(
     draft
     && !saving
-    && (
-      connectionUnchangedSinceEdit
-      || (draftTest.state === 'success' && draftTest.signature === draftSignature)
-    ),
+    && draftTest.state === 'success'
+    && draftTest.signature === draftSignature
   );
   const draftVendorId = draft?.vendorId;
   const draftBaseUrl = draft?.baseUrl;
@@ -1252,6 +1244,7 @@ export function ProviderConfigPanel() {
                   value={draft.baseUrl}
                   onChange={(event) => updateDraft('baseUrl', event.target.value)}
                   placeholder="https://api.example.com/v1"
+                  readOnly={draft.vendorId !== 'custom'}
                 />
                 <p className="text-[12px] leading-5 text-muted-foreground">{getBaseUrlHelp(t, draft, draftVendorName)}</p>
               </div>
