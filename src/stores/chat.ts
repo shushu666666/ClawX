@@ -158,6 +158,10 @@ const CHAT_EVENT_DEDUPE_TTL_MS = 30_000;
 const AUTO_SESSION_LABEL_MAX_CHARS = 30;
 const _chatEventDedupe = new Map<string, number>();
 const _sessionViewSnapshots = new Map<string, SessionViewSnapshot>();
+// In-memory stash of a session's optimistic messages when it's still `sending` on
+// switch-away (the just-sent user msg + attachments aren't persisted yet, so they'd be
+// lost on switch-back). Not persisted — would bloat localStorage with attachment base64.
+const _inFlightTurnSnapshots = new Map<string, RawMessage[]>();
 const _historyIncompleteRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const _historyIncompleteRetryAttempts = new Map<string, number>();
 const _noResponseRecoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -2161,9 +2165,22 @@ function buildSessionSwitchPatch(
 
   if (leavingEmpty) {
     clearSessionView(state.currentSessionKey);
+    _inFlightTurnSnapshots.delete(state.currentSessionKey);
   } else {
     cacheSessionView({ ...state, sendStage: state.sendStage ?? null });
+    // Stash in-flight optimistic messages so switch-back can re-show them pre-persist.
+    if (state.sending) {
+      _inFlightTurnSnapshots.set(state.currentSessionKey, state.messages);
+    } else {
+      _inFlightTurnSnapshots.delete(state.currentSessionKey);
+    }
   }
+
+  // Restore them only while the entered session is still running; loadHistory (called
+  // right after the switch) reconciles/dedupes against the gateway's persisted history.
+  const restoredInFlightMessages = restoredView.sending
+    ? _inFlightTurnSnapshots.get(nextSessionKey)
+    : undefined;
 
   const syncedLeavingSessionRunningState = updateSessionRunningState(
     state.sessionRunningState,
@@ -2196,6 +2213,7 @@ function buildSessionSwitchPatch(
     streamingText: '',
     streamingMessage: null,
     ...restoredView,
+    ...(restoredInFlightMessages?.length ? { messages: restoredInFlightMessages } : {}),
   };
 }
 

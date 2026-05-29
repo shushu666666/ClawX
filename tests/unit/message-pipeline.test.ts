@@ -458,6 +458,64 @@ describe('enrichToolResultAttachments', () => {
     expect(enriched[1]._attachedFiles).toBeDefined();
     expect(enriched[1]._attachedFiles).toHaveLength(1);
   });
+
+  it('attaches the deliverable to the final answer, skipping an intermediate cleanup tool-step', () => {
+    const messages: RawMessage[] = [
+      { id: 'u1', role: 'user', content: 'generate the file' },
+      {
+        id: 'tr-write',
+        role: 'toolresult',
+        toolName: 'output_write',
+        content: [{ type: 'text', text: 'Wrote output file to C:\\out\\报表.xlsx\nMEDIA:C:\\out\\报表.xlsx' }],
+      },
+      // intermediate cleanup step: thinking + tool call, NO text → must NOT grab the file
+      {
+        id: 'a-cleanup',
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'clean temp files' },
+          { type: 'tool_use', id: 't-rm', name: 'exec', input: {} },
+        ] as unknown as ContentBlock[],
+      },
+      { id: 'tr-rm', role: 'toolresult', toolName: 'exec', content: [{ type: 'text', text: '(no output)' }] },
+      // the visible final answer
+      {
+        id: 'a-final',
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: '...' },
+          { type: 'text', text: '文件已正式输出 ✅' },
+        ] as unknown as ContentBlock[],
+      },
+    ];
+    const { messages: enriched } = enrichToolResultAttachments(messages);
+    const byId = (id: string) => enriched.find((m) => m.id === id)!;
+    expect(byId('a-cleanup')._attachedFiles ?? []).toHaveLength(0);
+    expect(byId('a-final')._attachedFiles).toHaveLength(1);
+    expect(byId('a-final')._attachedFiles![0].fileName).toBe('报表.xlsx');
+  });
+
+  it('falls back to the last assistant when a turn ends with only tool steps (no text answer)', () => {
+    const messages: RawMessage[] = [
+      { id: 'u1', role: 'user', content: 'make it' },
+      {
+        id: 'tr-write',
+        role: 'toolresult',
+        toolName: 'output_write',
+        content: [{ type: 'text', text: 'MEDIA:C:\\out\\数据.xlsx' }],
+      },
+      // turn ends with a tool-only assistant and no final text reply
+      {
+        id: 'a-toolonly',
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 't1', name: 'exec', input: {} }] as unknown as ContentBlock[],
+      },
+    ];
+    const { messages: enriched, pendingAttachments } = enrichToolResultAttachments(messages);
+    // nothing dropped: anchored onto the only assistant available
+    expect(pendingAttachments).toHaveLength(0);
+    expect(enriched.find((m) => m.id === 'a-toolonly')!._attachedFiles).toHaveLength(1);
+  });
 });
 
 describe('enrichCachedAttachments', () => {
@@ -533,6 +591,39 @@ describe('enrichCachedAttachments', () => {
       'first image.png',
       'report final.pdf',
     ]);
+  });
+
+  it('extracts a raw Windows path with a CJK filename from assistant text', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: [
+          { type: 'text', text: '文件已正式输出 ✅\n\nMEDIA:C:\\Users\\test-user\\.openclaw\\media\\tool-file-output\\Top10美股数据---f6eb7444.xlsx\n\n包含 10 只美股的现价' },
+        ] as unknown as ContentBlock[],
+      },
+    ];
+    const enriched = enrichCachedAttachments(messages);
+    expect(enriched[0]._attachedFiles).toHaveLength(1);
+    const file = enriched[0]._attachedFiles![0];
+    // Path must NOT be truncated at the first CJK char (was `…\Top10` before the fix)
+    expect(file.filePath).toBe('C:\\Users\\test-user\\.openclaw\\media\\tool-file-output\\Top10美股数据---f6eb7444.xlsx');
+    expect(file.fileName).toBe('Top10美股数据---f6eb7444.xlsx');
+    expect(file.mimeType).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  });
+
+  it('extracts a raw Unix path with a CJK filename from assistant text', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: 'Saved to /Users/test-user/.openclaw/media/月度报表.pdf',
+      },
+    ];
+    const enriched = enrichCachedAttachments(messages);
+    expect(enriched[0]._attachedFiles).toHaveLength(1);
+    expect(enriched[0]._attachedFiles![0].filePath).toBe('/Users/test-user/.openclaw/media/月度报表.pdf');
+    expect(enriched[0]._attachedFiles![0].mimeType).toBe('application/pdf');
   });
 
   it('skips messages that already have attachments', () => {

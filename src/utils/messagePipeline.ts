@@ -91,24 +91,25 @@ function extractMediaRefs(text: string): Array<{ filePath: string; mimeType: str
 
 function extractRawFilePaths(text: string): Array<{ filePath: string; mimeType: string }> {
   const refs: Array<{ filePath: string; mimeType: string }> = [];
-  const patterns = [
-    // macOS/Unix paths - /Users/... pattern
-    /\/Users\/[\w.-]+(\/[\w.-]+)*/g,
-    // Windows paths - C:\... pattern
-    /[A-Za-z]:\\[\w.-]+(?:\\[\w.-]+)*/g,
-  ];
-
   const seen = new Set<string>();
-  for (const pattern of patterns) {
+  // Anchor on a known extension and allow any non-delimiter char (incl. non-ASCII /
+  // CJK filenames) between the drive/root and the extension. A `[\w.-]+`-style class
+  // would truncate paths like `C:\…\Top10美股数据.xlsx` at the first CJK char and
+  // drop the extension — see extractRawFilePaths in stores/chat helpers (kept in sync).
+  const exts = 'png|jpe?g|gif|webp|bmp|avif|svg|pdf|docx?|xlsx?|pptx?|txt|csv|md|rtf|epub|zip|tar|gz|rar|7z|mp3|wav|ogg|aac|flac|m4a|mp4|mov|avi|mkv|webm|m4v';
+  // Unix absolute paths (/... or ~/...) — lookbehind rejects mid-token slashes
+  // (e.g. "path/to/file.mp4", "https://example.com/file.mp4")
+  const unixRegex = new RegExp(`(?<![\\w./:])((?:\\/|~\\/)[^\\s\\n"'()\\[\\],<>]*?\\.(?:${exts}))`, 'gi');
+  // Windows absolute paths (C:\... D:\...) — lookbehind rejects drive letter glued to a word
+  const winRegex = new RegExp(`(?<![\\w])([A-Za-z]:\\\\[^\\s\\n"'()\\[\\],<>]*?\\.(?:${exts}))`, 'gi');
+  for (const regex of [unixRegex, winRegex]) {
     let match;
-    while ((match = pattern.exec(text)) !== null) {
-      const filePath = match[0];
-      if (seen.has(filePath)) continue;
-      seen.add(filePath);
-      refs.push({
-        filePath,
-        mimeType: inferMimeType(filePath),
-      });
+    while ((match = regex.exec(text)) !== null) {
+      const filePath = match[1];
+      if (filePath && !seen.has(filePath)) {
+        seen.add(filePath);
+        refs.push({ filePath, mimeType: inferMimeType(filePath) });
+      }
     }
   }
   return refs;
@@ -122,14 +123,37 @@ function inferMimeType(filePath: string): string {
     jpeg: 'image/jpeg',
     gif: 'image/gif',
     webp: 'image/webp',
+    bmp: 'image/bmp',
+    avif: 'image/avif',
     svg: 'image/svg+xml',
     pdf: 'application/pdf',
     mp4: 'video/mp4',
+    m4v: 'video/mp4',
     mov: 'video/quicktime',
+    avi: 'video/x-msvideo',
+    mkv: 'video/x-matroska',
+    webm: 'video/webm',
     mp3: 'audio/mpeg',
     wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    aac: 'audio/aac',
+    flac: 'audio/flac',
+    m4a: 'audio/mp4',
     doc: 'application/msword',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    csv: 'text/csv',
+    md: 'text/markdown',
+    rtf: 'application/rtf',
+    epub: 'application/epub+zip',
+    zip: 'application/zip',
+    tar: 'application/x-tar',
+    gz: 'application/gzip',
+    rar: 'application/vnd.rar',
+    '7z': 'application/x-7z-compressed',
     txt: 'text/plain',
     json: 'application/json',
   };
@@ -318,21 +342,41 @@ function extractImagesAsAttachedFiles(content: unknown): AttachedFileMeta[] {
 
 /**
  * Enrich tool_result messages with attached files.
- * Extracts image data and file paths from tool_result content blocks
- * and attaches them to the message for later attachment to assistant messages.
+ * Extracts image data and file paths from tool_result content blocks and attaches
+ * them to the turn's final answer (the next NON-tool-only assistant message), not to
+ * an intermediate tool-step. A generated file followed by e.g. a cleanup tool call
+ * must surface under the visible reply, not the collapsed cleanup step. Leftover
+ * attachments (turn ends with only tool steps and no text answer) fall back to the
+ * most recent assistant message at the turn/conversation boundary so nothing is lost.
  */
 export function enrichToolResultAttachments(messages: RawMessage[]): {
   messages: RawMessage[];
   pendingAttachments: AttachedFileMeta[];
 } {
+  const enriched = messages.slice();
   const pending: AttachedFileMeta[] = [];
   const toolCallPaths = new Map<string, string>();
+  // Most recent assistant index since the last flush — the fallback target so files
+  // are never dropped when a turn has no non-tool-only answer to anchor them to.
+  let lastAssistantIdx = -1;
 
-  const enriched = messages.map((msg) => {
-    // Track file paths from assistant tool call arguments
-    if (msg.role === 'assistant') {
-      collectToolCallPaths(msg, toolCallPaths);
-    }
+  const flush = (idx: number) => {
+    if (idx < 0 || pending.length === 0) return;
+    const toAttach = pending.splice(0);
+    const msg = enriched[idx];
+    const existingPaths = new Set(
+      (msg._attachedFiles || []).map((f) => f.filePath).filter(Boolean),
+    );
+    const newFiles = toAttach.filter((f) => !f.filePath || !existingPaths.has(f.filePath));
+    if (newFiles.length === 0) return;
+    enriched[idx] = {
+      ...msg,
+      _attachedFiles: [...(msg._attachedFiles || []), ...newFiles],
+    };
+  };
+
+  for (let i = 0; i < enriched.length; i++) {
+    const msg = enriched[i];
 
     if (isToolResultRole(msg.role)) {
       // Resolve file path from the matching tool call
@@ -366,24 +410,30 @@ export function enrichToolResultAttachments(messages: RawMessage[]): {
         }
       }
 
-      return msg;
+      continue;
     }
 
-    if (msg.role === 'assistant' && pending.length > 0) {
-      const toAttach = pending.splice(0);
-      const existingPaths = new Set(
-        (msg._attachedFiles || []).map((f) => f.filePath).filter(Boolean),
-      );
-      const newFiles = toAttach.filter((f) => !f.filePath || !existingPaths.has(f.filePath));
-      if (newFiles.length === 0) return msg;
-      return {
-        ...msg,
-        _attachedFiles: [...(msg._attachedFiles || []), ...newFiles],
-      };
+    if (msg.role === 'assistant') {
+      // Track file paths from assistant tool call arguments
+      collectToolCallPaths(msg, toolCallPaths);
+      lastAssistantIdx = i;
+      // Only the final answer carries the deliverable; tool-step messages (thinking +
+      // tool call, no text) hold pending forward to the real reply.
+      if (!isToolOnlyMessage(msg)) {
+        flush(i);
+      }
+      continue;
     }
 
-    return msg;
-  });
+    if (msg.role === 'user') {
+      // Turn boundary: anchor any leftover onto the previous turn's last assistant.
+      flush(lastAssistantIdx);
+      lastAssistantIdx = -1;
+    }
+  }
+
+  // Conversation end: anchor any remaining attachments onto the last assistant seen.
+  flush(lastAssistantIdx);
 
   return { messages: enriched, pendingAttachments: pending };
 }

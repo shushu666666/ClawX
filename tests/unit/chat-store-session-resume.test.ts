@@ -134,6 +134,66 @@ describe('chat store session resume', () => {
     resolveSecondHistory?.({ messages: [] });
   });
 
+  it('keeps the optimistic user message + attachment when switching away and back mid-send', async () => {
+    gatewayRpcMock.mockReset();
+    gatewayRpcMock.mockImplementation((method: string) => {
+      if (method === 'chat.history') return Promise.resolve({ messages: [] });
+      if (method === 'sessions.list') return Promise.resolve({ sessions: [] });
+      throw new Error(`Unexpected gateway RPC: ${method}`);
+    });
+
+    const { useChatStore } = await import('@/stores/chat');
+
+    useChatStore.setState({
+      currentSessionKey: 'agent:main:main',
+      currentAgentId: 'main',
+      sessions: [{ key: 'agent:main:main' }, { key: 'agent:other:main' }],
+      messages: [
+        {
+          id: 'user-1',
+          role: 'user',
+          content: '（已附加文件）',
+          timestamp: userTimestampSeconds,
+          _attachedFiles: [
+            { fileName: 'report.xlsx', mimeType: 'application/octet-stream', fileSize: 100, preview: null, filePath: 'C:/staged/report.xlsx' },
+          ],
+        },
+      ],
+      sessionLabels: {},
+      sessionLastActivity: { 'agent:main:main': userTimestampMs },
+      sending: true,
+      activeRunId: 'run-live',
+      streamingText: '',
+      streamingMessage: null,
+      streamingTools: [],
+      pendingFinal: false,
+      lastUserMessageAt: userTimestampMs,
+      pendingToolImages: [],
+      error: null,
+      loading: false,
+      thinkingLevel: null,
+      showThinking: true,
+    });
+
+    // Switch away while the run is still in flight (gateway hasn't echoed the turn yet).
+    useChatStore.getState().switchSession('agent:other:main');
+    await Promise.resolve();
+    // Simulate the other session's (empty) history having replaced the message list,
+    // exactly as loadHistory does once it completes — this is what dropped the
+    // just-sent message before the fix.
+    useChatStore.setState({ messages: [] });
+
+    // Switch back: the optimistic user message + its attachment must be restored.
+    useChatStore.getState().switchSession('agent:main:main');
+
+    const restored = useChatStore.getState();
+    expect(restored.currentSessionKey).toBe('agent:main:main');
+    expect(restored.sending).toBe(true);
+    const user = restored.messages.find((m) => m.id === 'user-1');
+    expect(user).toBeDefined();
+    expect(user?._attachedFiles?.[0]?.fileName).toBe('report.xlsx');
+  });
+
   it('keeps local assistant process messages when history lags behind the live run', async () => {
     gatewayRpcMock.mockReset();
     gatewayRpcMock.mockImplementation((method: string) => {

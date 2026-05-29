@@ -46,6 +46,33 @@ async function readOpenClawJson(): Promise<Record<string, unknown>> {
   return JSON.parse(content) as Record<string, unknown>;
 }
 
+describe('writeOpenClawConfig preserves gateway-owned runtime keys', () => {
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    vi.resetModules();
+    await rm(testHome, { recursive: true, force: true });
+    await rm(testUserData, { recursive: true, force: true });
+  });
+
+  it('keeps gateway.tailscale the gateway wrote when ClawX writes back a stale snapshot', async () => {
+    const { writeOpenClawConfig } = await import('@electron/utils/channel-config');
+    // Gateway wrote tailscale into the config at runtime.
+    await writeOpenClawConfig({ gateway: { mode: 'local', tailscale: { funnel: true } } });
+    // ClawX writes a stale snapshot (e.g. provider-key sync) that lacks tailscale.
+    await writeOpenClawConfig({ gateway: { mode: 'local' }, channels: {} });
+    const onDisk = await readOpenClawJson();
+    expect((onDisk.gateway as Record<string, unknown>).tailscale).toEqual({ funnel: true });
+  });
+
+  it('mirrors disk: drops a stale tailscale from the outgoing config when disk has none', async () => {
+    const { writeOpenClawConfig } = await import('@electron/utils/channel-config');
+    await writeOpenClawConfig({ gateway: { mode: 'local' } });
+    await writeOpenClawConfig({ gateway: { mode: 'local', tailscale: { funnel: true } } });
+    const onDisk = await readOpenClawJson();
+    expect((onDisk.gateway as Record<string, unknown>).tailscale).toBeUndefined();
+  });
+});
+
 describe('channel credential normalization and duplicate checks', () => {
   beforeEach(async () => {
     vi.resetAllMocks();

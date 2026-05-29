@@ -377,6 +377,38 @@ export async function readOpenClawConfig(): Promise<OpenClawConfig> {
     }
 }
 
+// gateway.* keys the gateway owns and writes at runtime; ClawX never manages them.
+// ClawX does full-config read-modify-write, so a stale snapshot would drop/revert these
+// and the gateway force-restarts when gateway.tailscale changes. Mirror the freshest
+// on-disk value right before writing so ClawX never changes them.
+const GATEWAY_OWNED_RUNTIME_KEYS = ['tailscale'] as const;
+
+async function preserveGatewayOwnedRuntimeKeys(config: OpenClawConfig): Promise<void> {
+    if (!(await fileExists(CONFIG_FILE))) return;
+    let diskGateway: Record<string, unknown> | undefined;
+    try {
+        const onDisk = JSON.parse(await readFile(CONFIG_FILE, 'utf-8')) as OpenClawConfig;
+        diskGateway = onDisk.gateway && typeof onDisk.gateway === 'object'
+            ? onDisk.gateway as Record<string, unknown>
+            : undefined;
+    } catch {
+        return; // unreadable/corrupt on-disk config — leave the write untouched
+    }
+    const outGateway = config.gateway && typeof config.gateway === 'object'
+        ? config.gateway as Record<string, unknown>
+        : undefined;
+    for (const key of GATEWAY_OWNED_RUNTIME_KEYS) {
+        if (diskGateway && key in diskGateway) {
+            const target = (config.gateway && typeof config.gateway === 'object'
+                ? config.gateway
+                : (config.gateway = {})) as Record<string, unknown>;
+            target[key] = diskGateway[key];
+        } else if (outGateway && key in outGateway) {
+            delete outGateway[key];
+        }
+    }
+}
+
 export async function writeOpenClawConfig(config: OpenClawConfig): Promise<void> {
     await ensureConfigDir();
 
@@ -388,6 +420,8 @@ export async function writeOpenClawConfig(config: OpenClawConfig): Promise<void>
                 : {};
         commands.restart = true;
         config.commands = commands;
+
+        await preserveGatewayOwnedRuntimeKeys(config);
 
         await writeFile(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf-8');
     } catch (error) {
