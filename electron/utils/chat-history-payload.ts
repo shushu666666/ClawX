@@ -170,7 +170,25 @@ export function trimHistoryPageToPayload(
     hasMore: page.hasMore || payloadTruncated,
   });
 
-  // Iterate from newest to oldest so that when the budget is exceeded,
+  // Fast path: if the full, unmodified page already fits the budget, return it
+  // verbatim. Stripping base64 image data is purely a last resort for oversized
+  // payloads — applying it unconditionally destroyed inline image previews
+  // (the data is gone with no on-disk path to recover from), so normal-sized
+  // chats with a few images would lose their thumbnails on history reload.
+  const fullCursor = page.messages.length > 0 ? buildHistoryCursor(page.messages[0]) : null;
+  const fullPayloadBytes = estimateJsonBytes(buildPayload(page.messages, fullCursor));
+  if (fullPayloadBytes <= budget) {
+    return {
+      messages: page.messages,
+      thinkingLevel: page.thinkingLevel,
+      cursor: fullCursor,
+      hasMore: page.hasMore,
+      payloadBytes: fullPayloadBytes,
+      payloadTruncated: false,
+    };
+  }
+
+  // Oversized: iterate from newest to oldest so that when the budget is exceeded,
   // older messages are dropped rather than newer ones.  Dropped older
   // messages remain reachable via load-more pagination.
   for (let index = page.messages.length - 1; index >= 0; index -= 1) {
