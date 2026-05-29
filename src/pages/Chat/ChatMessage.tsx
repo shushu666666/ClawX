@@ -56,6 +56,7 @@ interface ExtractedImage { url?: string; data?: string; mimeType: string; }
 
 const OPENAI_OAUTH_RUNTIME_PROVIDER = 'openai-codex';
 const GOOGLE_OAUTH_RUNTIME_PROVIDER = 'google-gemini-cli';
+const GATEWAY_INJECTED_MODEL_REF = 'openclaw/gateway-injected';
 const MarkdownRenderer = lazy(() => import('@/components/markdown/MarkdownRenderer').then((module) => ({ default: module.MarkdownRenderer })));
 
 function getRuntimeProviderKey(account: ProviderAccount): string {
@@ -226,19 +227,23 @@ function imageSrc(img: ExtractedImage): string | null {
   return null;
 }
 
+function isInternalGatewayInjectedModelRef(modelRef: string): boolean {
+  return modelRef.trim().toLowerCase() === GATEWAY_INJECTED_MODEL_REF;
+}
+
 function getMessageModelRef(message: RawMessage): string {
   const directModelRef = typeof message.modelRef === 'string' ? message.modelRef.trim() : '';
-  if (directModelRef) {
+  if (directModelRef && !isInternalGatewayInjectedModelRef(directModelRef)) {
     return directModelRef;
   }
 
   const directModel = typeof message.model === 'string' ? message.model.trim() : '';
-  if (directModel.includes('/')) {
+  if (directModel.includes('/') && !isInternalGatewayInjectedModelRef(directModel)) {
     return directModel;
   }
 
   const directProvider = typeof message.provider === 'string' ? message.provider.trim() : '';
-  if (directModel && directProvider) {
+  if (directModel && directProvider && !isInternalGatewayInjectedModelRef(`${directProvider}/${directModel}`)) {
     return `${directProvider}/${directModel}`;
   }
 
@@ -246,21 +251,25 @@ function getMessageModelRef(message: RawMessage): string {
     ? message.details as Record<string, unknown>
     : null;
   const detailModelRef = typeof details?.modelRef === 'string' ? details.modelRef.trim() : '';
-  if (detailModelRef) {
+  if (detailModelRef && !isInternalGatewayInjectedModelRef(detailModelRef)) {
     return detailModelRef;
   }
 
   const detailModel = typeof details?.model === 'string' ? details.model.trim() : '';
-  if (detailModel.includes('/')) {
+  if (detailModel.includes('/') && !isInternalGatewayInjectedModelRef(detailModel)) {
     return detailModel;
   }
 
   const detailProvider = typeof details?.provider === 'string' ? details.provider.trim() : '';
-  if (detailModel && detailProvider) {
+  if (detailModel && detailProvider && !isInternalGatewayInjectedModelRef(`${detailProvider}/${detailModel}`)) {
     return `${detailProvider}/${detailModel}`;
   }
 
   return '';
+}
+
+function stripGatewayReplyToMarker(text: string): string {
+  return text.replace(/^\s*\[\[reply_to:[^\]\r\n]+]]\s*(?:\r?\n)?/, '');
 }
 
 function ChatMessageInner({
@@ -282,7 +291,10 @@ function ChatMessageInner({
   const role = typeof message.role === 'string' ? message.role.toLowerCase() : '';
   const isToolResult = role === 'toolresult' || role === 'tool_result';
   const assistantMessageStyle = FORCED_ASSISTANT_MESSAGE_STYLE;
-  const text = useMemo(() => extractText(message), [message]);
+  const text = useMemo(() => {
+    const extracted = extractText(message);
+    return isUser ? extracted : stripGatewayReplyToMarker(extracted);
+  }, [isUser, message]);
   const hasText = text.trim().length > 0;
   const thinking = useMemo(() => extractThinking(message), [message]);
   const images = useMemo(() => extractImages(message), [message]);

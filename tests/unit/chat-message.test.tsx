@@ -158,6 +158,42 @@ describe('ChatMessage', () => {
     expect(screen.getByTestId('chat-message-model-label')).toHaveTextContent('JD Provider / gpt-5.4');
   });
 
+  it('ignores Gateway injected placeholder model metadata and uses the session model label', () => {
+    const message: RawMessage = {
+      id: 'assistant-model-placeholder-1',
+      role: 'assistant',
+      content: 'Write failed',
+      provider: 'openclaw',
+      model: 'gateway-injected',
+      timestamp: 1712123456,
+      isError: true,
+    };
+
+    renderWithTooltip(<ChatMessage message={message} showThinking={false} />);
+
+    expect(screen.getByTestId('chat-message-model-label')).toHaveTextContent('JD Provider / gpt-5.4');
+    expect(screen.getByTestId('chat-message-model-label')).not.toHaveTextContent('openclaw/gateway-injected');
+  });
+
+  it('hides Gateway reply routing metadata from assistant message text', async () => {
+    const message: RawMessage = {
+      id: 'assistant-gateway-reply-to-1',
+      role: 'assistant',
+      content: '[[reply_to:4994c0fc-2464-4da4-a110-edf48a288468]]\nNo tool call found for function call output with call_id call01.',
+      provider: 'openclaw',
+      model: 'gateway-injected',
+      timestamp: 1712123456,
+      isError: true,
+    };
+
+    renderWithTooltip(<ChatMessage message={message} showThinking={false} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('No tool call found for function call output with call_id call01.')).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/\[\[reply_to:/)).not.toBeInTheDocument();
+  });
+
   it('keeps user message metadata controlled by hover', () => {
     const message: RawMessage = {
       id: 'user-hover-1',
