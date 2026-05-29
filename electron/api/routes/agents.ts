@@ -11,6 +11,7 @@ import {
   removeAgentWorkspaceDirectory,
   resolveAccountIdForAgent,
   updateAgentModel,
+  updateAgentSettings,
   updateAgentStudio,
   updateAgentName,
 } from '../../utils/agent-config';
@@ -288,12 +289,64 @@ export async function handleAgentRoutes(
   }
 
   if (url.pathname.startsWith('/api/agents/') && req.method === 'PUT') {
+    const suffix = url.pathname.slice('/api/agents/'.length);
+    const parts = suffix.split('/').filter(Boolean);
+
+    if (parts.length === 2 && parts[1] === 'settings') {
+      const startedAt = Date.now();
+      try {
+        const body = await parseJsonBody<{
+          name?: string;
+          modelRef?: string | null;
+          setAsDefault?: boolean;
+          studio?: {
+            profileType?: string | null;
+            description?: string | null;
+            objective?: string | null;
+            boundaries?: string | null;
+            outputContract?: string | null;
+            skillIds?: string[];
+            workflowSteps?: string[];
+            workflowNodes?: AgentWorkflowNode[];
+            triggerModes?: string[];
+          };
+        }>(req);
+        const agentId = decodeURIComponent(parts[0]);
+        const snapshot = await updateAgentSettings(agentId, body);
+        if (body.modelRef !== undefined || body.setAsDefault === true) {
+          try {
+            await syncAllProviderAuthToRuntime();
+            await syncAgentModelOverrideToRuntime(agentId);
+          } catch (syncError) {
+            logger.warn('[agents] Failed to sync runtime after updating agent settings:', syncError);
+          }
+        }
+        emitMutationAudit(req, ctx, {
+          startedAt,
+          action: 'agent.update-settings',
+          resourceType: 'agent',
+          resourceId: agentId,
+          result: 'success',
+          changedKeys: Object.keys(body),
+        });
+        sendJson(res, 200, { success: true, ...snapshot });
+      } catch (error) {
+        emitMutationAudit(req, ctx, {
+          startedAt,
+          action: 'agent.update-settings',
+          resourceType: 'agent',
+          result: 'failure',
+          error,
+        });
+        sendJson(res, 500, { success: false, error: String(error) });
+      }
+      return true;
+    }
+
     if (isGatewayTransitioning(ctx)) {
       sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
       return true;
     }
-    const suffix = url.pathname.slice('/api/agents/'.length);
-    const parts = suffix.split('/').filter(Boolean);
 
     if (parts.length === 1) {
       const startedAt = Date.now();

@@ -50,6 +50,25 @@ interface AgentsState {
       triggerModes?: string[];
     }
   ) => Promise<boolean>;
+  updateAgentSettings: (
+    agentId: string,
+    payload: {
+      name?: string;
+      modelRef?: string | null;
+      setAsDefault?: boolean;
+      studio?: {
+        profileType?: AgentProfileType | null;
+        description?: string | null;
+        objective?: string | null;
+        boundaries?: string | null;
+        outputContract?: string | null;
+        skillIds?: string[];
+        workflowSteps?: string[];
+        workflowNodes?: AgentWorkflowNode[];
+        triggerModes?: string[];
+      };
+    }
+  ) => Promise<boolean>;
   deleteAgent: (
     agentId: string,
     options?: {
@@ -221,6 +240,42 @@ export const useAgentsStore = create<AgentsState>((set) => ({
     try {
       const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>(
         `/api/agents/${encodeURIComponent(agentId)}/studio`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }
+      );
+      set(applySnapshot(snapshot));
+      return true;
+    } catch (error) {
+      set({ error: String(error) });
+      throw error;
+    }
+  },
+
+  updateAgentSettings: async (
+    agentId: string,
+    payload: {
+      name?: string;
+      modelRef?: string | null;
+      setAsDefault?: boolean;
+      studio?: {
+        profileType?: AgentProfileType | null;
+        description?: string | null;
+        objective?: string | null;
+        boundaries?: string | null;
+        outputContract?: string | null;
+        skillIds?: string[];
+        workflowSteps?: string[];
+        workflowNodes?: AgentWorkflowNode[];
+        triggerModes?: string[];
+      };
+    },
+  ) => {
+    set({ error: null });
+    try {
+      const snapshot = await hostApiFetch<AgentsSnapshot & { success?: boolean }>(
+        `/api/agents/${encodeURIComponent(agentId)}/settings`,
         {
           method: 'PUT',
           body: JSON.stringify(payload),

@@ -25,6 +25,7 @@ vi.mock('@electron/utils/agent-config', () => ({
   removeAgentWorkspaceDirectory: vi.fn(),
   resolveAccountIdForAgent: vi.fn(),
   updateAgentModel: vi.fn(),
+  updateAgentSettings: vi.fn(),
   updateAgentStudio: vi.fn(),
   updateAgentName: vi.fn(),
 }));
@@ -56,6 +57,7 @@ import {
   prepareAgentModelUpdate,
   removeAgentWorkspaceDirectory,
   updateAgentModel,
+  updateAgentSettings,
   updateAgentStudio,
 } from '@electron/utils/agent-config';
 import {
@@ -444,5 +446,74 @@ describe('handleAgentRoutes model refresh flow', () => {
     expect(updateAgentModel).not.toHaveBeenCalled();
     expect(debouncedReload).not.toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleAgentRoutes aggregate settings flow', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.resetModules();
+  });
+
+  it('saves aggregate agent settings without scheduling a Gateway reload or blocking on Gateway transition', async () => {
+    const { handleAgentRoutes } = await import('@electron/api/routes/agents');
+
+    vi.mocked(parseJsonBody).mockResolvedValue({
+      name: 'Ops Lead',
+      modelRef: 'ark/ark-code-latest',
+      setAsDefault: true,
+      studio: {
+        description: 'Coordinates ops',
+        skillIds: ['triage'],
+      },
+    });
+    vi.mocked(updateAgentSettings).mockResolvedValue({
+      agents: [{ id: 'ops', name: 'Ops Lead', isDefault: true }],
+      defaultAgentId: 'ops',
+      defaultModelRef: null,
+      configuredChannelTypes: [],
+      channelOwners: {},
+      channelAccountOwners: {},
+    } as never);
+    vi.mocked(syncAllProviderAuthToRuntime).mockResolvedValue(undefined);
+    vi.mocked(syncAgentModelOverrideToRuntime).mockResolvedValue(undefined);
+
+    const debouncedReload = vi.fn();
+    const rpc = vi.fn();
+
+    await handleAgentRoutes(
+      { method: 'PUT' } as never,
+      {} as never,
+      new URL('http://localhost/api/agents/ops/settings'),
+      {
+        gatewayManager: {
+          getStatus: () => ({ state: 'restarting' }),
+          rpc,
+          debouncedReload,
+        },
+      } as never,
+    );
+
+    expect(updateAgentSettings).toHaveBeenCalledWith('ops', {
+      name: 'Ops Lead',
+      modelRef: 'ark/ark-code-latest',
+      setAsDefault: true,
+      studio: {
+        description: 'Coordinates ops',
+        skillIds: ['triage'],
+      },
+    });
+    expect(syncAllProviderAuthToRuntime).toHaveBeenCalledTimes(1);
+    expect(syncAgentModelOverrideToRuntime).toHaveBeenCalledWith('ops');
+    expect(debouncedReload).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+    expect(sendJson).toHaveBeenCalledWith(
+      expect.anything(),
+      200,
+      expect.objectContaining({
+        success: true,
+        defaultAgentId: 'ops',
+      }),
+    );
   });
 });

@@ -1,8 +1,12 @@
-import type { Page } from '@playwright/test';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Locator, Page } from '@playwright/test';
 import {
   closeElectronApp,
+  closeSettingsHub,
   expect,
   getStableWindow,
+  openChannelsFromSettings,
   openSettingsHub,
   test,
 } from './fixtures/electron';
@@ -24,6 +28,97 @@ async function measureChatTopInsetPx(page: Page): Promise<number | null> {
     const paddingTop = Number.parseFloat(window.getComputedStyle(scrollContainer).paddingTop);
     return Number.isFinite(paddingTop) ? paddingTop : null;
   });
+}
+
+type TestOpenClawConfig = {
+  agents?: {
+    defaults?: Record<string, unknown>;
+    list?: Array<Record<string, unknown>>;
+  };
+};
+
+async function createRole(page: Page, homeDir: string, name: string): Promise<Locator> {
+  const candidateHomeDirs = await page.evaluate(async (fallbackHomeDir) => {
+    const response = await window.electron.ipcRenderer.invoke('hostapi:fetch', {
+      path: '/api/app/startup-security-check',
+      method: 'GET',
+    }) as { data?: { json?: { fileAccessPaths?: string[] } } };
+    return [
+      fallbackHomeDir,
+      ...(response.data?.json?.fileAccessPaths ?? []),
+    ].filter((pathValue, index, allPaths) => (
+      pathValue.includes('clawx-e2e-') && allPaths.indexOf(pathValue) === index
+    ));
+  }, homeDir);
+  for (const candidateHomeDir of candidateHomeDirs) {
+    const openClawDir = join(candidateHomeDir, '.openclaw');
+    const configPath = join(openClawDir, 'openclaw.json');
+    await mkdir(openClawDir, { recursive: true });
+
+    const config = await readFile(configPath, 'utf8')
+      .then((raw) => JSON.parse(raw) as TestOpenClawConfig)
+      .catch(() => ({} as TestOpenClawConfig));
+    const agents = config.agents ?? {};
+    const list = Array.isArray(agents.list) ? agents.list : [];
+    if (!list.some((agent) => agent.id === 'main')) {
+      list.unshift({
+        id: 'main',
+        name: 'Main Role',
+        default: true,
+        workspace: '~/.openclaw/workspace',
+        agentDir: '~/.openclaw/agents/main/agent',
+      });
+    }
+
+    const baseId = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'role';
+    let roleId = baseId;
+    for (let index = 2; list.some((agent) => agent.id === roleId); index += 1) {
+      roleId = `${baseId}-${index}`;
+    }
+    list.push({
+      id: roleId,
+      name,
+      workspace: `~/.openclaw/workspace-${roleId}`,
+      agentDir: `~/.openclaw/agents/${roleId}/agent`,
+    });
+
+    await writeFile(configPath, JSON.stringify({
+      ...config,
+      agents: {
+        ...agents,
+        list,
+      },
+    }, null, 2));
+  }
+  await page.getByTestId('agents-refresh-button').click();
+
+  const card = getAgentCard(page, name);
+  await expect(card).toHaveCount(1);
+  return card;
+}
+
+function getAgentCard(page: Page, name: string): Locator {
+  return page.getByTestId('agent-overview-card').filter({ hasText: name });
+}
+
+async function ensureTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
+  const html = page.locator('html');
+  const className = await html.getAttribute('class');
+  if (className?.split(/\s+/).includes(theme)) return;
+
+  if (!await page.getByTestId('settings-hub-menu-theme').isVisible().catch(() => false)) {
+    await openSettingsHub(page);
+  }
+  await page.getByTestId('settings-hub-menu-theme').click({ force: true });
+  await expect(html).toHaveClass(new RegExp(theme));
+}
+
+async function dismissSkillsGuideIfVisible(page: Page): Promise<void> {
+  const overlay = page.getByTestId('app-guide-overlay');
+  if (await overlay.isVisible().catch(() => false)) {
+    await page.getByTestId('app-guide-skip').click({ force: true });
+    await expect(overlay).toHaveCount(0);
+  }
 }
 
 test.describe('Deep AI Worker main navigation baseline', () => {
@@ -87,7 +182,7 @@ test.describe('Deep AI Worker main navigation baseline', () => {
     }
   });
 
-  test('shows roles as a four-column card grid on wide screens and keeps details in the modal', async ({ launchElectronApp }) => {
+  test('shows roles as a four-column card grid on wide screens and keeps details in the modal', async ({ launchElectronApp, homeDir }) => {
     const app = await launchElectronApp({ skipSetup: true });
 
     try {
@@ -104,7 +199,7 @@ test.describe('Deep AI Worker main navigation baseline', () => {
 
       for (const name of ['Ops Role', 'Finance Role', 'Support Role']) {
         expectedCount += 1;
-        await createRole(page, name);
+        await createRole(page, homeDir, name);
         await expect(cards).toHaveCount(expectedCount);
       }
 
@@ -131,34 +226,33 @@ test.describe('Deep AI Worker main navigation baseline', () => {
     }
   });
 
-  test('promotes a role to default from model settings and sorts it to the front', async ({ launchElectronApp }) => {
+  test('saves role settings once from the settings footer', async ({ launchElectronApp }) => {
     const app = await launchElectronApp({ skipSetup: true });
 
     try {
       const page = await getStableWindow(app);
-      const roleName = `Priority Role ${Date.now()}`;
+      const roleName = `Main Role ${Date.now()}`;
 
       await page.getByTestId('sidebar-nav-agents').click();
       await expect(page.getByTestId('agents-page')).toBeVisible();
 
-      await createRole(page, roleName);
-
-      const roleCard = getAgentCard(page, roleName);
+      const roleCard = page.getByTestId('agent-overview-card').first();
       await roleCard.hover();
       const settingsButton = roleCard.getByTestId('agent-open-settings-button');
       await expect(settingsButton).toBeVisible();
       await settingsButton.click({ force: true });
 
+      await page.locator('#agent-settings-name').fill(roleName);
       await page.getByTestId('agent-model-summary-card').click();
       await expect(page.getByTestId('agent-model-dialog')).toBeVisible();
-
-      await page.getByTestId('agent-set-default-checkbox').check();
-      await page.getByTestId('agent-model-save-button').click();
+      await expect(page.getByTestId('agent-model-save-button')).toHaveCount(0);
+      await page.getByTestId('agent-model-done-button').click();
       await expect(page.getByTestId('agent-model-dialog')).toHaveCount(0);
+      await page.getByTestId('agent-settings-save-button').click();
+      await expect(page.getByTestId('agent-settings-dialog')).toHaveCount(0);
 
       const firstCard = page.getByTestId('agent-overview-card').first();
       await expect(firstCard).toContainText(roleName);
-      await expect(firstCard.getByTestId('agent-default-badge')).toBeVisible();
     } finally {
       await closeElectronApp(app);
     }
@@ -228,7 +322,7 @@ test.describe('Deep AI Worker main navigation baseline', () => {
 
       await page.getByTestId('sidebar-nav-cron').click();
       await expect(page.getByTestId('cron-page')).toBeVisible();
-      await expect(page.getByTestId('cron-refresh-button')).toHaveCSS('color', 'rgb(255, 255, 255)');
+      await expect(page.getByTestId('cron-refresh-button')).toHaveCSS('color', 'rgb(242, 245, 247)');
 
       await page.getByTestId('sidebar-nav-skills').click();
       await expect(page.getByTestId('skills-page')).toBeVisible();

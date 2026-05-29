@@ -859,7 +859,7 @@ function AgentSettingsModal({
   const { t } = translation;
   const currentLanguage = translation.i18n?.language || 'zh-CN';
   const navigate = useNavigate();
-  const { updateAgent, updateAgentStudio, defaultModelRef, agents } = useAgentsStore();
+  const { updateAgentSettings, defaultModelRef, agents } = useAgentsStore();
   const gatewayRpc = useGatewayStore((state) => state.rpc);
   const switchSession = useChatStore((state) => state.switchSession);
   const loadHistory = useChatStore((state) => state.loadHistory);
@@ -910,10 +910,22 @@ function AgentSettingsModal({
     recentSessions: [],
   });
   const [loadingRuntime, setLoadingRuntime] = useState(false);
-  const [savingName, setSavingName] = useState(false);
-  const [savingStudio, setSavingStudio] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [showModelModal, setShowModelModal] = useState(false);
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
+  const [selectedRuntimeProviderKey, setSelectedRuntimeProviderKey] = useState('');
+  const [modelIdInput, setModelIdInput] = useState('');
+  const [setAsDefaultRole, setSetAsDefaultRole] = useState(agent.isDefault);
+
+  const runtimeProviderOptions = useMemo(
+    () => buildRuntimeProviderOptions(
+      providerAccounts,
+      providerStatuses,
+      providerVendors,
+      providerDefaultAccountId,
+    ),
+    [providerAccounts, providerDefaultAccountId, providerStatuses, providerVendors],
+  );
 
   useEffect(() => {
     setName(safeAgentName);
@@ -938,6 +950,35 @@ function AgentSettingsModal({
     safeSkillIds,
     safeTriggerModes,
     safeWorkflowNodes,
+  ]);
+
+  useEffect(() => {
+    const override = splitModelRef(agent.overrideModelRef);
+    if (override) {
+      setSelectedRuntimeProviderKey(override.providerKey);
+      setModelIdInput(override.modelId);
+      setSetAsDefaultRole(agent.isDefault);
+      return;
+    }
+
+    const effective = splitModelRef(agent.modelRef || defaultModelRef);
+    if (effective) {
+      setSelectedRuntimeProviderKey(effective.providerKey);
+      setModelIdInput(effective.modelId);
+      setSetAsDefaultRole(agent.isDefault);
+      return;
+    }
+
+    setSelectedRuntimeProviderKey(runtimeProviderOptions[0]?.runtimeProviderKey || '');
+    setModelIdInput('');
+    setSetAsDefaultRole(agent.isDefault);
+  }, [
+    agent.id,
+    agent.isDefault,
+    agent.modelRef,
+    agent.overrideModelRef,
+    defaultModelRef,
+    runtimeProviderOptions,
   ]);
 
   useEffect(() => {
@@ -1034,27 +1075,31 @@ function AgentSettingsModal({
     || selectedSkillIds.join('|') !== safeSkillIdsKey
     || normalizedWorkflowSteps.join('|') !== safeWorkflowStepsKey
     || normalizedTriggerModes.join('|') !== safeTriggerModesKey;
+  const selectedProvider = runtimeProviderOptions.find((option) => option.runtimeProviderKey === selectedRuntimeProviderKey) || null;
+  const selectedProviderModelSuggestions = selectedProvider?.suggestedModelIds || [];
+  const trimmedModelId = modelIdInput.trim();
+  const nextModelRef = selectedRuntimeProviderKey && trimmedModelId
+    ? `${selectedRuntimeProviderKey}/${trimmedModelId}`
+    : '';
+  const normalizedDefaultModelRef = (defaultModelRef || '').trim();
+  const isUsingDefaultModelInForm = Boolean(normalizedDefaultModelRef) && nextModelRef === normalizedDefaultModelRef;
+  const currentOverrideModelRef = (agent.overrideModelRef || '').trim();
+  const desiredOverrideModelRef = nextModelRef && nextModelRef !== normalizedDefaultModelRef
+    ? nextModelRef
+    : null;
+  const modelChanged = (desiredOverrideModelRef || '') !== currentOverrideModelRef;
+  const makeDefaultRequested = setAsDefaultRole && !agent.isDefault;
+  const hasPendingModelChanges = modelChanged || makeDefaultRequested;
+  const hasSettingsChanges = hasNameChanges || hasStudioChanges || hasPendingModelChanges;
+  const draftModelRef = nextModelRef || agent.modelRef || defaultModelRef || '';
+  const draftModelDisplay = trimmedModelId || safeModelDisplay;
 
   const handleRequestClose = () => {
-    if (savingName || savingStudio || hasNameChanges || hasStudioChanges) {
+    if (savingSettings || hasSettingsChanges) {
       setShowCloseConfirm(true);
       return;
     }
     onClose();
-  };
-
-  const handleSaveName = async () => {
-    if (!name.trim() || name.trim() === safeAgentName) return;
-    setSavingName(true);
-    try {
-      const updated = await updateAgent(agent.id, name.trim());
-      if (!updated) return;
-      toast.success(t('toast.agentUpdated'));
-    } catch (error) {
-      toast.error(t('toast.agentUpdateFailed', { error: String(error) }));
-    } finally {
-      setSavingName(false);
-    }
   };
 
   const handleToggleSkill = (skill: SkillSnapshot) => {
@@ -1110,27 +1155,52 @@ function AgentSettingsModal({
     });
   };
 
-  const handleSaveStudio = async () => {
-    setSavingStudio(true);
+  const handleSaveSettings = async () => {
+    if (!name.trim()) {
+      toast.error(t('toast.agentNameRequired'));
+      return;
+    }
+    if (modelChanged) {
+      if (!selectedRuntimeProviderKey) {
+        toast.error(t('toast.agentModelProviderRequired'));
+        return;
+      }
+      if (!trimmedModelId) {
+        toast.error(t('toast.agentModelIdRequired'));
+        return;
+      }
+      if (!nextModelRef.includes('/')) {
+        toast.error(t('toast.agentModelInvalid'));
+        return;
+      }
+    }
+    if (!hasSettingsChanges) return;
+
+    setSavingSettings(true);
     try {
-      const updated = await updateAgentStudio(agent.id, {
-        description: description.trim() || null,
-        profileType,
-        objective: objective.trim() || null,
-        boundaries: boundaries.trim() || null,
-        outputContract: outputContract.trim() || null,
-        skillIds: selectedSkillIds,
-        workflowSteps: normalizedWorkflowSteps,
-        workflowNodes: normalizedWorkflowNodes,
-        triggerModes: normalizedTriggerModes,
+      const updated = await updateAgentSettings(agent.id, {
+        name: name.trim(),
+        ...(modelChanged ? { modelRef: desiredOverrideModelRef } : {}),
+        ...(makeDefaultRequested ? { setAsDefault: true } : {}),
+        studio: {
+          description: description.trim() || null,
+          profileType,
+          objective: objective.trim() || null,
+          boundaries: boundaries.trim() || null,
+          outputContract: outputContract.trim() || null,
+          skillIds: selectedSkillIds,
+          workflowSteps: normalizedWorkflowSteps,
+          workflowNodes: normalizedWorkflowNodes,
+          triggerModes: normalizedTriggerModes,
+        },
       });
       if (!updated) return;
-      toast.success(t('toast.agentStudioUpdated'));
+      toast.success(t('toast.agentSettingsUpdated'));
       onClose();
     } catch (error) {
-      toast.error(t('toast.agentStudioUpdateFailed', { error: String(error) }));
+      toast.error(t('toast.agentSettingsUpdateFailed', { error: String(error) }));
     } finally {
-      setSavingStudio(false);
+      setSavingSettings(false);
     }
   };
 
@@ -1151,15 +1221,6 @@ function AgentSettingsModal({
     .map((skillId) => skills.find((skill) => skill.id === skillId))
     .filter(Boolean) as SkillSnapshot[];
   const assignableSkills = useMemo(() => skills.filter(isAssignableAgentSkill), [skills]);
-  const runtimeProviderOptions = useMemo(
-    () => buildRuntimeProviderOptions(
-      providerAccounts,
-      providerStatuses,
-      providerVendors,
-      providerDefaultAccountId,
-    ),
-    [providerAccounts, providerDefaultAccountId, providerStatuses, providerVendors],
-  );
   const visibleSkills = useMemo(() => {
     const sourceSkills = assignableSkills;
     const skillById = new Map(sourceSkills.map((skill) => [skill.id, skill]));
@@ -1395,22 +1456,12 @@ function AgentSettingsModal({
             <div className="min-w-0 space-y-6">
               <div className="space-y-2.5">
                 <Label htmlFor="agent-settings-name" className={labelClasses}>{t('settingsDialog.nameLabel')}</Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="agent-settings-name"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    className={inputClasses}
-                  />
-                  <Button
-                    variant="outline"
-                    onClick={() => void handleSaveName()}
-                    disabled={savingName || !name.trim() || name.trim() === safeAgentName}
-                    className="h-[44px] text-[13px] font-medium rounded-xl px-4 border-black/10 dark:border-white/10 bg-background dark:bg-muted hover:bg-black/5 dark:hover:bg-white/5 shadow-none text-foreground/80 hover:text-foreground"
-                  >
-                    {savingName ? <RefreshCw className="h-4 w-4 animate-spin" /> : t('common:actions.save')}
-                  </Button>
-                </div>
+                <Input
+                  id="agent-settings-name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  className={inputClasses}
+                />
               </div>
 
               <Tabs defaultValue="overview" className="space-y-4">
@@ -1440,11 +1491,11 @@ function AgentSettingsModal({
                         {t('settingsDialog.modelLabel')}
                       </p>
                       <p className="text-[13.5px] text-foreground">
-                        {safeModelDisplay}
-                        {agent.inheritedModel ? ` (${t('inherited')})` : ''}
+                        {draftModelDisplay}
+                        {!modelChanged && agent.inheritedModel ? ` (${t('inherited')})` : ''}
                       </p>
                       <p className="font-mono text-[12px] text-foreground/70 break-all">
-                        {agent.modelRef || defaultModelRef || '-'}
+                        {draftModelRef || '-'}
                       </p>
                     </button>
                   </div>
@@ -2089,8 +2140,8 @@ function AgentSettingsModal({
                 <div className="mt-4 space-y-4">
                   <div>
                     <p className="text-[12px] text-muted-foreground">{t('settingsDialog.modelLabel')}</p>
-                    <p className="mt-1 text-[14px] font-semibold text-foreground">{safeModelDisplay}</p>
-                    <p className="mt-1 font-mono text-[12px] text-foreground/60 break-all">{agent.modelRef || defaultModelRef || '-'}</p>
+                    <p className="mt-1 text-[14px] font-semibold text-foreground">{draftModelDisplay}</p>
+                    <p className="mt-1 font-mono text-[12px] text-foreground/60 break-all">{draftModelRef || '-'}</p>
                   </div>
                   <div>
                     <p className="text-[12px] text-muted-foreground">{t('settingsDialog.profileTypeLabel')}</p>
@@ -2118,15 +2169,20 @@ function AgentSettingsModal({
         <CardFooter className="shrink-0 border-t border-black/5 dark:border-white/10 bg-background/95 dark:bg-card/95 backdrop-blur px-6 py-4">
           <div className="flex w-full items-center justify-between gap-3">
             <p className="text-[13px] text-foreground/60">
-              {hasStudioChanges ? t('settingsDialog.pendingStudioChanges') : t('settingsDialog.studioSavedHint')}
+              {hasSettingsChanges ? t('settingsDialog.pendingChanges') : t('settingsDialog.savedHint')}
             </p>
             <div className="flex items-center gap-2">
-              <Button variant="outline" onClick={() => setShowModelModal(true)} className="rounded-full">
-                {t('settingsDialog.saveModelOverride')}
+              <Button variant="outline" onClick={handleRequestClose} className="rounded-full">
+                {t('common:actions.cancel')}
               </Button>
-              <Button onClick={() => void handleSaveStudio()} disabled={savingStudio || !hasStudioChanges} className="rounded-full">
-                {savingStudio ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
-                {t('settingsDialog.saveStudio')}
+              <Button
+                data-testid="agent-settings-save-button"
+                onClick={() => void handleSaveSettings()}
+                disabled={savingSettings || !hasSettingsChanges || !name.trim() || (modelChanged && (!selectedRuntimeProviderKey || !trimmedModelId))}
+                className="rounded-full"
+              >
+                {savingSettings ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
+                {t('common:actions.save')}
               </Button>
             </div>
           </div>
@@ -2135,6 +2191,20 @@ function AgentSettingsModal({
       {showModelModal && (
         <AgentModelModal
           agent={agent}
+          defaultModelRef={defaultModelRef}
+          runtimeProviderOptions={runtimeProviderOptions}
+          selectedRuntimeProviderKey={selectedRuntimeProviderKey}
+          modelIdInput={modelIdInput}
+          setAsDefaultRole={setAsDefaultRole}
+          selectedProvider={selectedProvider}
+          selectedProviderModelSuggestions={selectedProviderModelSuggestions}
+          trimmedModelId={trimmedModelId}
+          nextModelRef={nextModelRef}
+          normalizedDefaultModelRef={normalizedDefaultModelRef}
+          isUsingDefaultModelInForm={isUsingDefaultModelInForm}
+          onSelectedRuntimeProviderKeyChange={setSelectedRuntimeProviderKey}
+          onModelIdInputChange={setModelIdInput}
+          onSetAsDefaultRoleChange={setSetAsDefaultRole}
           onClose={() => setShowModelModal(false)}
         />
       )}
@@ -2143,7 +2213,8 @@ function AgentSettingsModal({
         title={t('settingsDialog.unsavedChangesTitle')}
         message={t('settingsDialog.unsavedChangesMessage')}
         confirmLabel={t('settingsDialog.closeWithoutSaving')}
-        cancelLabel={t('common:actions.cancel')}
+        cancelLabel={t('settingsDialog.continueEditing')}
+        variant="destructive"
         onConfirm={() => {
           setShowCloseConfirm(false);
           setName(safeAgentName);
@@ -2162,119 +2233,50 @@ function AgentSettingsModal({
 
 function AgentModelModal({
   agent,
+  defaultModelRef,
+  runtimeProviderOptions,
+  selectedRuntimeProviderKey,
+  modelIdInput,
+  setAsDefaultRole,
+  selectedProvider,
+  selectedProviderModelSuggestions,
+  trimmedModelId,
+  nextModelRef,
+  normalizedDefaultModelRef,
+  isUsingDefaultModelInForm,
+  onSelectedRuntimeProviderKeyChange,
+  onModelIdInputChange,
+  onSetAsDefaultRoleChange,
   onClose,
 }: {
   agent: AgentSummary;
+  defaultModelRef: string | null | undefined;
+  runtimeProviderOptions: RuntimeProviderOption[];
+  selectedRuntimeProviderKey: string;
+  modelIdInput: string;
+  setAsDefaultRole: boolean;
+  selectedProvider: RuntimeProviderOption | null;
+  selectedProviderModelSuggestions: string[];
+  trimmedModelId: string;
+  nextModelRef: string;
+  normalizedDefaultModelRef: string;
+  isUsingDefaultModelInForm: boolean;
+  onSelectedRuntimeProviderKeyChange: (providerKey: string) => void;
+  onModelIdInputChange: (modelId: string) => void;
+  onSetAsDefaultRoleChange: (value: boolean) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation('agents');
-  const providerAccounts = useProviderStore((state) => state.accounts);
-  const providerStatuses = useProviderStore((state) => state.statuses);
-  const providerVendors = useProviderStore((state) => state.vendors);
-  const providerDefaultAccountId = useProviderStore((state) => state.defaultAccountId);
-  const { updateAgentModel, defaultModelRef } = useAgentsStore();
-  const [selectedRuntimeProviderKey, setSelectedRuntimeProviderKey] = useState('');
-  const [modelIdInput, setModelIdInput] = useState('');
-  const [setAsDefaultRole, setSetAsDefaultRole] = useState(agent.isDefault);
-  const [savingModel, setSavingModel] = useState(false);
-  const [showCloseConfirm, setShowCloseConfirm] = useState(false);
-
-  const runtimeProviderOptions = useMemo(
-    () => buildRuntimeProviderOptions(
-      providerAccounts,
-      providerStatuses,
-      providerVendors,
-      providerDefaultAccountId,
-    ),
-    [providerAccounts, providerDefaultAccountId, providerStatuses, providerVendors],
-  );
-
-  useEffect(() => {
-    const override = splitModelRef(agent.overrideModelRef);
-    if (override) {
-      setSelectedRuntimeProviderKey(override.providerKey);
-      setModelIdInput(override.modelId);
-      return;
-    }
-
-    const effective = splitModelRef(agent.modelRef || defaultModelRef);
-    if (effective) {
-      setSelectedRuntimeProviderKey(effective.providerKey);
-      setModelIdInput(effective.modelId);
-      return;
-    }
-
-    setSelectedRuntimeProviderKey(runtimeProviderOptions[0]?.runtimeProviderKey || '');
-    setModelIdInput('');
-  }, [agent.modelRef, agent.overrideModelRef, defaultModelRef, runtimeProviderOptions]);
-
-  useEffect(() => {
-    setSetAsDefaultRole(agent.isDefault);
-  }, [agent.id, agent.isDefault]);
-
-  const selectedProvider = runtimeProviderOptions.find((option) => option.runtimeProviderKey === selectedRuntimeProviderKey) || null;
-  const selectedProviderModelSuggestions = selectedProvider?.suggestedModelIds || [];
-  const trimmedModelId = modelIdInput.trim();
-  const nextModelRef = selectedRuntimeProviderKey && trimmedModelId
-    ? `${selectedRuntimeProviderKey}/${trimmedModelId}`
-    : '';
-  const normalizedDefaultModelRef = (defaultModelRef || '').trim();
-  const isUsingDefaultModelInForm = Boolean(normalizedDefaultModelRef) && nextModelRef === normalizedDefaultModelRef;
-  const currentOverrideModelRef = (agent.overrideModelRef || '').trim();
-  const desiredOverrideModelRef = nextModelRef && nextModelRef !== normalizedDefaultModelRef
-    ? nextModelRef
-    : null;
-  const modelChanged = (desiredOverrideModelRef || '') !== currentOverrideModelRef;
-  const makeDefaultRequested = setAsDefaultRole && !agent.isDefault;
-  const hasPendingModelChanges = modelChanged || makeDefaultRequested;
-
-  const handleRequestClose = () => {
-    if (savingModel || hasPendingModelChanges) {
-      setShowCloseConfirm(true);
-      return;
-    }
-    onClose();
-  };
-
-  const handleSaveModel = async () => {
-    if (modelChanged) {
-      if (!selectedRuntimeProviderKey) {
-        toast.error(t('toast.agentModelProviderRequired'));
-        return;
-      }
-      if (!trimmedModelId) {
-        toast.error(t('toast.agentModelIdRequired'));
-        return;
-      }
-      if (!nextModelRef.includes('/')) {
-        toast.error(t('toast.agentModelInvalid'));
-        return;
-      }
-    }
-    if (!hasPendingModelChanges) return;
-
-    setSavingModel(true);
-    try {
-      const updated = await updateAgentModel(agent.id, desiredOverrideModelRef, { setAsDefault: makeDefaultRequested });
-      if (!updated) return;
-      toast.success(t('toast.agentModelSettingsUpdated'));
-      onClose();
-    } catch (error) {
-      toast.error(t('toast.agentModelSettingsUpdateFailed', { error: String(error) }));
-    } finally {
-      setSavingModel(false);
-    }
-  };
 
   const handleUseDefaultModel = () => {
     const parsedDefault = splitModelRef(normalizedDefaultModelRef);
     if (!parsedDefault) {
-      setSelectedRuntimeProviderKey('');
-      setModelIdInput('');
+      onSelectedRuntimeProviderKeyChange('');
+      onModelIdInputChange('');
       return;
     }
-    setSelectedRuntimeProviderKey(parsedDefault.providerKey);
-    setModelIdInput(parsedDefault.modelId);
+    onSelectedRuntimeProviderKeyChange(parsedDefault.providerKey);
+    onModelIdInputChange(parsedDefault.modelId);
   };
 
   return (
@@ -2292,7 +2294,7 @@ function AgentModelModal({
           <Button
             variant="ghost"
             size="icon"
-            onClick={handleRequestClose}
+            onClick={onClose}
             className="rounded-full h-8 w-8 -mr-2 -mt-2 text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5"
           >
             <X className="h-4 w-4" />
@@ -2306,9 +2308,9 @@ function AgentModelModal({
               value={selectedRuntimeProviderKey}
               onChange={(event) => {
                 const nextProvider = event.target.value;
-                setSelectedRuntimeProviderKey(nextProvider);
+                onSelectedRuntimeProviderKeyChange(nextProvider);
                 const option = runtimeProviderOptions.find((candidate) => candidate.runtimeProviderKey === nextProvider);
-                setModelIdInput(option?.configuredModelId || option?.suggestedModelIds[0] || '');
+                onModelIdInputChange(option?.configuredModelId || option?.suggestedModelIds[0] || '');
               }}
               className={selectClasses}
               style={selectIconStyle}
@@ -2326,7 +2328,7 @@ function AgentModelModal({
             <Input
               id="agent-model-id"
               value={modelIdInput}
-              onChange={(event) => setModelIdInput(event.target.value)}
+              onChange={(event) => onModelIdInputChange(event.target.value)}
               placeholder={selectedProvider?.modelIdPlaceholder || selectedProvider?.configuredModelId || t('settingsDialog.modelIdPlaceholder')}
               className={inputClasses}
             />
@@ -2339,7 +2341,7 @@ function AgentModelModal({
                   <button
                     key={modelId}
                     type="button"
-                    onClick={() => setModelIdInput(modelId)}
+                    onClick={() => onModelIdInputChange(modelId)}
                     className={cn(
                       'rounded-full border px-3 py-1.5 text-[12px] transition-colors',
                       trimmedModelId === modelId
@@ -2375,7 +2377,7 @@ function AgentModelModal({
                 type="checkbox"
                 checked={setAsDefaultRole}
                 disabled={agent.isDefault}
-                onChange={(event) => setSetAsDefaultRole(event.target.checked)}
+                onChange={(event) => onSetAsDefaultRoleChange(event.target.checked)}
                 className="h-4 w-4 rounded border-black/15 text-primary focus:ring-primary/30 disabled:cursor-not-allowed"
               />
               <span>{t('settingsDialog.setAsDefaultRole')}</span>
@@ -2384,46 +2386,23 @@ function AgentModelModal({
               <Button
                 variant="outline"
                 onClick={handleUseDefaultModel}
-                disabled={savingModel || !normalizedDefaultModelRef || isUsingDefaultModelInForm}
+                disabled={!normalizedDefaultModelRef || isUsingDefaultModelInForm}
                 className="h-9 text-[13px] font-medium rounded-full px-4 border-black/10 dark:border-white/10 bg-transparent hover:bg-black/5 dark:hover:bg-white/5 shadow-none text-foreground/80 hover:text-foreground"
               >
                 {t('settingsDialog.useDefaultModel')}
               </Button>
               <Button
+                data-testid="agent-model-done-button"
                 variant="outline"
-                onClick={handleRequestClose}
+                onClick={onClose}
                 className="h-9 text-[13px] font-medium rounded-full px-4 border-black/10 dark:border-white/10 bg-transparent hover:bg-black/5 dark:hover:bg-white/5 shadow-none text-foreground/80 hover:text-foreground"
               >
-                {t('common:actions.cancel')}
-              </Button>
-              <Button
-                data-testid="agent-model-save-button"
-                onClick={() => void handleSaveModel()}
-                disabled={savingModel || !hasPendingModelChanges || (modelChanged && (!selectedRuntimeProviderKey || !trimmedModelId))}
-                className="h-9 text-[13px] font-medium rounded-full px-4 shadow-none"
-              >
-                {savingModel ? (
-                  <RefreshCw className="h-4 w-4 animate-spin" />
-                ) : (
-                  t('common:actions.save')
-                )}
+                {t('settingsDialog.doneEditing')}
               </Button>
             </div>
           </div>
         </CardContent>
       </Card>
-      <ConfirmDialog
-        open={showCloseConfirm}
-        title={t('settingsDialog.unsavedChangesTitle')}
-        message={t('settingsDialog.unsavedChangesMessage')}
-        confirmLabel={t('settingsDialog.closeWithoutSaving')}
-        cancelLabel={t('common:actions.cancel')}
-        onConfirm={() => {
-          setShowCloseConfirm(false);
-          onClose();
-        }}
-        onCancel={() => setShowCloseConfirm(false)}
-      />
     </div>
   );
 }

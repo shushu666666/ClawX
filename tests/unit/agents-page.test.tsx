@@ -10,6 +10,7 @@ const fetchAgentsMock = vi.fn();
 const updateAgentMock = vi.fn();
 const updateAgentModelMock = vi.fn();
 const updateAgentStudioMock = vi.fn();
+const updateAgentSettingsMock = vi.fn();
 const deleteAgentMock = vi.fn();
 const refreshProviderSnapshotMock = vi.fn();
 const fetchSkillsMock = vi.fn();
@@ -62,6 +63,7 @@ vi.mock('@/stores/agents', () => ({
     updateAgent: typeof updateAgentMock;
     updateAgentModel: typeof updateAgentModelMock;
     updateAgentStudio: typeof updateAgentStudioMock;
+    updateAgentSettings: typeof updateAgentSettingsMock;
     createAgent: ReturnType<typeof vi.fn>;
     deleteAgent: typeof deleteAgentMock;
   }) => unknown) => {
@@ -71,6 +73,7 @@ vi.mock('@/stores/agents', () => ({
       updateAgent: updateAgentMock,
       updateAgentModel: updateAgentModelMock,
       updateAgentStudio: updateAgentStudioMock,
+      updateAgentSettings: updateAgentSettingsMock,
       createAgent: vi.fn(),
       deleteAgent: deleteAgentMock,
     };
@@ -141,6 +144,7 @@ describe('Agents page status refresh', () => {
     updateAgentMock.mockResolvedValue(undefined);
     updateAgentModelMock.mockResolvedValue(undefined);
     updateAgentStudioMock.mockResolvedValue(undefined);
+    updateAgentSettingsMock.mockResolvedValue(undefined);
     deleteAgentMock.mockResolvedValue(undefined);
     refreshProviderSnapshotMock.mockResolvedValue(undefined);
     fetchSkillsMock.mockResolvedValue(undefined);
@@ -242,17 +246,22 @@ describe('Agents page status refresh', () => {
     });
 
     fireEvent.click(screen.getByTitle('settings'));
+    const settingsDialog = await screen.findByTestId('agent-settings-dialog');
+    expect(within(settingsDialog).queryByRole('button', { name: 'settingsDialog.saveStudio' })).not.toBeInTheDocument();
+    expect(within(settingsDialog).queryByRole('button', { name: 'settingsDialog.saveModelOverride' })).not.toBeInTheDocument();
+    expect(within(settingsDialog).getAllByRole('button', { name: 'common:actions.save' })).toHaveLength(1);
+
     fireEvent.click(screen.getByTestId('agent-model-summary-card'));
 
     const useDefaultButton = await screen.findByRole('button', { name: 'settingsDialog.useDefaultModel' });
     const modelIdInput = screen.getByLabelText('settingsDialog.modelIdLabel');
-    const saveButton = screen.getAllByRole('button', { name: 'common:actions.save' }).at(-1);
 
     expect(useDefaultButton).toBeDisabled();
+    expect(screen.queryByTestId('agent-model-save-button')).not.toBeInTheDocument();
 
     fireEvent.change(modelIdInput, { target: { value: 'anthropic/claude-sonnet-4.5' } });
     expect(useDefaultButton).toBeEnabled();
-    expect(saveButton).toBeEnabled();
+    expect(screen.getByTestId('agent-settings-save-button')).toBeEnabled();
 
     fireEvent.click(useDefaultButton);
 
@@ -341,7 +350,7 @@ describe('Agents page status refresh', () => {
         version: '1.0.0',
       },
     ];
-    updateAgentStudioMock.mockResolvedValueOnce({ agents: agentsState.agents });
+    updateAgentSettingsMock.mockResolvedValueOnce({ agents: agentsState.agents });
 
     render(<Agents />);
 
@@ -374,13 +383,16 @@ describe('Agents page status refresh', () => {
     expect(within(disabledUnassignedCard).getByRole('switch')).toBeDisabled();
 
     fireEvent.click(within(disabledAssignedCard).getByRole('switch'));
-    fireEvent.click(screen.getByRole('button', { name: 'settingsDialog.saveStudio' }));
+    fireEvent.click(screen.getByTestId('agent-settings-save-button'));
 
     await waitFor(() => {
-      expect(updateAgentStudioMock).toHaveBeenCalledWith('main', expect.objectContaining({
-        skillIds: [],
+      expect(updateAgentSettingsMock).toHaveBeenCalledWith('main', expect.objectContaining({
+        studio: expect.objectContaining({
+          skillIds: [],
+        }),
       }));
     });
+    expect(updateAgentStudioMock).not.toHaveBeenCalled();
 
     await waitFor(() => {
       expect(screen.queryByTestId('agent-settings-dialog')).not.toBeInTheDocument();

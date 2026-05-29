@@ -228,6 +228,123 @@ describe('agent config lifecycle', () => {
     expect(snapshot.agents.find((agent) => agent.id === 'main')?.isDefault).toBe(false);
   });
 
+  it('updates agent name, model, default role, and studio metadata in one save', async () => {
+    await writeOpenClawJson({
+      agents: {
+        defaults: {
+          model: {
+            primary: 'moonshot/kimi-k2.5',
+          },
+        },
+        list: [
+          {
+            id: 'main',
+            name: 'Main',
+            default: true,
+            workspace: '~/.openclaw/workspace',
+            agentDir: '~/.openclaw/agents/main/agent',
+          },
+          {
+            id: 'ops',
+            name: 'Ops',
+            workspace: '~/.openclaw/workspace-ops',
+            agentDir: '~/.openclaw/agents/ops/agent',
+          },
+        ],
+      },
+    });
+
+    const { listAgentsSnapshot, updateAgentSettings } = await import('@electron/utils/agent-config');
+
+    const snapshot = await updateAgentSettings('ops', {
+      name: 'Ops Lead',
+      modelRef: 'ark/ark-code-latest',
+      setAsDefault: true,
+      studio: {
+        profileType: 'coordinator',
+        description: '协调运营响应',
+        objective: '把渠道消息分发给合适的处理流程',
+        boundaries: '缺少上下文时先澄清',
+        outputContract: '输出处理结果和下一步建议',
+        skillIds: ['triage'],
+        triggerModes: ['manual', 'channel'],
+        workflowNodes: [
+          { id: 'step-1', type: 'instruction', title: '判断优先级', inputSpec: 'message', outputSpec: 'priority' },
+        ],
+      },
+    });
+
+    const config = await readOpenClawJson();
+    const list = ((config.agents as { list: Array<{ id: string; name?: string; default?: boolean; model?: { primary?: string }; studio?: unknown }> }).list);
+    const main = list.find((agent) => agent.id === 'main');
+    const ops = list.find((agent) => agent.id === 'ops');
+
+    expect(main?.default).toBeUndefined();
+    expect(ops).toMatchObject({
+      name: 'Ops Lead',
+      default: true,
+      model: {
+        primary: 'ark/ark-code-latest',
+      },
+    });
+    expect(ops?.studio).toBeUndefined();
+
+    const studioMetadata = await readAgentStudioJson();
+    expect(studioMetadata).toMatchObject({
+      agents: {
+        ops: {
+          profileType: 'coordinator',
+          description: '协调运营响应',
+          skillIds: ['triage'],
+          triggerModes: ['manual', 'channel'],
+        },
+      },
+    });
+
+    expect(snapshot.defaultAgentId).toBe('ops');
+    expect(snapshot.agents.find((agent) => agent.id === 'ops')).toMatchObject({
+      name: 'Ops Lead',
+      isDefault: true,
+      modelRef: 'ark/ark-code-latest',
+      description: '协调运营响应',
+    });
+    await expect(listAgentsSnapshot()).resolves.toMatchObject({
+      defaultAgentId: 'ops',
+    });
+  });
+
+  it('clears agent model override in aggregate settings saves', async () => {
+    await writeOpenClawJson({
+      agents: {
+        defaults: {
+          model: {
+            primary: 'moonshot/kimi-k2.5',
+          },
+        },
+        list: [
+          { id: 'main', name: 'Main', default: true },
+          { id: 'ops', name: 'Ops', model: { primary: 'ark/ark-code-latest' } },
+        ],
+      },
+    });
+
+    const { updateAgentSettings } = await import('@electron/utils/agent-config');
+
+    const snapshot = await updateAgentSettings('ops', {
+      modelRef: null,
+    });
+
+    const config = await readOpenClawJson();
+    const ops = ((config.agents as { list: Array<{ id: string; model?: unknown }> }).list)
+      .find((agent) => agent.id === 'ops');
+    expect(ops?.model).toBeUndefined();
+    expect(snapshot.agents.find((agent) => agent.id === 'ops')).toMatchObject({
+      modelRef: 'moonshot/kimi-k2.5',
+      overrideModelRef: null,
+      inheritedModel: true,
+    });
+  });
+
   it('preserves per-agent model overrides even when the openclaw provider catalog is incomplete', async () => {
     await writeOpenClawJson({
       models: {

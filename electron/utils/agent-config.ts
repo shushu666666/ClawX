@@ -192,6 +192,13 @@ interface AgentStudioUpdates {
   triggerModes?: string[];
 }
 
+interface AgentSettingsUpdates {
+  name?: string;
+  modelRef?: string | null;
+  setAsDefault?: boolean;
+  studio?: AgentStudioUpdates;
+}
+
 function getAgentStudioMetadataPath(): string {
   return join(getDataDir(), AGENT_STUDIO_METADATA_FILE);
 }
@@ -1315,6 +1322,96 @@ export async function updateAgentModel(
   });
 }
 
+function applyAgentStudioUpdates(
+  currentStudio: AgentStudioConfig,
+  updates: AgentStudioUpdates,
+): AgentStudioConfig {
+  const nextStudio: AgentStudioConfig = {
+    ...currentStudio,
+    ...(updates.profileType !== undefined ? { profileType: normalizeProfileType(updates.profileType) || undefined } : {}),
+    ...(updates.description !== undefined
+      ? (updates.description?.trim() ? { description: updates.description.trim() } : { description: undefined })
+      : {}),
+    ...(updates.objective !== undefined
+      ? (updates.objective?.trim() ? { objective: updates.objective.trim() } : { objective: undefined })
+      : {}),
+    ...(updates.boundaries !== undefined
+      ? (updates.boundaries?.trim() ? { boundaries: updates.boundaries.trim() } : { boundaries: undefined })
+      : {}),
+    ...(updates.outputContract !== undefined
+      ? (updates.outputContract?.trim() ? { outputContract: updates.outputContract.trim() } : { outputContract: undefined })
+      : {}),
+    ...(updates.skillIds !== undefined ? { skillIds: normalizeStringList(updates.skillIds) } : {}),
+    ...(updates.workflowSteps !== undefined ? { workflowSteps: normalizeStringList(updates.workflowSteps) } : {}),
+    ...(updates.workflowNodes !== undefined ? {
+      workflowNodes: normalizeWorkflowNodes(updates.workflowNodes),
+      workflowSteps: normalizeWorkflowNodes(updates.workflowNodes).map(summarizeWorkflowNode),
+    } : {}),
+    ...(updates.triggerModes !== undefined ? { triggerModes: normalizeStringList(updates.triggerModes) } : {}),
+  };
+  return normalizeAgentStudio(nextStudio);
+}
+
+export async function updateAgentSettings(
+  agentId: string,
+  updates: AgentSettingsUpdates,
+): Promise<AgentsSnapshot> {
+  return withConfigLock(async () => {
+    const config = await readOpenClawConfig() as AgentConfigDocument;
+    const resolvedState = await resolveAgentStudioState(config);
+    const studioByAgentId = resolvedState.studioByAgentId;
+    const { agentsConfig, entries } = normalizeAgentsConfig(config);
+    const index = entries.findIndex((entry) => entry.id === agentId);
+    if (index === -1) {
+      throw new Error(`Agent "${agentId}" not found`);
+    }
+
+    const nextEntry: AgentListEntry = { ...entries[index] };
+    if (updates.name !== undefined) {
+      nextEntry.name = normalizeAgentName(updates.name);
+    }
+
+    if (updates.modelRef !== undefined) {
+      const normalizedModelRef = typeof updates.modelRef === 'string' ? updates.modelRef.trim() : '';
+      if (!normalizedModelRef) {
+        delete nextEntry.model;
+      } else {
+        if (!isValidModelRef(normalizedModelRef)) {
+          throw new Error('modelRef must be in "provider/model" format');
+        }
+        nextEntry.model = { primary: normalizedModelRef };
+      }
+    }
+
+    entries[index] = nextEntry;
+    config.agents = {
+      ...agentsConfig,
+      list: updates.setAsDefault ? applyDefaultAgentSelection(entries, agentId) : entries,
+    };
+
+    if (updates.studio !== undefined) {
+      const currentStudio = normalizeAgentStudio(studioByAgentId[agentId]);
+      const normalizedStudio = applyAgentStudioUpdates(currentStudio, updates.studio);
+      if (Object.keys(normalizedStudio).length === 0) {
+        delete studioByAgentId[agentId];
+      } else {
+        studioByAgentId[agentId] = normalizedStudio;
+      }
+    }
+
+    await writeOpenClawConfig(config);
+    if (updates.studio !== undefined || resolvedState.changed) {
+      await writeAgentStudioMetadata(studioByAgentId);
+    }
+    await syncAgentWorkspaceStudioContextFromConfig(config, agentId);
+    logger.info('Updated agent settings', {
+      agentId,
+      changedKeys: Object.keys(updates),
+    });
+    return buildSnapshotFromConfig(config);
+  });
+}
+
 export async function updateAgentStudio(agentId: string, updates: AgentStudioUpdates): Promise<AgentsSnapshot> {
   return withConfigLock(async () => {
     const config = await readOpenClawConfig() as AgentConfigDocument;
@@ -1328,31 +1425,7 @@ export async function updateAgentStudio(agentId: string, updates: AgentStudioUpd
 
     const nextEntry: AgentListEntry = { ...entries[index] };
     const currentStudio = normalizeAgentStudio(studioByAgentId[agentId]);
-    const nextStudio: AgentStudioConfig = {
-      ...currentStudio,
-      ...(updates.profileType !== undefined ? { profileType: normalizeProfileType(updates.profileType) || undefined } : {}),
-      ...(updates.description !== undefined
-        ? (updates.description?.trim() ? { description: updates.description.trim() } : { description: undefined })
-        : {}),
-      ...(updates.objective !== undefined
-        ? (updates.objective?.trim() ? { objective: updates.objective.trim() } : { objective: undefined })
-        : {}),
-      ...(updates.boundaries !== undefined
-        ? (updates.boundaries?.trim() ? { boundaries: updates.boundaries.trim() } : { boundaries: undefined })
-        : {}),
-      ...(updates.outputContract !== undefined
-        ? (updates.outputContract?.trim() ? { outputContract: updates.outputContract.trim() } : { outputContract: undefined })
-        : {}),
-      ...(updates.skillIds !== undefined ? { skillIds: normalizeStringList(updates.skillIds) } : {}),
-      ...(updates.workflowSteps !== undefined ? { workflowSteps: normalizeStringList(updates.workflowSteps) } : {}),
-      ...(updates.workflowNodes !== undefined ? {
-        workflowNodes: normalizeWorkflowNodes(updates.workflowNodes),
-        workflowSteps: normalizeWorkflowNodes(updates.workflowNodes).map(summarizeWorkflowNode),
-      } : {}),
-      ...(updates.triggerModes !== undefined ? { triggerModes: normalizeStringList(updates.triggerModes) } : {}),
-    };
-
-    const normalizedStudio = normalizeAgentStudio(nextStudio);
+    const normalizedStudio = applyAgentStudioUpdates(currentStudio, updates);
     if (Object.keys(normalizedStudio).length === 0) {
       delete studioByAgentId[agentId];
     } else {
