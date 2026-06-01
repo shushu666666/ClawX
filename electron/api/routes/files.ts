@@ -608,6 +608,16 @@ function getMimeType(ext: string): string {
   return EXT_MIME_MAP[ext.toLowerCase()] || 'application/octet-stream';
 }
 
+function resolveReadableMediaPath(filePath: string): string {
+  if (filePath === '~') {
+    return homedir();
+  }
+  if (filePath.startsWith('~/') || filePath.startsWith('~\\')) {
+    return join(homedir(), filePath.slice(2));
+  }
+  return filePath;
+}
+
 function mimeToExt(mimeType: string): string {
   for (const [ext, mime] of Object.entries(EXT_MIME_MAP)) {
     if (mime === mimeType) return ext;
@@ -2563,7 +2573,7 @@ async function saveFileToUserPath(options: {
 
   const fsP = await import('node:fs/promises');
   if (options.filePath) {
-    await fsP.copyFile(options.filePath, result.filePath);
+    await fsP.copyFile(resolveReadableMediaPath(options.filePath), result.filePath);
     return { success: true, savedPath: result.filePath };
   }
 
@@ -2649,9 +2659,10 @@ export async function handleFileRoutes(
       const results: Record<string, { preview: string | null; fileSize: number }> = {};
       for (const { filePath, mimeType } of body.paths) {
         try {
-          const s = await fsP.stat(filePath);
+          const readablePath = resolveReadableMediaPath(filePath);
+          const s = await fsP.stat(readablePath);
           const preview = mimeType.startsWith('image/')
-            ? await generateImagePreview(filePath, mimeType)
+            ? await generateImagePreview(readablePath, mimeType)
             : null;
           results[filePath] = { preview, fileSize: s.size };
         } catch {
@@ -2688,7 +2699,10 @@ export async function handleFileRoutes(
   if (url.pathname === '/api/files/exists' && req.method === 'POST') {
     try {
       const body = await parseJsonBody<{ filePath?: string }>(req);
-      sendJson(res, 200, { exists: typeof body.filePath === 'string' && existsSync(body.filePath) });
+      const readablePath = typeof body.filePath === 'string'
+        ? resolveReadableMediaPath(body.filePath)
+        : '';
+      sendJson(res, 200, { exists: !!readablePath && existsSync(readablePath) });
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });
     }
@@ -2713,8 +2727,9 @@ export async function handleFileRoutes(
       const fileName = body.fileName || basename(body.filePath) || 'file';
       const extension = normalizeExtension(body.filePath, fileName, body.mimeType);
       const mimeType = body.mimeType || getMimeType(extension);
-      const stat = await fsP.stat(body.filePath);
-      const preview = await buildFilePreview(body.filePath, fileName, mimeType, stat.size);
+      const readablePath = resolveReadableMediaPath(body.filePath);
+      const stat = await fsP.stat(readablePath);
+      const preview = await buildFilePreview(readablePath, fileName, mimeType, stat.size);
       sendJson(res, 200, preview);
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });
@@ -2743,7 +2758,8 @@ export async function handleFileRoutes(
         return true;
       }
 
-      const stat = await fsP.stat(body.filePath);
+      const readablePath = resolveReadableMediaPath(body.filePath);
+      const stat = await fsP.stat(readablePath);
       if (stat.size > MAX_OFFICE_DOCUMENT_PREVIEW_FILE_SIZE_BYTES) {
         sendJson(res, 413, { success: false, error: 'Spreadsheet file exceeds the inline preview size limit' });
         return true;
@@ -2756,7 +2772,7 @@ export async function handleFileRoutes(
       }
 
       const range = await buildSpreadsheetRangePreview(
-        body.filePath,
+        readablePath,
         fileName,
         mimeType,
         sheetName,
@@ -2788,8 +2804,9 @@ export async function handleFileRoutes(
         sendJson(res, 400, { success: false, error: 'Only .docx files support styled preview sources' });
         return true;
       }
-      const stat = await fsP.stat(body.filePath);
-      const source = await buildDocxPreviewSource(body.filePath, fileName, mimeType, stat.size);
+      const readablePath = resolveReadableMediaPath(body.filePath);
+      const stat = await fsP.stat(readablePath);
+      const source = await buildDocxPreviewSource(readablePath, fileName, mimeType, stat.size);
       sendJson(res, 200, source);
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });
@@ -2808,8 +2825,9 @@ export async function handleFileRoutes(
         sendJson(res, 400, { success: false, error: 'Only .docx files support fallback previews' });
         return true;
       }
-      const stat = await fsP.stat(body.filePath);
-      const preview = await buildDocxPreview(body.filePath, fileName, mimeType, stat.size);
+      const readablePath = resolveReadableMediaPath(body.filePath);
+      const stat = await fsP.stat(readablePath);
+      const preview = await buildDocxPreview(readablePath, fileName, mimeType, stat.size);
       sendJson(res, 200, preview);
     } catch (error) {
       sendJson(res, 500, { success: false, error: String(error) });

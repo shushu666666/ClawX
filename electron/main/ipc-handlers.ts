@@ -85,6 +85,16 @@ import {
 } from './ipc/request-helpers';
 import type { FilePreviewWindowRequest } from '../../shared/file-preview';
 
+function resolveReadableLocalPath(filePath: string): string {
+  if (filePath === '~') {
+    return homedir();
+  }
+  if (filePath.startsWith('~/') || filePath.startsWith('~\\')) {
+    return join(homedir(), filePath.slice(2));
+  }
+  return filePath;
+}
+
 /**
  * Register all IPC handlers
  */
@@ -2105,29 +2115,32 @@ function registerShellHandlers(): void {
 
   // Open path in file explorer
   ipcMain.handle('shell:showItemInFolder', async (_, path: string) => {
-    if (!path || !existsSync(path)) {
+    const readablePath = path ? resolveReadableLocalPath(path) : '';
+    if (!readablePath || !existsSync(readablePath)) {
       return `File not found: ${path}`;
     }
-    shell.showItemInFolder(path);
+    shell.showItemInFolder(readablePath);
     return '';
   });
 
   // Open path
   ipcMain.handle('shell:openPath', async (_, path: string) => {
-    if (!path || !existsSync(path)) {
+    const readablePath = path ? resolveReadableLocalPath(path) : '';
+    if (!readablePath || !existsSync(readablePath)) {
       return `File not found: ${path}`;
     }
-    return await shell.openPath(path);
+    return await shell.openPath(readablePath);
   });
 
   ipcMain.handle('shell:openWith', async (_, path: string) => {
-    if (!path || !existsSync(path)) {
+    const readablePath = path ? resolveReadableLocalPath(path) : '';
+    if (!readablePath || !existsSync(readablePath)) {
       return `File not found: ${path}`;
     }
 
     try {
       if (process.platform === 'win32') {
-        const child = spawn('rundll32.exe', ['shell32.dll,OpenAs_RunDLL', path], {
+        const child = spawn('rundll32.exe', ['shell32.dll,OpenAs_RunDLL', readablePath], {
           detached: true,
           stdio: 'ignore',
         });
@@ -2135,7 +2148,7 @@ function registerShellHandlers(): void {
         return '';
       }
 
-      return await shell.openPath(path);
+      return await shell.openPath(readablePath);
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
@@ -2617,13 +2630,18 @@ function registerFileHandlers(): void {
   }) => {
     try {
       let image: Electron.NativeImage | null = null;
+      let fileReadError: unknown = null;
 
       if (params.filePath) {
-        const fsP = await import('fs/promises');
-        const buffer = await fsP.readFile(params.filePath);
-        const fromBuffer = nativeImage.createFromBuffer(buffer);
-        if (!fromBuffer.isEmpty()) {
-          image = fromBuffer;
+        try {
+          const fsP = await import('fs/promises');
+          const buffer = await fsP.readFile(resolveReadableLocalPath(params.filePath));
+          const fromBuffer = nativeImage.createFromBuffer(buffer);
+          if (!fromBuffer.isEmpty()) {
+            image = fromBuffer;
+          }
+        } catch (error) {
+          fileReadError = error;
         }
       }
 
@@ -2638,7 +2656,12 @@ function registerFileHandlers(): void {
       }
 
       if (!image || image.isEmpty()) {
-        return { success: false, error: 'No image data provided' };
+        return {
+          success: false,
+          error: fileReadError
+            ? (fileReadError instanceof Error ? fileReadError.message : String(fileReadError))
+            : 'No image data provided',
+        };
       }
 
       clipboard.writeImage(image);
@@ -2653,10 +2676,11 @@ function registerFileHandlers(): void {
     const results: Record<string, { preview: string | null; fileSize: number; exists: boolean }> = {};
     for (const { filePath, mimeType } of paths) {
       try {
-        const s = await fsP.stat(filePath);
+        const readablePath = resolveReadableLocalPath(filePath);
+        const s = await fsP.stat(readablePath);
         let preview: string | null = null;
         if (mimeType.startsWith('image/')) {
-          preview = await generateImagePreview(filePath, mimeType);
+          preview = await generateImagePreview(readablePath, mimeType);
         }
         results[filePath] = { preview, fileSize: s.size, exists: true };
       } catch {

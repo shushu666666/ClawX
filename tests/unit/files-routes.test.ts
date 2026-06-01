@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IncomingMessage, ServerResponse } from 'http';
 import crypto from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const PPTX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
@@ -631,6 +632,39 @@ describe('handleFileRoutes presentation previews', () => {
         preview: `data:image/png;base64,${imageBytes.toString('base64')}`,
       },
     ]);
+  });
+});
+
+describe('handleFileRoutes file existence checks', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.resetModules();
+  });
+
+  it('expands home-relative tool output paths before checking existence', async () => {
+    const fileName = `clawx-exists-${crypto.randomUUID()}`;
+    const requestedPath = `~/.openclaw/media/tool-file-output/${fileName}`;
+    const readablePath = join(homedir(), '.openclaw', 'media', 'tool-file-output', fileName);
+    mkdirSync(join(homedir(), '.openclaw', 'media', 'tool-file-output'), { recursive: true });
+    writeFileSync(readablePath, 'exists');
+
+    parseJsonBodyMock.mockResolvedValue({ filePath: requestedPath });
+
+    try {
+      const { handleFileRoutes } = await import('@electron/api/routes/files');
+
+      const handled = await handleFileRoutes(
+        { method: 'POST' } as IncomingMessage,
+        {} as ServerResponse,
+        new URL('http://127.0.0.1/api/files/exists'),
+        {} as never,
+      );
+
+      expect(handled).toBe(true);
+      expect(sendJsonMock).toHaveBeenCalledWith(expect.anything(), 200, { exists: true });
+    } finally {
+      rmSync(readablePath, { force: true });
+    }
   });
 });
 

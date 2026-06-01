@@ -495,6 +495,35 @@ describe('enrichToolResultAttachments', () => {
     expect(byId('a-final')._attachedFiles![0].fileName).toBe('报表.xlsx');
   });
 
+  it('uses tool_result details for output files whose stored path has no extension', () => {
+    const messages: RawMessage[] = [
+      { id: 'u1', role: 'user', content: 'create a markdown deliverable' },
+      {
+        id: 'tr-write',
+        role: 'toolresult',
+        toolName: 'output_write',
+        content: [{ type: 'text', text: 'Wrote output file to ~/.openclaw/media/tool-file-output/report---uuid\nMEDIA:~/.openclaw/media/tool-file-output/report---uuid' }],
+        details: {
+          path: '~/.openclaw/media/tool-file-output/report---uuid',
+          filename: 'report.md',
+          size: 1234,
+          media: { mediaUrl: '~/.openclaw/media/tool-file-output/report---uuid' },
+        },
+      },
+      { id: 'a-final', role: 'assistant', content: 'Done.' },
+    ];
+
+    const { messages: enriched } = enrichToolResultAttachments(messages);
+    expect(enriched[2]._attachedFiles).toEqual([
+      expect.objectContaining({
+        fileName: 'report.md',
+        filePath: '~/.openclaw/media/tool-file-output/report---uuid',
+        fileSize: 1234,
+        mimeType: 'text/markdown',
+      }),
+    ]);
+  });
+
   it('falls back to the last assistant when a turn ends with only tool steps (no text answer)', () => {
     const messages: RawMessage[] = [
       { id: 'u1', role: 'user', content: 'make it' },
@@ -624,6 +653,24 @@ describe('enrichCachedAttachments', () => {
     expect(enriched[0]._attachedFiles).toHaveLength(1);
     expect(enriched[0]._attachedFiles![0].filePath).toBe('/Users/test-user/.openclaw/media/月度报表.pdf');
     expect(enriched[0]._attachedFiles![0].mimeType).toBe('application/pdf');
+  });
+
+  it('extracts a Mac absolute path from a MEDIA directive', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: 'MEDIA:/Users/test-user/.openclaw/media/tool-file-output/DeepData_商业计划书_v7.0.pptx\n\nready',
+      },
+    ];
+
+    const enriched = enrichCachedAttachments(messages);
+    expect(enriched[0]._attachedFiles).toHaveLength(1);
+    expect(enriched[0]._attachedFiles![0]).toEqual(expect.objectContaining({
+      filePath: '/Users/test-user/.openclaw/media/tool-file-output/DeepData_商业计划书_v7.0.pptx',
+      fileName: 'DeepData_商业计划书_v7.0.pptx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    }));
   });
 
   it('skips messages that already have attachments', () => {

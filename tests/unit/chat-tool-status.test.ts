@@ -55,6 +55,23 @@ describe('chat tool status merging', () => {
     ]);
   });
 
+  it('restores a Mac file card from a MEDIA directive in history text', () => {
+    const [message] = enrichWithCachedImages([
+      {
+        role: 'assistant',
+        content: 'PPT 已生成。\nMEDIA:/Users/test-user/.openclaw/media/tool-file-output/DeepData_商业计划书_v7.0.pptx',
+        timestamp: 1_700_000_000,
+      },
+    ]);
+
+    expect(message?._attachedFiles).toHaveLength(1);
+    expect(message?._attachedFiles?.[0]).toEqual(expect.objectContaining({
+      fileName: 'DeepData_商业计划书_v7.0.pptx',
+      filePath: '/Users/test-user/.openclaw/media/tool-file-output/DeepData_商业计划书_v7.0.pptx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    }));
+  });
+
   it('does not classify attachment-only media ref user turns as internal', () => {
     const content = [
       '[media attached 1/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png (image/png)]',
@@ -176,6 +193,41 @@ describe('chat tool status merging', () => {
 
     expect(isFailedToolResultMessage(failedToolResult)).toBe(true);
     expect(messages[2]?._attachedFiles).toBeUndefined();
+  });
+
+  it('surfaces output_write files from details when the storage path has no extension', () => {
+    const messages = enrichWithToolResultFiles([
+      {
+        id: 'tool-result-1',
+        role: 'toolresult',
+        toolName: 'output_write',
+        content: [
+          {
+            type: 'text',
+            text: 'Wrote output file to ~/.openclaw/media/tool-file-output/report---uuid',
+          },
+        ],
+        details: {
+          path: '~/.openclaw/media/tool-file-output/report---uuid',
+          filename: 'report.md',
+          size: 2048,
+        },
+      } as RawMessage,
+      {
+        id: 'assistant-final-1',
+        role: 'assistant',
+        content: 'Done.',
+      },
+    ]);
+
+    expect(messages[1]?._attachedFiles).toEqual([
+      expect.objectContaining({
+        fileName: 'report.md',
+        filePath: '~/.openclaw/media/tool-file-output/report---uuid',
+        fileSize: 2048,
+        mimeType: 'text/markdown',
+      }),
+    ]);
   });
 
   it('treats tool-use plus matching tool-result deltas as one continuing streaming step', () => {

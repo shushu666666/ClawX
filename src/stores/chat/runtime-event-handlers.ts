@@ -9,6 +9,7 @@ import {
   extractImagesAsAttachedFiles,
   extractMediaRefs,
   extractRawFilePaths,
+  extractToolResultDetailFiles,
   getAssistantRuntimeErrorNotice,
   getMessageText,
   getToolCallFilePath,
@@ -19,6 +20,7 @@ import {
   getLastChatEventAt,
   hasNonToolAssistantContent,
   isEmptyAssistantResponse,
+  isFailedToolResultMessage,
   isToolOnlyMessage,
   isToolResultRole,
   makeAttachedFile,
@@ -260,12 +262,16 @@ export function handleRuntimeEventState(
               const matchedPath = (currentStreamForPath && finalMsg.toolCallId)
                 ? getToolCallFilePath(currentStreamForPath, finalMsg.toolCallId)
                 : undefined;
+              const failedToolResult = isFailedToolResultMessage(finalMsg);
 
               // Mirror enrichWithToolResultFiles: collect images + file refs for next assistant msg
-              const toolFiles: AttachedFileMeta[] = [
-                ...extractImagesAsAttachedFiles(finalMsg.content),
-              ];
-              if (matchedPath) {
+              const toolFiles: AttachedFileMeta[] = failedToolResult
+                ? []
+                : [
+                  ...extractImagesAsAttachedFiles(finalMsg.content),
+                  ...extractToolResultDetailFiles(finalMsg),
+                ];
+              if (matchedPath && !failedToolResult) {
                 for (const f of toolFiles) {
                   if (!f.filePath) {
                     f.filePath = matchedPath;
@@ -274,7 +280,7 @@ export function handleRuntimeEventState(
                 }
               }
               const text = getMessageText(finalMsg.content);
-              if (text) {
+              if (text && !failedToolResult) {
                 const mediaRefs = extractMediaRefs(text);
                 const mediaRefPaths = new Set(mediaRefs.map(r => r.filePath));
                 for (const ref of mediaRefs) toolFiles.push(makeAttachedFile(ref));

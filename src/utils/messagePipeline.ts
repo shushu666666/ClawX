@@ -97,6 +97,15 @@ function extractRawFilePaths(text: string): Array<{ filePath: string; mimeType: 
   // would truncate paths like `C:\…\Top10美股数据.xlsx` at the first CJK char and
   // drop the extension — see extractRawFilePaths in stores/chat helpers (kept in sync).
   const exts = 'png|jpe?g|gif|webp|bmp|avif|svg|pdf|docx?|xlsx?|pptx?|txt|csv|md|rtf|epub|zip|tar|gz|rar|7z|mp3|wav|ogg|aac|flac|m4a|mp4|mov|avi|mkv|webm|m4v';
+  const mediaDirectiveRegex = new RegExp(`\\bMEDIA:\\s*(?:"([^"\\r\\n]+?\\.(?:${exts}))"|'([^'\\r\\n]+?\\.(?:${exts}))'|([^\\r\\n]+?\\.(?:${exts})))(?=\\s*(?:\\r?\\n|$))`, 'gi');
+  let mediaMatch;
+  while ((mediaMatch = mediaDirectiveRegex.exec(text)) !== null) {
+    const filePath = (mediaMatch[1] || mediaMatch[2] || mediaMatch[3])?.trim();
+    if (filePath && !seen.has(filePath)) {
+      seen.add(filePath);
+      refs.push({ filePath, mimeType: inferMimeType(filePath) });
+    }
+  }
   // Unix absolute paths (/... or ~/...) — lookbehind rejects mid-token slashes
   // (e.g. "path/to/file.mp4", "https://example.com/file.mp4")
   const unixRegex = new RegExp(`(?<![\\w./:])((?:\\/|~\\/)[^\\s\\n"'()\\[\\],<>]*?\\.(?:${exts}))`, 'gi');
@@ -115,8 +124,14 @@ function extractRawFilePaths(text: string): Array<{ filePath: string; mimeType: 
   return refs;
 }
 
-function inferMimeType(filePath: string): string {
-  const ext = filePath.split('.').pop()?.toLowerCase() || '';
+function getFileExtension(value: string | undefined): string {
+  if (!value) return '';
+  const match = /\.([a-z0-9]+)$/i.exec(value);
+  return match?.[1]?.toLowerCase() ?? '';
+}
+
+function inferMimeType(filePath: string, fileName?: string): string {
+  const ext = getFileExtension(fileName) || getFileExtension(filePath);
   const mimeMap: Record<string, string> = {
     png: 'image/png',
     jpg: 'image/jpeg',
@@ -160,15 +175,62 @@ function inferMimeType(filePath: string): string {
   return mimeMap[ext] || 'application/octet-stream';
 }
 
-function makeAttachedFile(ref: { filePath: string; mimeType: string }): AttachedFileMeta {
-  const fileName = ref.filePath.split(/[\\/]/).pop() || 'file';
+function makeAttachedFile(ref: { filePath: string; mimeType: string; fileName?: string; fileSize?: number }): AttachedFileMeta {
+  const fileName = ref.fileName || ref.filePath.split(/[\\/]/).pop() || 'file';
   return {
     fileName,
     mimeType: ref.mimeType,
-    fileSize: 0,
+    fileSize: typeof ref.fileSize === 'number' && Number.isFinite(ref.fileSize) && ref.fileSize > 0
+      ? ref.fileSize
+      : 0,
     preview: null,
     filePath: ref.filePath,
   };
+}
+
+function readNestedString(record: Record<string, unknown>, path: string[]): string | undefined {
+  let current: unknown = record;
+  for (const key of path) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined;
+    current = (current as Record<string, unknown>)[key];
+  }
+  return typeof current === 'string' && current.trim() ? current.trim() : undefined;
+}
+
+function readPositiveNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
+
+function extractToolResultDetailFiles(msg: RawMessage): AttachedFileMeta[] {
+  const details = msg.details && typeof msg.details === 'object' && !Array.isArray(msg.details)
+    ? msg.details as Record<string, unknown>
+    : null;
+  if (!details) return [];
+
+  const filePath = readNestedString(details, ['path'])
+    ?? readNestedString(details, ['filePath'])
+    ?? readNestedString(details, ['media', 'mediaUrl']);
+  if (!filePath) return [];
+
+  const fileName = readNestedString(details, ['filename'])
+    ?? readNestedString(details, ['fileName'])
+    ?? filePath.split(/[\\/]/).pop()
+    ?? 'file';
+  const fileSize = readPositiveNumber(details.size)
+    ?? readPositiveNumber(details.fileSize)
+    ?? readPositiveNumber(details.bytes);
+
+  return [makeAttachedFile({
+    filePath,
+    fileName,
+    fileSize,
+    mimeType: inferMimeType(filePath, fileName),
+  })];
 }
 
 function cloneAttachedFiles(files: AttachedFileMeta[] | undefined): AttachedFileMeta[] | undefined {
@@ -393,6 +455,7 @@ export function enrichToolResultAttachments(messages: RawMessage[]): {
         }
       }
       pending.push(...imageFiles);
+      pending.push(...extractToolResultDetailFiles(msg));
 
       // 2. [media attached: ...] patterns
       const text = getMessageText(msg.content);
