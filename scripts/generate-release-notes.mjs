@@ -16,7 +16,7 @@ const versionHeadingPattern = /^## v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-
 const looseVersionHeadingPattern = /^## v/;
 
 export function extractLatestVersionSection(content) {
-  const lines = content.split('\n');
+  const lines = content.split('\n').map(l => l.replace(/\r$/, ''));
 
   const versionHeadings = lines
     .map((line, index) => ({ line, lineNumber: index + 1 }))
