@@ -59,6 +59,7 @@ import {
   restoreOpenClawStartupBackup,
   hasOpenClawStartupBackup,
 } from '../utils/openclaw-config-assembler';
+import { assertLicenseActive, isLicenseEnforcementEnabled, LicenseGateError } from '../services/license/guard';
 
 export interface GatewayStatus {
   state: GatewayLifecycleState;
@@ -252,6 +253,18 @@ export class GatewayManager extends EventEmitter {
    * Start Gateway process
    */
   async start(): Promise<void> {
+    if (isLicenseEnforcementEnabled()) {
+      try {
+        await assertLicenseActive('core');
+      } catch (error) {
+        const message = error instanceof LicenseGateError
+          ? error.message
+          : (error instanceof Error ? error.message : String(error));
+        logger.warn(`[gateway] start blocked by license gate: ${message}`);
+        throw error instanceof Error ? error : new Error(message);
+      }
+    }
+
     const externalGateway = getExternalGatewayConfig();
     if (externalGateway) {
       if (this.startLock) {

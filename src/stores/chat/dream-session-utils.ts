@@ -1,3 +1,5 @@
+import { isDreamDiarySessionLabel, isDreamWorkflowSessionKey } from '../../../shared/session-workflow-keys';
+
 export interface DreamSessionKeyParts {
   agentId: string;
   sessionId: string;
@@ -15,8 +17,14 @@ export function parseDreamSessionKey(sessionKey: string): DreamSessionKeyParts |
 }
 
 export function isDreamSessionKey(sessionKey: string): boolean {
-  if (!sessionKey.startsWith('agent:')) return false;
-  return sessionKey.split(':')[2]?.startsWith('dream');
+  return isDreamWorkflowSessionKey(sessionKey);
+}
+
+export function isDreamSidebarSession(
+  sessionKey: string,
+  label?: string | null,
+): boolean {
+  return isDreamSessionKey(sessionKey) || isDreamDiarySessionLabel(label);
 }
 
 export function buildDreamSessionKey(agentId: string | null | undefined): string {

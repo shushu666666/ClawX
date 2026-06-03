@@ -2,8 +2,10 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
-  sanitizeInboundUserText,
-} from '../../../shared/inbound-user-text';
+  normalizeSessionTranscriptId,
+  shouldPreferWorkflowSessionKey,
+} from '../../../shared/session-workflow-keys';
+import { sanitizeInboundUserText } from '../../../shared/inbound-user-text';
 import { getOpenClawConfigDir } from '../../utils/paths';
 import { logger } from '../../utils/logger';
 import { isSessionTranscriptPath } from '../../utils/session-transcript-path';
@@ -573,6 +575,7 @@ function buildLocalSessionRow(sessionKey: string, entry: Record<string, unknown>
     ? entry.displayName.trim()
     : (typeof entry.subject === 'string' && entry.subject.trim() ? entry.subject.trim() : undefined);
   const updatedAt = normalizeSessionUpdatedAt(entry.updatedAt ?? entry.lastUpdatedAt ?? entry.createdAt);
+  const sessionId = normalizeSessionTranscriptId(entry.sessionId ?? entry.id) ?? undefined;
   const modelProvider = typeof entry.modelProvider === 'string' && entry.modelProvider.trim()
     ? entry.modelProvider.trim()
     : (typeof entry.providerOverride === 'string' && entry.providerOverride.trim() ? entry.providerOverride.trim() : undefined);
@@ -585,6 +588,7 @@ function buildLocalSessionRow(sessionKey: string, entry: Record<string, unknown>
 
   return {
     key: sessionKey,
+    ...(sessionId ? { sessionId } : {}),
     ...(label ? { label } : {}),
     ...(displayName ? { displayName } : {}),
     ...(typeof updatedAt === 'number' ? { updatedAt } : {}),
@@ -663,6 +667,7 @@ async function collectLocalSessionsCatalog(options?: {
   const fsP = await import('node:fs/promises');
   const agentsRoot = join(getOpenClawConfigDir(), 'agents');
   const sessions = new Map<string, Record<string, unknown>>();
+  const transcriptIdToSessionKey = new Map<string, string>();
   const previews: Record<string, { firstUserMessage: string | null }> = {};
   const dependencies: CatalogDependency[] = [];
   const rootDependency: CatalogDependency = {
@@ -740,6 +745,19 @@ async function collectLocalSessionsCatalog(options?: {
       if (!includeArchived && row.archived === true) {
         continue;
       }
+
+      const transcriptId = normalizeSessionTranscriptId(entry.sessionId ?? entry.id);
+      if (transcriptId) {
+        const incumbentKey = transcriptIdToSessionKey.get(transcriptId);
+        if (incumbentKey) {
+          if (!shouldPreferWorkflowSessionKey(sessionKey, incumbentKey)) {
+            continue;
+          }
+          sessions.delete(incumbentKey);
+        }
+        transcriptIdToSessionKey.set(transcriptId, sessionKey);
+      }
+
       sessions.set(sessionKey, row);
 
       if (includePreviews && storedPreview !== null) {

@@ -38,7 +38,7 @@ import { useBranding } from '@/lib/branding';
 import { SettingsHub } from '@/components/settings/SettingsHub';
 import { OPEN_GLOBAL_SESSION_SEARCH_EVENT } from '@/components/search/GlobalSessionSearchDialog';
 import { isCronSessionKey } from '@/stores/chat/cron-session-utils';
-import { isDreamSessionKey } from '@/stores/chat/dream-session-utils';
+import { isDreamSidebarSession } from '@/stores/chat/dream-session-utils';
 import { isSessionRunning } from '@/stores/chat/session-running';
 
 const SIDEBAR_EXPANDED_MIN_WIDTH = 240;
@@ -171,9 +171,13 @@ function getAgentIdFromSessionKey(sessionKey: string): string {
   return agentId || 'main';
 }
 
-function classifySidebarSession(session: Pick<ChatSession, 'key'>): SidebarSessionSectionKey {
+function classifySidebarSession(
+  session: Pick<ChatSession, 'key' | 'label'>,
+  sessionLabels: Record<string, string>,
+): SidebarSessionSectionKey {
   const sessionKey = session.key || '';
-  if (isDreamSessionKey(sessionKey)) {
+  const label = (sessionLabels ?? {})[sessionKey] ?? session.label ?? '';
+  if (isDreamSidebarSession(sessionKey, label)) {
     return 'dream';
   }
   if (isCronSessionKey(sessionKey)) {
@@ -281,7 +285,7 @@ export function Sidebar() {
   // 只订阅消息条数，避免流式输出时 messages 数组身份变化引发整个 Sidebar 重渲染
   const hasMessagesInCurrentSession = useChatStore((s) => s.messages.length > 0);
   const sessionRunningState = useChatStore((s) => s.sessionRunningState ?? {});
-  const sessionLabels = useChatStore((s) => s.sessionLabels);
+  const sessionLabels = useChatStore((s) => s.sessionLabels ?? {});
   const switchSession = useChatStore((s) => s.switchSession);
   const newSession = useChatStore((s) => s.newSession);
   const deleteSession = useChatStore((s) => s.deleteSession);
@@ -421,6 +425,15 @@ export function Sidebar() {
       toast.error(t('chat:archive.error'));
     }
   }, [archiveSession, navigate, t]);
+
+  const handleCopySessionId = useCallback(async (sessionKey: string) => {
+    try {
+      await navigator.clipboard.writeText(sessionKey);
+      toast.success(t('common:sidebar.copySessionIdSuccess'));
+    } catch {
+      toast.error(t('common:sidebar.copySessionIdFailed'));
+    }
+  }, [t]);
 
   const handleSidebarUpdateClick = useCallback(async () => {
     if (checkingSidebarUpdate) return;
@@ -851,11 +864,11 @@ export function Sidebar() {
     };
 
     for (const session of unpinnedSessions) {
-      grouped[classifySidebarSession(session)].push(session);
+      grouped[classifySidebarSession(session, sessionLabels)].push(session);
     }
 
     return grouped;
-  }, [unpinnedSessions]);
+  }, [sessionLabels, unpinnedSessions]);
   const regularSessionRows = sessionGroups.history;
   const cronSessionRows = sessionGroups.cron;
   const dreamSessionSection = useMemo<SidebarSessionSection | null>(() => (
@@ -1066,6 +1079,19 @@ export function Sidebar() {
             className="flex w-full items-center px-3 py-2 text-left text-[13px] text-foreground/85 transition-colors hover:bg-[#eef3fb] dark:hover:bg-white/5"
           >
             {activeSessionMenuSession.pinned ? sessionMenuLabels.unpin : sessionMenuLabels.pin}
+          </button>
+          <button
+            type="button"
+            data-testid={`sidebar-session-menu-copy-id-${openSessionMenuKey}`}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpenSessionMenuKey(null);
+              void handleCopySessionId(openSessionMenuKey);
+            }}
+            className="flex w-full items-center px-3 py-2 text-left text-[13px] text-foreground/85 transition-colors hover:bg-[#eef3fb] dark:hover:bg-white/5"
+          >
+            {t('common:sidebar.copySessionId')}
           </button>
           <button
             type="button"

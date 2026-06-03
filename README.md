@@ -513,6 +513,87 @@ Deep AI Worker is released under the [MIT License](LICENSE). You're free to use,
 
 ---
 
+## Product Activation
+
+The desktop client ships with a local license gate that works in both **pure-software** and **appliance** deployments. License verification runs entirely in the Electron Main process / Host API layer; the Renderer only displays `LicenseViewState` returned from Host API and triggers user-facing actions. The Renderer never inspects entitlement files, never holds a private key or shared signing secret, and never reaches Gateway directly.
+
+### End-user flow
+
+1. First launch / expired license: the app routes you to `/license` automatically.
+2. Click **导出激活申请文件** to write `deep-ai-worker-activation-<deviceNo>.dawrequest` (contains `deviceNo`, optional `asinCode`, `deviceFingerprint`, `requestNonce`, `appVersion`, `platform`, and optional `deviceCertificate`).
+3. Upload the file at the Deep AI Worker website **授权中心 (/license)**:
+   - Appliance: file carries `deviceCertificate` → server issues a signed `appliance` entitlement with no `expiresAt`.
+   - Pure software: log in first, consume one `manualGrantQuota` → server issues a signed `offline_license` entitlement with a 90-day `expiresAt`.
+   - Admin-issued: an administrator can also pick the request from `/admin/licenses` and issue `admin_trial` / `admin_manual` entitlements with custom plan, features and validity.
+4. Download the `DAW-ENTITLEMENT-v1` `.dawlicense` file and import it via **导入授权文件**. The Main process verifies the Ed25519 signature, product, `deviceNo`, `deviceFingerprint`, `requestNonce`, validity window, and stores the file under `userData/license/license-state.json`.
+
+### Host API contract
+
+- `GET  /api/license/status` – returns `LicenseViewState` (status / source / plan / features / expiresAt / message).
+- `GET  /api/license/features` – returns the `features` map only when the entitlement is active.
+- `POST /api/license/activation-request/export` – writes the activation request envelope.
+- `POST /api/license/entitlement/import` – imports a `DAW-ENTITLEMENT-v1` entitlement envelope, locally verifies it, returns `LicenseViewState`.
+- `POST /api/license/refresh` – re-evaluates the locally stored entitlement.
+- `POST /api/license/entitlement/clear` – removes the stored entitlement (helpful for support / re-activation flows).
+
+### Verification rules (Main process)
+
+For every stored or imported entitlement, the Main process re-checks:
+
+1. `product === 'deep-ai-worker'`.
+2. `signatureAlgorithm === 'ed25519'` and the base64 Ed25519 signature verifies against the canonical JSON of the payload after removing only the `signature` field.
+3. `deviceNo` matches the current device identity (`DEEP_AI_WORKER_ASIN` if set, otherwise the persisted `DAW-SW-*` ID).
+4. `deviceFingerprint` matches `sha256(machineId : installId : product)`.
+5. `requestNonce` matches a recently exported activation request (the last 5 nonces are remembered). The very first import is allowed when no activation request exists yet, to support admin reissues.
+6. `validFrom` ≤ now < `expiresAt`.
+7. Optional revocation list (`LICENSE_REVOCATION_URL`) marks `entitlementId` as `revoked`.
+8. `storedPayloadHash` detects tampering of `license-state.json`; invalid signatures / clock rollback clear stored entitlement.
+9. The injected `features` map is exposed to the Renderer only while `status === 'active'`.
+
+### Enforcement (Plan C)
+
+When license enforcement is enabled (default; disabled for `CLAWX_E2E=1` or `LICENSE_ENFORCEMENT=0`):
+
+- **Host API gate** (`electron/api/license-gate.ts`): all mutating routes except `/api/license/*` and a small read-only allowlist require `assertLicenseActive(feature)`; returns HTTP 403 with `license` payload on failure.
+- **Gateway** (`electron/gateway/manager.ts`): `start()` / auto-start require `core` feature.
+- **Watchdog** (`electron/services/license/watchdog.ts`): re-validates every 15 minutes, syncs revocation list, stops Gateway and emits `license:lost` if entitlement becomes inactive.
+
+| Env var | Purpose |
+|---------|---------|
+| `LICENSE_ENFORCEMENT=0` | Disable hard gates (dev only) |
+| `LICENSE_REVOCATION_URL` | HTTPS JSON endpoint `{ revokedEntitlementIds: string[] }` |
+| `CLAWX_LICENSE_STATE_READONLY=1` | Set `license-state.json` read-only after write (optional hardening) |
+
+Local state: `%AppData%/Deep AI Worker/license/license-state.json`, `revocation-cache.json`, `audit.log`.
+
+### License module file map
+
+| Layer | Path |
+|-------|------|
+| Shared types | `shared/license.ts` |
+| Main service | `electron/services/license/service.ts`, `crypto.ts`, `guard.ts`, `watchdog.ts`, `revocation.ts` |
+| Host API | `electron/api/routes/license.ts`, `electron/api/license-gate.ts` |
+| Renderer UI | `src/pages/License/index.tsx` |
+| Unit tests | `tests/unit/license-service.test.ts`, `license-guard.test.ts`, `license-gate.test.ts` |
+
+### Validation commands
+
+```bash
+pnpm run typecheck
+pnpm test -- tests/unit/license-service.test.ts tests/unit/license-guard.test.ts tests/unit/license-gate.test.ts
+pnpm run build:vite
+```
+
+`pnpm run lint` is still part of the required checks for the License module:
+
+```bash
+npx eslint electron/services/license electron/api/license-gate.ts electron/api/routes/license.ts shared/license.ts src/pages/License tests/unit/license-*.test.ts
+```
+
+Repository-wide `pnpm lint` currently has a pre-existing blocker in `resources/libreoffice/win32-x64/help/prism.js` (`regexp/no-dupe-characters-character-class` rule definition missing). This is unrelated to the License module and has not been modified in this change set.
+
+---
+
 <p align="center">
   <sub>Built with ❤️ by the ValueCell Team</sub>
 </p>

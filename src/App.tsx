@@ -3,7 +3,7 @@
  * Handles routing and global providers
  */
 import { Navigate, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
-import { Component, lazy, Suspense, useEffect, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ErrorInfo, ReactNode } from 'react';
 import { Download, Loader2, Rocket } from 'lucide-react';
 import { Toaster } from 'sonner';
@@ -22,6 +22,7 @@ import { useGatewayStore } from './stores/gateway';
 import { useProviderStore } from './stores/providers';
 import { useUpdateStore } from './stores/update';
 import { applyGatewayTransportPreference } from './lib/api-client';
+import { LICENSE_STATUS_EVENT } from './lib/license-sync';
 import { cn } from '@/lib/utils';
 
 const Chat = lazy(() => import('./pages/Chat').then((module) => ({ default: module.Chat })));
@@ -36,6 +37,7 @@ const Cron = lazy(() => import('./pages/Cron').then((module) => ({ default: modu
 const Dream = lazy(() => import('./pages/Dream').then((module) => ({ default: module.Dream })));
 const Settings = lazy(() => import('./pages/Settings').then((module) => ({ default: module.Settings })));
 const Setup = lazy(() => import('./pages/Setup').then((module) => ({ default: module.Setup })));
+const LicensePage = lazy(() => import('./pages/License').then((module) => ({ default: module.LicensePage })));
 
 const toastStyle = {
   zIndex: 99999,
@@ -343,6 +345,8 @@ function App() {
   const initGateway = useGatewayStore((state) => state.init);
   const initProviders = useProviderStore((state) => state.init);
   const initUpdateStore = useUpdateStore((state) => state.init);
+  const [licenseStatus, setLicenseStatus] = useState<string>('loading');
+  const prevPathRef = useRef(location.pathname);
 
   useEffect(() => {
     initSettings();
@@ -427,6 +431,65 @@ function App() {
     applyGatewayTransportPreference();
   }, []);
 
+  const refreshLicenseStatus = useCallback(async () => {
+    if (skipSetupForE2E || isFilePreviewWindow || isStartupSecurityWindow || location.pathname.startsWith('/setup')) {
+      setLicenseStatus('active');
+      return;
+    }
+    try {
+      const { hostApiFetch } = await import('@/lib/host-api');
+      const json = await hostApiFetch<{ success: boolean; data?: { status?: string } }>('/api/license/status');
+      setLicenseStatus(json.data?.status || 'not_activated');
+    } catch {
+      setLicenseStatus('not_activated');
+    }
+  }, [isFilePreviewWindow, isStartupSecurityWindow, location.pathname, skipSetupForE2E]);
+
+  useEffect(() => {
+    void refreshLicenseStatus();
+  }, [refreshLicenseStatus]);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const status = (event as CustomEvent<{ status?: string }>).detail?.status;
+      if (status) {
+        setLicenseStatus(status);
+      }
+    };
+    window.addEventListener(LICENSE_STATUS_EVENT, handler);
+    return () => window.removeEventListener(LICENSE_STATUS_EVENT, handler);
+  }, []);
+
+  useEffect(() => {
+    const prev = prevPathRef.current;
+    prevPathRef.current = location.pathname;
+    if (prev.startsWith('/license') && !location.pathname.startsWith('/license')) {
+      void refreshLicenseStatus();
+    }
+  }, [location.pathname, refreshLicenseStatus]);
+
+  useEffect(() => {
+    if (
+      skipSetupForE2E ||
+      isFilePreviewWindow ||
+      isStartupSecurityWindow ||
+      location.pathname.startsWith('/setup') ||
+      location.pathname.startsWith('/license') ||
+      licenseStatus === 'loading' ||
+      licenseStatus === 'active'
+    ) {
+      return;
+    }
+    navigate('/license', { replace: true });
+  }, [
+    isFilePreviewWindow,
+    isStartupSecurityWindow,
+    licenseStatus,
+    location.pathname,
+    navigate,
+    skipSetupForE2E,
+  ]);
+
   return (
     <ErrorBoundary>
       <TooltipProvider delayDuration={300}>
@@ -435,6 +498,7 @@ function App() {
             <Routes>
               {/* Setup wizard (shown on first launch) */}
               <Route path="/setup/*" element={<Setup />} />
+              <Route path="/license" element={<LicensePage />} />
               <Route path="/file-preview" element={<ChatFilePreviewWindowPage />} />
               <Route path="/startup-security" element={<StartupSecurityWindow />} />
 

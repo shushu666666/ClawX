@@ -12,6 +12,10 @@ import i18n from '@/i18n';
 import {
   sanitizeInboundUserText,
 } from '../../shared/inbound-user-text';
+import {
+  dedupeSessionsByTranscriptId,
+  normalizeSessionTranscriptId,
+} from '../../shared/session-workflow-keys';
 import { useGatewayStore } from './gateway';
 import { useAgentsStore } from './agents';
 import {
@@ -3160,14 +3164,15 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
             archived: parseSessionArchived(persistedMetadata[String(s.key || '')]?.archived ?? s.archived),
             archivedAt: parseSessionArchivedAt(persistedMetadata[String(s.key || '')]?.archivedAt ?? s.archivedAt),
             createdAt: parseSessionUpdatedAtMs(persistedMetadata[String(s.key || '')]?.createdAt ?? s.createdAt),
+            sessionId: normalizeSessionTranscriptId(s.sessionId ?? s.id) ?? undefined,
           })).filter((s: ChatSession) => s.key);
 
           const knownSessionKeys = new Set(sessions.map((session) => session.key));
-          const visibleSessions = sessions.filter((session) => {
+          const visibleSessions = dedupeSessionsByTranscriptId(sessions.filter((session) => {
             const cronRunBaseSessionKey = getCronRunBaseSessionKey(session.key);
             return !session.archived
               && !(cronRunBaseSessionKey && knownSessionKeys.has(cronRunBaseSessionKey));
-          });
+          }));
 
           const canonicalBySuffix = new Map<string, string>();
           for (const session of visibleSessions) {

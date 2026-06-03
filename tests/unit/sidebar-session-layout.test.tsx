@@ -1,7 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Sidebar } from '@/components/layout/Sidebar';
+
+const toastSuccessMock = vi.fn();
+const toastErrorMock = vi.fn();
+
+vi.mock('sonner', () => ({
+  toast: {
+    success: (...args: unknown[]) => toastSuccessMock(...args),
+    error: (...args: unknown[]) => toastErrorMock(...args),
+  },
+}));
 
 const { settingsState, chatState, gatewayState, agentsState, updateState } = vi.hoisted(() => ({
   settingsState: {
@@ -41,6 +51,7 @@ const { settingsState, chatState, gatewayState, agentsState, updateState } = vi.
     composerDrafts: {} as Record<string, { text: string; attachments: unknown[]; targetAgentId: string | null }>,
     switchSession: vi.fn(),
     newSession: vi.fn(),
+    archiveSession: vi.fn(),
     deleteSession: vi.fn(),
     renameSession: vi.fn(),
     toggleSessionPin: vi.fn(),
@@ -144,14 +155,45 @@ describe('Sidebar session layout', () => {
     chatState.streamingMessage = null;
     chatState.streamingTools = [];
     chatState.sessionRunningState = {};
+    chatState.sessionLabels = {};
     chatState.sessionLastActivity = {
       'agent:main:sidebar-layout-a': 2,
       'agent:research:sidebar-layout-b': 1,
     };
     chatState.messages = [];
     chatState.composerDrafts = {};
+    chatState.sessionLabels = {};
     gatewayState.status = { state: 'stopped' };
     updateState.currentVersion = '2026.4.9';
+    toastSuccessMock.mockReset();
+    toastErrorMock.mockReset();
+  });
+
+  it('copies the session id from the session menu above delete', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByTestId('sidebar-session-menu-trigger-agent:main:sidebar-layout-a'));
+    const copyButton = await screen.findByTestId('sidebar-session-menu-copy-id-agent:main:sidebar-layout-a');
+    const deleteButton = screen.getByTestId('sidebar-session-menu-delete-agent:main:sidebar-layout-a');
+
+    expect(copyButton.compareDocumentPosition(deleteButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(copyButton);
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('agent:main:sidebar-layout-a');
+    });
+    expect(toastSuccessMock).toHaveBeenCalledWith('common:sidebar.copySessionIdSuccess');
+    expect(screen.queryByTestId('sidebar-session-menu-panel-agent:main:sidebar-layout-a')).not.toBeInTheDocument();
   });
 
   it('renders fixed-width role badges and relaxed idle title columns for session rows', () => {
@@ -472,6 +514,37 @@ describe('Sidebar session layout', () => {
 
     expect(screen.getByTestId('sidebar-session-agent:main:dream:main')).toBeVisible();
     expect(screen.getByTestId('sidebar-session-title-agent:main:dream:main')).toHaveTextContent('Night memory digest');
+  });
+
+  it('groups dream diary aliases by label when duplicate session keys share one transcript', () => {
+    chatState.sessions = [
+      {
+        key: 'agent:main:main',
+        label: 'Main conversation',
+        pinned: false,
+        updatedAt: 4_000,
+      },
+      {
+        key: 'agent:main:session-1779995035979',
+        label: 'Deep AI Worker',
+        pinned: false,
+        updatedAt: 3_000,
+      },
+    ];
+    chatState.sessionLabels = {
+      'agent:main:session-1779995035979': 'Write a dream diary entry from',
+    };
+    chatState.sessionLastActivity = {};
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId('sidebar-session-section-dream')).toBeInTheDocument();
+    expect(screen.queryByTestId('sidebar-session-agent:main:session-1779995035979')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidebar-session-button-agent:main:session-1779995035979')).not.toBeInTheDocument();
   });
 
   it('keeps pinned sessions out of the grouped unpinned sections', () => {

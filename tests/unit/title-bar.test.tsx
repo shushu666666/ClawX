@@ -38,7 +38,7 @@ describe('TitleBar platform behavior', () => {
     });
   });
 
-  it('renders no custom title bar on Linux', () => {
+  it('renders no custom title bar on Linux by default', () => {
     window.electron.platform = 'linux';
 
     const { container } = render(<TitleBar />);
@@ -46,5 +46,19 @@ describe('TitleBar platform behavior', () => {
     expect(container.firstChild).toBeNull();
     expect(screen.queryByTestId('titlebar-minimize-button')).not.toBeInTheDocument();
     expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+
+  it('renders custom controls on Linux when preferCustomControls is set', async () => {
+    window.electron.platform = 'linux';
+
+    render(<TitleBar preferCustomControls />);
+
+    expect(screen.getByTestId('titlebar-minimize-button')).toBeInTheDocument();
+    expect(screen.getByTestId('titlebar-maximize-button')).toBeInTheDocument();
+    expect(screen.getByTestId('titlebar-close-button')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(invokeIpcMock).toHaveBeenCalledWith('window:isMaximized');
+    });
   });
 });

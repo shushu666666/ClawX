@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildDreamSessionKey,
   isDreamSessionKey,
+  isDreamSidebarSession,
   parseDreamSessionKey,
 } from '@/stores/chat/dream-session-utils';
 
@@ -15,6 +16,13 @@ describe('dream session utils', () => {
       agentId: 'main',
       sessionId: 'main',
     });
+  });
+
+  it('recognizes OpenClaw dream narrative session keys and labels', () => {
+    const narrativeKey = 'agent:main:dreaming-narrative-rem-2352e97903aa-1779994992381';
+    expect(isDreamSessionKey(narrativeKey)).toBe(true);
+    expect(isDreamSidebarSession('agent:main:session-1779995035979', 'Write a dream diary entry from')).toBe(true);
+    expect(isDreamSidebarSession('agent:main:session-1779995035979', 'Deep AI Worker')).toBe(false);
   });
 
   it('falls back to main when no agent id is provided', () => {

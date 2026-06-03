@@ -712,6 +712,57 @@ describe('handleSessionRoutes', () => {
     });
   });
 
+  it('dedupes generic session aliases when a dream workflow key shares the same transcript', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    const transcriptId = '15e5162a-395e-48c4-8a66-eec7b1a3d991';
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        'agent:main:session-1779995035979': {
+          sessionId: transcriptId,
+          sessionFile: `${transcriptId}.jsonl`,
+          label: 'Deep AI Worker',
+          updatedAt: 200,
+        },
+        'agent:main:dreaming-narrative-light-2352e97903aa-1779994992381': {
+          sessionId: transcriptId,
+          sessionFile: `${transcriptId}.jsonl`,
+          label: 'Write a dream diary entry from',
+          updatedAt: 100,
+        },
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, `${transcriptId}.jsonl`),
+      JSON.stringify({
+        message: {
+          role: 'user',
+          content: 'Write a dream diary entry from these memory fragments',
+        },
+      }),
+      'utf8',
+    );
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'GET' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/list'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    const payload = sendJsonMock.mock.calls.at(-1)?.[2] as {
+      sessions?: Array<{ key?: string; sessionId?: string }>;
+    };
+    expect(payload.sessions?.map((session) => session.key)).toEqual([
+      'agent:main:dreaming-narrative-light-2352e97903aa-1779994992381',
+    ]);
+    expect(payload.sessions?.[0]?.sessionId).toBe(transcriptId);
+  });
+
   it('strips AGENTS, attachment, and execution preludes from preview labels', async () => {
     const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
     await mkdir(sessionsDir, { recursive: true });
@@ -892,6 +943,7 @@ describe('handleSessionRoutes', () => {
       sessions: [
         {
           key: 'agent:main:session-new',
+          sessionId: 'session-new',
           createdAt: expect.any(Number),
           updatedAt: 2000,
           archived: undefined,
@@ -901,6 +953,7 @@ describe('handleSessionRoutes', () => {
         {
           key: 'agent:main:session-old',
           label: 'Older session',
+          sessionId: 'session-old',
           createdAt: expect.any(Number),
           updatedAt: 1000,
           archived: undefined,

@@ -59,6 +59,7 @@ export interface ChatSession {
   archived?: boolean;
   archivedAt?: number;
   createdAt?: number;
+  sessionId?: string;
 }
 
 export interface ChatMessageDispatchOptions {

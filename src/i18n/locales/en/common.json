@@ -13,6 +13,9 @@
         "devConsole": "Developer Console",
         "models": "Models",
         "deleteSessionConfirm": "Are you sure you want to delete session \"{{label}}\"?",
+        "copySessionId": "Copy Session ID",
+        "copySessionIdSuccess": "Session ID copied",
+        "copySessionIdFailed": "Failed to copy session ID",
         "openClawPage": "OpenClaw Page"
     },
     "actions": {

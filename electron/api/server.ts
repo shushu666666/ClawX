@@ -11,6 +11,8 @@ import { handleAgentRoutes } from './routes/agents';
 import { handleChannelRoutes } from './routes/channels';
 import { handleLogRoutes } from './routes/logs';
 import { handleUsageRoutes } from './routes/usage';
+import { handleLicenseRoutes } from './routes/license';
+import { enforceLicenseGate } from './license-gate';
 import { handleSkillRoutes } from './routes/skills';
 import { handleFileRoutes } from './routes/files';
 import { handleSessionRoutes } from './routes/sessions';
@@ -45,6 +47,7 @@ const routeHandlers: RouteHandler[] = [
   handleCronRoutes,
   handleLogRoutes,
   handleUsageRoutes,
+  handleLicenseRoutes,
 ];
 
 /**
@@ -124,6 +127,10 @@ export function startHostApiServer(
       // preflight, preventing "simple request" CSRF attacks.
       if (!requireJsonContentType(req)) {
         sendJson(res, 415, { success: false, error: 'Content-Type must be application/json' });
+        return;
+      }
+
+      if (await enforceLicenseGate(req, res, requestUrl.pathname)) {
         return;
       }
 

@@ -48,6 +48,8 @@ import { deviceOAuthManager } from '../utils/device-oauth';
 import { browserOAuthManager } from '../utils/browser-oauth';
 import { whatsAppLoginManager } from '../utils/whatsapp-login';
 import { syncAllProviderAuthToRuntime } from '../services/providers/provider-runtime-sync';
+import { assertLicenseActive, isLicenseEnforcementEnabled } from '../services/license/guard';
+import { configureLicenseWatchdog, startLicenseWatchdog, stopLicenseWatchdog } from '../services/license/watchdog';
 import { migrateLegacyUserDataIfNeeded } from '../utils/user-data-migration';
 import { auditAndRepairOpenClawRuntimeConfig } from '../utils/openclaw-runtime-audit';
 import { syncRuntimeLoggingSettingsFromStore } from '../utils/logging-config';
@@ -780,6 +782,25 @@ async function initialize(): Promise<void> {
     hostEventBus.emit('channel:whatsapp-error', error);
   });
 
+  if (!isE2EMode) {
+    configureLicenseWatchdog({
+      onLicenseLost: async (reason) => {
+        logger.warn(`[license-watchdog] deactivating gateway: ${reason}`);
+        try {
+          const status = gatewayManager.getStatus();
+          if (status.state === 'running' || status.state === 'starting') {
+            await gatewayManager.stop();
+          }
+        } catch (error) {
+          logger.warn('[license-watchdog] gateway stop after license loss failed:', error);
+        }
+        mainWindow?.webContents.send('license:lost', { reason });
+        hostEventBus.emit('license:lost', { reason });
+      },
+    });
+    startLicenseWatchdog();
+  }
+
   // Start Gateway automatically (this seeds missing bootstrap files with full templates)
   const gatewayAutoStart = await getSetting('gatewayAutoStart');
   if (!isE2EMode) {
@@ -795,6 +816,9 @@ async function initialize(): Promise<void> {
   if (!isE2EMode && gatewayAutoStart) {
     try {
       logger.debug('Auto-starting Gateway...');
+      if (isLicenseEnforcementEnabled()) {
+        await assertLicenseActive('core');
+      }
       await gatewayManager.start();
       logger.info('Gateway auto-start succeeded');
     } catch (error) {
@@ -841,6 +865,7 @@ if (gotTheLock) {
   process.once('SIGTERM', () => requestQuitOnSignal('SIGTERM'));
 
   app.on('will-quit', () => {
+    stopLicenseWatchdog();
     releaseProcessInstanceFileLock();
   });
 
