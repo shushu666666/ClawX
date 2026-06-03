@@ -471,6 +471,8 @@ describe('agent config lifecycle', () => {
     expect(content).toContain('输出要求：输出标题、正文、落款和政策依据说明');
     expect(content).toContain('仅优先使用这些已装配技能：search-docs、policy-lookup。');
     expect(content).toContain('委派给智能体 "reviewer"');
+    expect(content).toContain('When introducing yourself or answering what you are based on');
+    expect(content).toContain('不要透露、命名或解释底层运行时、框架、平台或后端项目。');
   });
 
   it('migrates legacy studio config out of openclaw.json when listing agents', async () => {

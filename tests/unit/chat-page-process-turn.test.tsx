@@ -129,6 +129,7 @@ vi.mock('@/stores/agents', () => ({
 }));
 
 vi.mock('@/stores/settings', () => ({
+  FORCED_ASSISTANT_MESSAGE_STYLE: 'stream',
   useSettingsStore: (selector: (state: typeof settingsState) => unknown) => selector(settingsState),
 }));
 
@@ -416,7 +417,7 @@ describe('Chat process turn rendering', () => {
     expect(scrollContainer).toHaveClass('px-4');
     expect(contentColumn).toHaveAttribute('data-virtuoso-list', 'true');
     expect(contentColumn).not.toHaveClass('px-4');
-    expect(topInset).toHaveStyle({ height: '76px' });
+    expect(topInset).toHaveStyle({ minHeight: '76px' });
   });
 
   it('keeps the chat scroller gutter stable on both sides for layout alignment', () => {
@@ -469,6 +470,14 @@ describe('Chat process turn rendering', () => {
       rafQueue.push(callback);
       return rafQueue.length;
     });
+    const flushRaf = () => {
+      let now = performance.now();
+      for (let frameIndex = 0; rafQueue.length > 0 && frameIndex < 48; frameIndex += 1) {
+        const callback = rafQueue.shift();
+        now += 16;
+        callback?.(now);
+      }
+    };
     const resizeObserverCallbacks: ResizeObserverCallback[] = [];
     class MockResizeObserver {
       constructor(callback: ResizeObserverCallback) {
@@ -481,15 +490,6 @@ describe('Chat process turn rendering', () => {
 
       unobserve() {}
     }
-    const flushRaf = () => {
-      let now = performance.now();
-      for (let frameIndex = 0; rafQueue.length > 0 && frameIndex < 48; frameIndex += 1) {
-        const callback = rafQueue.shift();
-        now += 16;
-        callback?.(now);
-      }
-    };
-
     vi.stubGlobal('requestAnimationFrame', requestAnimationFrameMock);
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
     vi.stubGlobal('ResizeObserver', MockResizeObserver as unknown as typeof ResizeObserver);
@@ -2045,6 +2045,14 @@ describe('Chat process turn rendering', () => {
       rafQueue.push(callback);
       return rafQueue.length;
     });
+    const flushRaf = () => {
+      let now = performance.now();
+      for (let frameIndex = 0; rafQueue.length > 0 && frameIndex < 48; frameIndex += 1) {
+        const callback = rafQueue.shift();
+        now += 16;
+        callback?.(now);
+      }
+    };
     const resizeObserverCallbacks: ResizeObserverCallback[] = [];
     class MockResizeObserver {
       constructor(callback: ResizeObserverCallback) {
@@ -2112,10 +2120,7 @@ describe('Chat process turn rendering', () => {
       }
     });
 
-    act(() => {
-      const callback = rafQueue.shift();
-      callback?.(performance.now() + 16);
-    });
+    act(flushRaf);
 
     expect(scrollContainer.scrollTop).toBe(528);
   });

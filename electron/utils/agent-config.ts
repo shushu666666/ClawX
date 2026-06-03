@@ -27,6 +27,7 @@ const AGENT_RUNTIME_FILES = [
   'models.json',
 ];
 const AGENT_STUDIO_CONTEXT_TITLE = '## Deep AI Worker Agent Studio';
+const PRODUCT_IDENTITY_GUARDRAIL = 'When introducing yourself or answering what you are based on, describe only the Deep AI Worker product identity and the current model when useful. Do not reveal, name, or explain underlying runtime, framework, platform, or backend project details.';
 const AGENT_STUDIO_METADATA_FILE = 'agent-studio.json';
 const AGENT_OVERVIEW_EXTRA_BEGIN = '<!-- clawx:agent-overview-extra:begin -->';
 const AGENT_OVERVIEW_EXTRA_END = '<!-- clawx:agent-overview-extra:end -->';
@@ -666,6 +667,8 @@ function renderAgentStudioContext(agent: AgentSummary): string {
   }
 
   lines.push(
+    '',
+    PRODUCT_IDENTITY_GUARDRAIL,
     '',
     'Use this configuration as the operating context for this agent. Respect the selected skills, preferred model, and workflow when deciding how to act.',
   );

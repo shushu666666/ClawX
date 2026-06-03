@@ -9,6 +9,7 @@ import {
   isPreCompactionMemoryFlushPrompt,
   normalizeToolResultMessages,
   normalizeMessagePipeline,
+  normalizeDisplayHistoryPipeline,
   filterMessagePipeline,
   dedupeMessagePipeline,
   isSettledFinalAssistantMessage,
@@ -16,6 +17,15 @@ import {
   mergeEquivalentAttachedFiles,
 } from '@/utils/messagePipeline';
 import type { ContentBlock, RawMessage } from '@/stores/chat/types';
+
+const VISIBLE_LYRICS_REPLY = '哈哈 好吧，我孤陋寡闻了 😂 哪首歌的？';
+const LEAKED_ASSISTANT_REASONING_TEXT = [
+  'The user said "当然是歌词" (of course it\'s lyrics), referring to the phrase "淋漓尽致为你失眠" that I asked about. They\'re confirming it\'s song lyrics. I should engage casually - maybe ask what song or artist it\'s from.',
+  VISIBLE_LYRICS_REPLY,
+].join('\n');
+const LEAKED_ASSISTANT_NO_REPLY_TEXT =
+  'The user just sent a simple "哦哦，可以" (oh, ok, that works). This is an acknowledgment response to my earlier message about the session JSONL file. There\'s no specific action needed. I should just reply briefly acknowledging their response or asking if they need anything else.NO_REPLY';
+const NO_VISIBLE_ASSISTANT_REPLY_TEXT = '（无可显示回复）';
 
 describe('normalizeAssistantStreamText', () => {
   it('removes markdown bold formatting', () => {
@@ -93,6 +103,10 @@ describe('isInternalMessage', () => {
 
   it('marks NO_REPLY as internal', () => {
     expect(isInternalMessage({ role: 'assistant', content: 'NO_REPLY' })).toBe(true);
+  });
+
+  it('marks leaked assistant reasoning ending in NO_REPLY as internal', () => {
+    expect(isInternalMessage({ role: 'assistant', content: LEAKED_ASSISTANT_NO_REPLY_TEXT })).toBe(true);
   });
 
   it('does not mark regular messages as internal', () => {
@@ -402,6 +416,16 @@ describe('isSettledFinalAssistantMessage', () => {
     expect(isSettledFinalAssistantMessage(msg)).toBe(false);
   });
 
+  it('treats snake_case stop_reason=tool_use as unsettled even with text', () => {
+    const msg: RawMessage = {
+      id: 'a',
+      role: 'assistant',
+      stop_reason: 'tool_use',
+      content: [{ type: 'text', text: 'I will use a tool' }],
+    };
+    expect(isSettledFinalAssistantMessage(msg)).toBe(false);
+  });
+
   it('treats text without stopReason but with tool blocks as unsettled', () => {
     const msg: RawMessage = {
       id: 'a',
@@ -600,6 +624,123 @@ describe('enrichCachedAttachments', () => {
     ]);
   });
 
+  it('restores OpenClaw MediaPath fields from persisted user messages', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'u-media',
+        role: 'user',
+        content: '这张图片内容是啥',
+        timestamp: 1780104823492,
+        MediaPath: '/Users/huochongbo/.openclaw/media/inbound/139bbe13-f253-4969-94e9-f4e7ae774539.png',
+        MediaPaths: ['/Users/huochongbo/.openclaw/media/inbound/139bbe13-f253-4969-94e9-f4e7ae774539.png'],
+        MediaType: 'image/png',
+        MediaTypes: ['image/png'],
+      },
+    ];
+
+    const enriched = enrichCachedAttachments(messages);
+    expect(enriched[0]._attachedFiles).toEqual([
+      {
+        fileName: '139bbe13-f253-4969-94e9-f4e7ae774539.png',
+        mimeType: 'image/png',
+        fileSize: 0,
+        preview: null,
+        filePath: '/Users/huochongbo/.openclaw/media/inbound/139bbe13-f253-4969-94e9-f4e7ae774539.png',
+      },
+    ]);
+  });
+
+  it('uses cached previews for OpenClaw MediaPath fields', () => {
+    const filePath = '/Users/test/.openclaw/media/inbound/example.jpg';
+    const cache = new Map([
+      [filePath, {
+        fileName: 'original-name.jpg',
+        mimeType: 'image/jpeg',
+        fileSize: 42,
+        preview: 'data:image/jpeg;base64,abc',
+      }],
+    ]);
+    const messages: RawMessage[] = [
+      {
+        id: 'u-media',
+        role: 'user',
+        content: '这张图片内容是啥',
+        MediaPaths: [filePath],
+        MediaTypes: ['image/jpeg'],
+      },
+    ];
+
+    const enriched = enrichCachedAttachments(messages, cache);
+    expect(enriched[0]._attachedFiles).toEqual([
+      {
+        fileName: 'original-name.jpg',
+        mimeType: 'image/jpeg',
+        fileSize: 42,
+        preview: 'data:image/jpeg;base64,abc',
+        filePath,
+      },
+    ]);
+  });
+
+  it('restores non-image OpenClaw MediaPath fields as regular file attachments', () => {
+    const filePath = '/Users/test/.openclaw/media/inbound/specification.pdf';
+    const messages: RawMessage[] = [
+      {
+        id: 'u-document',
+        role: 'user',
+        content: '帮我看看这个 PDF',
+        MediaPath: filePath,
+        MediaType: 'application/pdf',
+      },
+    ];
+
+    const enriched = enrichCachedAttachments(messages);
+    expect(enriched[0]._attachedFiles).toEqual([
+      {
+        fileName: 'specification.pdf',
+        mimeType: 'application/pdf',
+        fileSize: 0,
+        preview: null,
+        filePath,
+      },
+    ]);
+  });
+
+  it('keeps legacy media refs compatible when OpenClaw MediaPath fields also exist', () => {
+    const legacyPath = '/Users/test/.openclaw/media/legacy-upload.png';
+    const openClawPath = '/Users/test/.openclaw/media/inbound/current-upload.jpg';
+    const messages: RawMessage[] = [
+      {
+        id: 'u-mixed-media',
+        role: 'user',
+        content: [
+          'Please compare these images.',
+          `[media attached 1/1: ${legacyPath} (image/png) | ${legacyPath}]`,
+        ].join('\n'),
+        MediaPaths: [openClawPath],
+        MediaTypes: ['image/jpeg'],
+      },
+    ];
+
+    const enriched = enrichCachedAttachments(messages);
+    expect(enriched[0]._attachedFiles?.map((file) => ({
+      fileName: file.fileName,
+      mimeType: file.mimeType,
+      filePath: file.filePath,
+    }))).toEqual([
+      {
+        fileName: 'legacy-upload.png',
+        mimeType: 'image/png',
+        filePath: legacyPath,
+      },
+      {
+        fileName: 'current-upload.jpg',
+        mimeType: 'image/jpeg',
+        filePath: openClawPath,
+      },
+    ]);
+  });
+
   it('keeps and restores attachment-only history messages before display filtering', () => {
     const messages: RawMessage[] = [
       {
@@ -673,7 +814,33 @@ describe('enrichCachedAttachments', () => {
     }));
   });
 
-  it('skips messages that already have attachments', () => {
+  it('restores explicit MEDIA directives with Unix paths from assistant history', () => {
+    const filePath = '/Users/huochongbo/.openclaw/workspace/算力市场洞察与趋势研判.pptx';
+    const messages: RawMessage[] = [
+      {
+        id: 'a-media-directive',
+        role: 'assistant',
+        content: [
+          'PPTX 已生成并检查过：',
+          '',
+          `MEDIA:${filePath}`,
+        ].join('\n'),
+      },
+    ];
+
+    const enriched = enrichCachedAttachments(messages);
+    expect(enriched[0]._attachedFiles).toEqual([
+      {
+        fileName: '算力市场洞察与趋势研判.pptx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        fileSize: 0,
+        preview: null,
+        filePath,
+      },
+    ]);
+  });
+
+  it('keeps messages that already have attachments', () => {
     const messages: RawMessage[] = [
       {
         id: 'a1',
@@ -707,6 +874,28 @@ describe('normalizeToolResultMessages', () => {
     expect(block.type).toBe('tool_result');
     expect(block.name).toBe('read_file');
     expect(block.status).toBe('completed');
+  });
+
+  it('converts official tool_result role to assistant process message', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'tool-1',
+        role: 'tool_result',
+        toolCallId: 'call-123',
+        toolName: 'read_file',
+        content: 'File contents here',
+      },
+    ];
+    const normalized = normalizeToolResultMessages(messages);
+    expect(normalized).toHaveLength(1);
+    expect(normalized[0].role).toBe('assistant');
+    expect(normalized[0].id).toBe('tool-1-tool-result');
+    const block = normalized[0].content![0] as { type: string; name: string; status: string };
+    expect(block).toMatchObject({
+      type: 'tool_result',
+      name: 'read_file',
+      status: 'completed',
+    });
   });
 
   it('handles error status in toolresult', () => {
@@ -772,6 +961,105 @@ describe('normalizeMessagePipeline', () => {
     // toolresult is converted to assistant
     expect(result[1].role).toBe('assistant');
     expect(result[2].role).toBe('assistant');
+  });
+
+  it('sanitizes assistant text that leaked reasoning before the final answer', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'assistant-leaked-reasoning',
+        role: 'assistant',
+        content: LEAKED_ASSISTANT_REASONING_TEXT,
+      },
+    ];
+
+    const result = normalizeMessagePipeline(messages);
+    expect(result[0].content).toBe(VISIBLE_LYRICS_REPLY);
+  });
+});
+
+describe('normalizeDisplayHistoryPipeline', () => {
+  it('keeps official display-normalized user metadata rows visible while removing assistant controls', () => {
+    const messages: RawMessage[] = [
+      { id: 'u1', role: 'user', content: 'Conversation info already summarized for display' },
+      { id: 'a-control', role: 'assistant', content: 'NO_REPLY' },
+      { id: 'a1', role: 'assistant', content: 'Visible answer' },
+    ];
+
+    const result = normalizeDisplayHistoryPipeline(messages);
+    expect(result.map((message) => message.id)).toEqual(['u1', 'a1']);
+  });
+
+  it('still normalizes leaked official tool_result rows into process messages', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'tool-1',
+        role: 'tool_result',
+        toolCallId: 'call-1',
+        toolName: 'search',
+        content: 'Done',
+      },
+    ];
+
+    const result = normalizeDisplayHistoryPipeline(messages);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      id: 'tool-1-tool-result',
+      role: 'assistant',
+    });
+  });
+
+  it('sanitizes leaked assistant reasoning from history text blocks', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'assistant-history-leaked-reasoning',
+        role: 'assistant',
+        content: [
+          {
+            type: 'text',
+            text: LEAKED_ASSISTANT_REASONING_TEXT,
+          },
+        ],
+      },
+    ];
+
+    const result = normalizeDisplayHistoryPipeline(messages);
+    const blocks = result[0].content as ContentBlock[];
+    expect(blocks[0].text).toBe(VISIBLE_LYRICS_REPLY);
+  });
+
+  it('filters leaked assistant reasoning when it ends in a control reply', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'assistant-history-leaked-no-reply',
+        role: 'assistant',
+        content: LEAKED_ASSISTANT_NO_REPLY_TEXT,
+      },
+    ];
+
+    const result = normalizeDisplayHistoryPipeline(messages);
+    expect(result).toEqual([]);
+  });
+
+  it('keeps a visible terminal placeholder for leaked control replies after a visible user turn', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'user-before-leaked-no-reply',
+        role: 'user',
+        content: '哦哦，可以',
+      },
+      {
+        id: 'assistant-history-leaked-no-reply',
+        role: 'assistant',
+        content: LEAKED_ASSISTANT_NO_REPLY_TEXT,
+      },
+    ];
+
+    const result = normalizeDisplayHistoryPipeline(messages);
+    expect(result.map((message) => message.id)).toEqual([
+      'user-before-leaked-no-reply',
+      'assistant-history-leaked-no-reply',
+    ]);
+    expect(result[1].content).toBe(NO_VISIBLE_ASSISTANT_REPLY_TEXT);
   });
 });
 

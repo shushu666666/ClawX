@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'http';
 
 const getSettingMock = vi.fn();
 const parseJsonBodyMock = vi.fn();
+const readFileMock = vi.fn();
 const sendJsonMock = vi.fn();
 
 vi.mock('@electron/utils/store', () => ({
@@ -14,12 +15,20 @@ vi.mock('@electron/api/route-utils', () => ({
   sendJson: (...args: unknown[]) => sendJsonMock(...args),
 }));
 
+vi.mock('fs/promises', () => ({
+  default: {
+    readFile: (...args: unknown[]) => readFileMock(...args),
+  },
+  readFile: (...args: unknown[]) => readFileMock(...args),
+}));
+
 describe('handleGatewayRoutes OpenClaw Control UI', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    readFileMock.mockImplementation(async (filePath: string) => Buffer.from(`bytes:${filePath}`));
   });
 
-  it('numbers every media reference before forwarding multi-file chat sends to the gateway', async () => {
+  it('forwards multi-file chat sends as OpenClaw attachments', async () => {
     parseJsonBodyMock.mockResolvedValueOnce({
       sessionKey: 'agent:main:main',
       message: 'Compare these files',
@@ -52,19 +61,29 @@ describe('handleGatewayRoutes OpenClaw Control UI', () => {
       'chat.send',
       expect.objectContaining({
         sessionKey: 'agent:main:main',
-        message: expect.stringContaining('[media attached 1/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png (text/plain) | D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png]'),
+        message: 'Compare these files',
+        attachments: [
+          {
+            content: Buffer.from('bytes:D:\\AI\\Deep AI Worker\\ClawX\\uploads\\first image.png').toString('base64'),
+            mimeType: 'text/plain',
+            fileName: 'first image.png',
+          },
+          {
+            content: Buffer.from('bytes:D:\\AI\\Deep AI Worker\\ClawX\\uploads\\second image.png').toString('base64'),
+            mimeType: 'text/markdown',
+            fileName: 'second image.png',
+          },
+        ],
       }),
       120000,
     );
-    const rpcPayload = rpc.mock.calls[0]?.[1] as { message?: string };
-    expect(rpcPayload.message).toContain('[media attached 2/2: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\second image.png (text/markdown) | D:\\AI\\Deep AI Worker\\ClawX\\uploads\\second image.png]');
     expect(sendJsonMock).toHaveBeenCalledWith(expect.anything(), 200, {
       success: true,
       result: { runId: 'run-media' },
     });
   });
 
-  it('uses media refs as the single canonical image path to avoid duplicate history attachments', async () => {
+  it('does not duplicate attachment references in the message body', async () => {
     parseJsonBodyMock.mockResolvedValueOnce({
       sessionKey: 'agent:main:main',
       message: 'Process the attached file(s).',
@@ -88,8 +107,17 @@ describe('handleGatewayRoutes OpenClaw Control UI', () => {
     );
 
     const rpcPayload = rpc.mock.calls[0]?.[1] as Record<string, unknown>;
-    expect(rpcPayload).not.toHaveProperty('attachments');
-    expect(rpcPayload.message).toContain('[media attached 1/1: D:\\AI\\Deep AI Worker\\ClawX\\uploads\\image.png (image/png) | D:\\AI\\Deep AI Worker\\ClawX\\uploads\\image.png]');
+    expect(rpcPayload).toMatchObject({
+      message: 'Process the attached file(s).',
+      attachments: [
+        {
+          content: Buffer.from('bytes:D:\\AI\\Deep AI Worker\\ClawX\\uploads\\image.png').toString('base64'),
+          mimeType: 'image/png',
+          fileName: 'image.png',
+        },
+      ],
+    });
+    expect(String(rpcPayload.message)).not.toContain('[media attached');
   });
 
   it('rejects Control UI URL requests when Developer Mode is disabled without exposing port or token', async () => {

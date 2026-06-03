@@ -6,6 +6,11 @@ import {
   shouldPreferWorkflowSessionKey,
 } from '../../../shared/session-workflow-keys';
 import { sanitizeInboundUserText } from '../../../shared/inbound-user-text';
+import {
+  isAssistantControlVisibleText,
+  sanitizeAssistantMessageVisibleText,
+  sanitizeAssistantVisibleText,
+} from '../../../shared/assistant-visible-text';
 import { getOpenClawConfigDir } from '../../utils/paths';
 import { logger } from '../../utils/logger';
 import { isSessionTranscriptPath } from '../../utils/session-transcript-path';
@@ -930,7 +935,7 @@ function normalizeTranscriptMessage(parsed: Record<string, unknown>): Record<str
     record.timestamp = timestamp;
   }
 
-  return record;
+  return sanitizeAssistantMessageVisibleText(record);
 }
 
 function createCompactionMessage(parsed: Record<string, unknown>): Record<string, unknown> {
@@ -981,7 +986,12 @@ function extractTranscriptMessageText(message: Record<string, unknown>): string 
     .map((part) => part.trim())
     .filter(Boolean)
     .join('\n');
-  return isUser ? cleanUserMessageText(text) : text;
+  if (isUser) {
+    return cleanUserMessageText(text);
+  }
+
+  const assistantText = sanitizeAssistantVisibleText(text);
+  return isAssistantControlVisibleText(assistantText) ? '' : assistantText;
 }
 
 type SearchMatchRange = {

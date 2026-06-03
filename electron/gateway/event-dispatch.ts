@@ -23,6 +23,7 @@ export function dispatchProtocolEvent(
       break;
     }
     case 'channel.status':
+    case GatewayEventType.CHANNEL_STATUS_CHANGED:
       emitter.emit('channel:status', payload as { channelId: string; status: string });
       break;
     default:

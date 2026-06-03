@@ -660,7 +660,7 @@ export function ProviderConfigPanel() {
     [draftApiProtocol, draftBaseUrl, draftVendorId],
   );
 
-  const runDraftTest = async (payload: DraftState): Promise<TestStatus> => {
+  const runDraftTest = async (payload: DraftState, options?: { probeImages?: boolean }): Promise<TestStatus> => {
     const result = await hostApiFetch<ProviderConnectionTestResult>('/api/provider-drafts/test', {
       method: 'POST',
       body: JSON.stringify({
@@ -671,6 +671,7 @@ export function ProviderConfigPanel() {
         apiProtocol: payload.apiProtocol,
         model: payload.modelId.trim(),
         authMode: payload.authMode,
+        probeImages: options?.probeImages === true,
       }),
     });
     return {
@@ -756,7 +757,7 @@ export function ProviderConfigPanel() {
   const handleTestRow = async (row: ModelRow) => {
     setTestingRowKey(row.key);
     try {
-      const result = await runDraftTest(buildRowDraft(row));
+      const result = await runDraftTest(buildRowDraft(row), { probeImages: false });
       setCachedRowResult(getRowCacheKey(row), result);
       if (result.state === 'success') {
         toast.success(t('aiProviders.modelsConfig.toast.testSuccess', { latency: result.latencyMs ?? '-' }));
@@ -852,7 +853,7 @@ export function ProviderConfigPanel() {
     }
     setDraftTest({ state: 'running' });
     try {
-      const result = await runDraftTest(draft);
+      const result = await runDraftTest(draft, { probeImages: draft.vendorId === 'custom' });
       setDraftTest(result);
       if (result.state === 'success') {
         toast.success(t('aiProviders.modelsConfig.toast.testSuccess', { latency: result.latencyMs ?? '-' }));

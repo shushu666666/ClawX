@@ -3,6 +3,13 @@ import { extractText, formatTimestamp, isInternalMaintenanceTurnUserMessage } fr
 import type { RawMessage } from '@/stores/chat';
 
 const FULLY_INJECTED_VISIBLE_TEXT = 'Only this sentence should be shown in chat.';
+const VISIBLE_LYRICS_REPLY = '哈哈 好吧，我孤陋寡闻了 😂 哪首歌的？';
+const LEAKED_ASSISTANT_REASONING_TEXT = [
+  'The user said "当然是歌词" (of course it\'s lyrics), referring to the phrase "淋漓尽致为你失眠" that I asked about. They\'re confirming it\'s song lyrics. I should engage casually - maybe ask what song or artist it\'s from.',
+  VISIBLE_LYRICS_REPLY,
+].join('\n');
+const LEAKED_ASSISTANT_NO_REPLY_TEXT =
+  'The user just sent a simple "哦哦，可以" (oh, ok, that works). This is an acknowledgment response to my earlier message about the session JSONL file. There\'s no specific action needed. I should just reply briefly acknowledging their response or asking if they need anything else.NO_REPLY';
 
 describe('chat message utils', () => {
   it('formats chat timestamps by local calendar day with exact times', () => {
@@ -41,6 +48,53 @@ describe('chat message utils', () => {
     };
 
     expect(extractText(message)).toBe('');
+  });
+
+  it('strips leaked assistant reasoning preludes from visible assistant text', () => {
+    const message: RawMessage = {
+      id: 'assistant-leaked-reasoning-1',
+      role: 'assistant',
+      content: [
+        {
+          type: 'text',
+          text: LEAKED_ASSISTANT_REASONING_TEXT,
+        },
+      ],
+      timestamp: 1777110442148,
+    };
+
+    expect(extractText(message)).toBe(VISIBLE_LYRICS_REPLY);
+  });
+
+  it('hides leaked assistant reasoning when it ends in a control reply', () => {
+    const message: RawMessage = {
+      id: 'assistant-leaked-no-reply-1',
+      role: 'assistant',
+      content: [
+        {
+          type: 'text',
+          text: LEAKED_ASSISTANT_NO_REPLY_TEXT,
+        },
+      ],
+      timestamp: 1777110442148,
+    };
+
+    expect(extractText(message)).toBe('');
+  });
+
+  it('keeps normal assistant explanations that quote similar wording', () => {
+    const text = [
+      'The user said "I should ask what song this is from" in the transcript.',
+      'This is a visible summary of the conversation.',
+    ].join('\n');
+    const message: RawMessage = {
+      id: 'assistant-visible-summary-1',
+      role: 'assistant',
+      content: text,
+      timestamp: 1777110442148,
+    };
+
+    expect(extractText(message)).toBe(text);
   });
 
   it('hides heartbeat-only prompt injection from user-visible chat text', () => {

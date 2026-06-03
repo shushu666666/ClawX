@@ -340,6 +340,10 @@ describe('ProviderConfigPanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId('models-config-apply-button')).toBeEnabled();
     });
+    const testBody = JSON.parse((hostApiFetchMock.mock.calls[0]?.[1] as { body: string }).body) as {
+      probeImages?: boolean;
+    };
+    expect(testBody.probeImages).toBe(true);
 
     fireEvent.click(screen.getByTestId('models-config-apply-button'));
 
@@ -402,11 +406,13 @@ describe('ProviderConfigPanel', () => {
     const testBody = JSON.parse((hostApiFetchMock.mock.calls[0]?.[1] as { body: string }).body) as {
       apiKey?: string;
       authMode?: string;
+      probeImages?: boolean;
       vendorId?: string;
     };
     expect(testBody).toMatchObject({
       apiKey: 'ollama-secret',
       authMode: 'local',
+      probeImages: false,
       vendorId: 'ollama',
     });
 
@@ -528,6 +534,10 @@ describe('ProviderConfigPanel', () => {
     await waitFor(() => {
       expect(screen.getByText('连接成功，模型：minimax2.7')).toBeInTheDocument();
     });
+    const testBody = JSON.parse((hostApiFetchMock.mock.calls[0]?.[1] as { body: string }).body) as {
+      probeImages?: boolean;
+    };
+    expect(testBody.probeImages).toBe(false);
     expect(screen.queryByText('连接成功 模型: Meta-L')).not.toBeInTheDocument();
   });
 

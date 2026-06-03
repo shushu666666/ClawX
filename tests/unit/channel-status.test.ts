@@ -24,6 +24,15 @@ describe('channel runtime status helpers', () => {
     ).toBe('connected');
   });
 
+  it('treats recent plugin events as connected', () => {
+    expect(
+      computeChannelRuntimeStatus({
+        running: false,
+        lastEventAt: Date.now(),
+      }),
+    ).toBe('connected');
+  });
+
   it('returns error when runtime reports a lastError', () => {
     expect(
       computeChannelRuntimeStatus({

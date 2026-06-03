@@ -5,6 +5,13 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const FULLY_INJECTED_PREVIEW_TEXT = 'Only this sentence should be shown in the preview.';
+const VISIBLE_LYRICS_REPLY = '哈哈 好吧，我孤陋寡闻了 😂 哪首歌的？';
+const LEAKED_ASSISTANT_REASONING_TEXT = [
+  'The user said "当然是歌词" (of course it\'s lyrics), referring to the phrase "淋漓尽致为你失眠" that I asked about. They\'re confirming it\'s song lyrics. I should engage casually - maybe ask what song or artist it\'s from.',
+  VISIBLE_LYRICS_REPLY,
+].join('\n');
+const LEAKED_ASSISTANT_NO_REPLY_TEXT =
+  'The user just sent a simple "哦哦，可以" (oh, ok, that works). This is an acknowledgment response to my earlier message about the session JSONL file. There\'s no specific action needed. I should just reply briefly acknowledging their response or asking if they need anything else.NO_REPLY';
 
 const parseJsonBodyMock = vi.fn();
 const sendJsonMock = vi.fn();
@@ -1272,6 +1279,73 @@ describe('handleSessionRoutes', () => {
     });
   });
 
+  it('sanitizes leaked assistant reasoning when returning local session history', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        'agent:main:leaked-reasoning-history': {
+          sessionId: 'leaked-reasoning-history',
+          file: 'leaked-reasoning-history.jsonl',
+        },
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, 'leaked-reasoning-history.jsonl'),
+      `${JSON.stringify({
+        type: 'message',
+        id: 'assistant-leaked-reasoning',
+        timestamp: '2026-04-03T06:36:32.349Z',
+        message: {
+          role: 'assistant',
+          content: [
+            {
+              type: 'text',
+              text: LEAKED_ASSISTANT_REASONING_TEXT,
+            },
+          ],
+        },
+      })}\n`,
+      'utf8',
+    );
+    parseJsonBodyMock.mockResolvedValueOnce({
+      sessionKey: 'agent:main:leaked-reasoning-history',
+      limit: 10,
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/history'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      resolved: true,
+      thinkingLevel: null,
+      cursor: `${Date.parse('2026-04-03T06:36:32.349Z')}:assistant-leaked-reasoning`,
+      hasMore: false,
+      messages: [
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'text',
+              text: VISIBLE_LYRICS_REPLY,
+            },
+          ],
+          id: 'assistant-leaked-reasoning',
+          timestamp: Date.parse('2026-04-03T06:36:32.349Z'),
+        },
+      ],
+    });
+  });
+
   it('returns persisted session metadata for requested session keys', async () => {
     const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
     await mkdir(sessionsDir, { recursive: true });
@@ -1650,6 +1724,56 @@ describe('handleSessionRoutes', () => {
     );
     parseJsonBodyMock.mockResolvedValueOnce({
       query: 'Hidden-only nebula phrase',
+      includeArchived: true,
+      limit: 10,
+    });
+
+    const { handleSessionRoutes } = await import('@electron/api/routes/sessions');
+    const handled = await handleSessionRoutes(
+      { method: 'POST' } as IncomingMessage,
+      {} as ServerResponse,
+      new URL('http://127.0.0.1:13210/api/sessions/search'),
+      {} as never,
+    );
+
+    expect(handled).toBe(true);
+    expect(sendJsonMock).toHaveBeenLastCalledWith(expect.anything(), 200, {
+      success: true,
+      results: [],
+    });
+  });
+
+  it('excludes leaked assistant reasoning ending in NO_REPLY from global session search', async () => {
+    const sessionsDir = join(tempRoot, 'agents', 'main', 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(
+      join(sessionsDir, 'sessions.json'),
+      JSON.stringify({
+        sessions: [
+          {
+            key: 'agent:main:leaked-no-reply-search',
+            file: 'leaked-no-reply-search.jsonl',
+            label: 'Leaked No Reply Search',
+            updatedAt: 300,
+          },
+        ],
+      }, null, 2),
+      'utf8',
+    );
+    await writeFile(
+      join(sessionsDir, 'leaked-no-reply-search.jsonl'),
+      `${JSON.stringify({
+        message: {
+          id: 'leaked-no-reply',
+          role: 'assistant',
+          content: LEAKED_ASSISTANT_NO_REPLY_TEXT,
+          timestamp: 300,
+        },
+      })}\n`,
+      'utf8',
+    );
+    parseJsonBodyMock.mockResolvedValueOnce({
+      query: 'NO_REPLY',
       includeArchived: true,
       limit: 10,
     });

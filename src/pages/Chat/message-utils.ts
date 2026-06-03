@@ -8,6 +8,10 @@ import {
   splitCompactedInternalMaintenanceLines,
   sanitizeInboundUserText,
 } from '../../../shared/inbound-user-text';
+import {
+  isAssistantControlVisibleText,
+  sanitizeAssistantVisibleText,
+} from '../../../shared/assistant-visible-text';
 
 /** 不参与正文回退拼接的工具/思考类块（避免重复与噪音） */
 function isNonBodyAssistantBlockType(type: string | undefined): boolean {
@@ -298,6 +302,13 @@ export function extractText(message: RawMessage | unknown): string {
   // Strip Gateway metadata from user messages for clean display
   if (isUser && result) {
     result = cleanUserText(result);
+  }
+
+  if (!isUser && result) {
+    result = sanitizeAssistantVisibleText(result);
+    if (isAssistantControlVisibleText(result)) {
+      return '';
+    }
   }
 
   if (!isUser && !result) {

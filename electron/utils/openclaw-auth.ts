@@ -230,7 +230,6 @@ const BUILTIN_CHANNEL_IDS = new Set([
   'msteams',
   'googlechat',
   'mattermost',
-  'qqbot',
 ]);
 const AUTH_PROFILE_PROVIDER_KEY_MAP: Record<string, string> = {
   'openai-codex': 'openai',
@@ -1660,32 +1659,6 @@ export async function sanitizeOpenClawConfig(): Promise<void> {
         delete pEntries[LEGACY_WECOM_ID];
         console.log(`[sanitize] Migrated plugins.entries: ${LEGACY_WECOM_ID} → ${NEW_WECOM_ID}`);
         modified = true;
-      }
-
-      // ── qqbot built-in channel cleanup ──────────────────────────
-      // OpenClaw 3.31 moved qqbot from a third-party plugin to a built-in
-      // channel.  Clean up legacy plugin entries (both bare "qqbot" and
-      // manifest-declared "openclaw-qqbot") from plugins.entries.
-      // plugins.allow is left untouched — having openclaw-qqbot there is harmless.
-      // The channel config under channels.qqbot is preserved and works
-      // identically with the built-in channel.
-      const QQBOT_PLUGIN_IDS = ['qqbot', 'openclaw-qqbot'] as const;
-      for (const qqbotId of QQBOT_PLUGIN_IDS) {
-        if (pEntries?.[qqbotId]) {
-          delete pEntries[qqbotId];
-          console.log(`[sanitize] Removed built-in channel plugin from plugins.entries: ${qqbotId}`);
-          modified = true;
-        }
-      }
-      if (Array.isArray(pluginsObj.allow)) {
-        const nextQqbotAllow = (pluginsObj.allow as string[]).filter(
-          (pluginId) => !QQBOT_PLUGIN_IDS.includes(pluginId as typeof QQBOT_PLUGIN_IDS[number]),
-        );
-        if (nextQqbotAllow.length !== (pluginsObj.allow as string[]).length) {
-          pluginsObj.allow = nextQqbotAllow;
-          console.log('[sanitize] Removed legacy qqbot plugin ids from plugins.allow');
-          modified = true;
-        }
       }
 
       // ── qwen-portal → modelstudio migration ────────────────────

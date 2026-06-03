@@ -33,7 +33,12 @@ import { syncProxyConfigToOpenClaw } from '../utils/openclaw-proxy';
 import { syncDreamModeToOpenClawConfig } from '../utils/dream-mode';
 import { logger } from '../utils/logger';
 import { prependPathEntry } from '../utils/env-path';
-import { copyPluginFromNodeModules, fixupPluginManifest, cpSyncSafe } from '../utils/plugin-install';
+import {
+  copyPluginFromNodeModules,
+  fixupPluginManifest,
+  cpSyncSafe,
+  listMissingPluginRuntimeDependencies,
+} from '../utils/plugin-install';
 import {
   resolveChannelStartupPolicyForConfiguredChannels,
   stripSystemdSupervisorEnv,
@@ -115,6 +120,7 @@ const CHANNEL_PLUGIN_MAP: Record<string, { dirName: string; npmName: string }> =
   dingtalk: { dirName: 'dingtalk', npmName: '@soimy/dingtalk' },
   wecom: { dirName: 'wecom', npmName: '@wecom/wecom-openclaw-plugin' },
   feishu: { dirName: 'feishu-openclaw-plugin', npmName: '@larksuite/openclaw-lark' },
+  qqbot: { dirName: 'qqbot', npmName: '@openclaw/qqbot' },
 
   'openclaw-weixin': { dirName: 'openclaw-weixin', npmName: '@tencent-weixin/openclaw-weixin' },
 };
@@ -125,7 +131,7 @@ const CHANNEL_PLUGIN_MAP: Record<string, { dirName: string; npmName: string }> =
  * ~/.openclaw/extensions/, the broken copy overrides the working built-in
  * plugin and must be removed.
  */
-const BUILTIN_CHANNEL_EXTENSIONS = ['discord', 'telegram', 'qqbot'];
+const BUILTIN_CHANNEL_EXTENSIONS = ['discord', 'telegram'];
 
 function cleanupStaleBuiltInExtensions(): void {
   for (const ext of BUILTIN_CHANNEL_EXTENSIONS) {
@@ -285,9 +291,15 @@ function ensureConfiguredPluginsUpgraded(configuredChannels: string[]): void {
 
     if (bundledDir) {
       const sourceVersion = readPluginVersion(join(bundledDir, 'package.json'));
+      const missingDependencies = isInstalled ? listMissingPluginRuntimeDependencies(targetDir) : [];
       // Install or upgrade if version differs or plugin not installed
-      if (!isInstalled || (sourceVersion && installedVersion && sourceVersion !== installedVersion)) {
-        logger.info(`[plugin] ${isInstalled ? 'Auto-upgrading' : 'Installing'} ${channelType} plugin${isInstalled ? `: ${installedVersion} → ${sourceVersion}` : `: ${sourceVersion}`} (bundled)`);
+      if (!isInstalled || (sourceVersion && installedVersion && sourceVersion !== installedVersion) || missingDependencies.length > 0) {
+        const reason = isInstalled && sourceVersion === installedVersion && missingDependencies.length > 0
+          ? `: reinstalling ${sourceVersion} (missing deps: ${missingDependencies.join(', ')})`
+          : isInstalled
+            ? `: ${installedVersion} → ${sourceVersion}`
+            : `: ${sourceVersion}`;
+        logger.info(`[plugin] ${isInstalled ? 'Auto-upgrading' : 'Installing'} ${channelType} plugin${reason} (bundled)`);
         try {
           mkdirSync(fsPath(join(homedir(), '.openclaw', 'extensions')), { recursive: true });
           rmSync(fsPath(targetDir), { recursive: true, force: true });
@@ -310,13 +322,19 @@ function ensureConfiguredPluginsUpgraded(configuredChannels: string[]): void {
       if (!existsSync(fsPath(join(npmPkgPath, 'openclaw.plugin.json')))) continue;
       const sourceVersion = readPluginVersion(join(npmPkgPath, 'package.json'));
       if (!sourceVersion) continue;
+      const missingDependencies = isInstalled ? listMissingPluginRuntimeDependencies(targetDir) : [];
       // Skip only if installed AND same version — but still patch manifest ID.
-      if (isInstalled && installedVersion && sourceVersion === installedVersion) {
+      if (isInstalled && installedVersion && sourceVersion === installedVersion && missingDependencies.length === 0) {
         fixupPluginManifest(targetDir);
         continue;
       }
 
-      logger.info(`[plugin] ${isInstalled ? 'Auto-upgrading' : 'Installing'} ${channelType} plugin${isInstalled ? `: ${installedVersion} → ${sourceVersion}` : `: ${sourceVersion}`} (dev/node_modules)`);
+      const reason = isInstalled && installedVersion === sourceVersion && missingDependencies.length > 0
+        ? `: reinstalling ${sourceVersion} (missing deps: ${missingDependencies.join(', ')})`
+        : isInstalled
+          ? `: ${installedVersion} → ${sourceVersion}`
+          : `: ${sourceVersion}`;
+      logger.info(`[plugin] ${isInstalled ? 'Auto-upgrading' : 'Installing'} ${channelType} plugin${reason} (dev/node_modules)`);
 
       try {
         mkdirSync(fsPath(join(homedir(), '.openclaw', 'extensions')), { recursive: true });

@@ -94,7 +94,6 @@ function getExternalGatewayConfig(): { port: number; token?: string } | null {
  */
 export interface GatewayManagerEvents {
   status: (status: GatewayStatus) => void;
-  message: (message: unknown) => void;
   notification: (notification: JsonRpcNotification) => void;
   exit: (code: number | null) => void;
   error: (error: Error) => void;
@@ -1153,7 +1152,7 @@ export class GatewayManager extends EventEmitter {
       return;
     }
 
-    this.emit('message', message);
+    logger.debug(`Ignoring unknown Gateway message: ${JSON.stringify(message)}`);
   }
 
   /**

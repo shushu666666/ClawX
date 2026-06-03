@@ -20,6 +20,7 @@ import { useGatewayStore } from './gateway';
 import { useAgentsStore } from './agents';
 import {
   normalizeMessagePipeline,
+  normalizeDisplayHistoryPipeline,
   filterMessagePipeline,
   dedupeMessagePipeline,
   enrichCachedAttachments,
@@ -162,6 +163,9 @@ const NO_RESPONSE_RECOVERY_MAX_WINDOW_MS = 10 * 60_000;
 const CHAT_EVENT_DEDUPE_TTL_MS = 30_000;
 const AUTO_SESSION_LABEL_MAX_CHARS = 30;
 const _chatEventDedupe = new Map<string, number>();
+// Caches the first timestamp used for a given runId, so all deltas in the same turn
+// share a stable timestamp instead of drifting by microseconds per delta.
+const _turnStartTimestamp = new Map<string, number>();
 const _sessionViewSnapshots = new Map<string, SessionViewSnapshot>();
 // In-memory stash of a session's optimistic messages when it's still `sending` on
 // switch-away (the just-sent user msg + attachments aren't persisted yet, so they'd be
@@ -208,6 +212,13 @@ const SESSION_RUNTIME_PATCH_KEYS = [
 ] as const satisfies ReadonlyArray<keyof SessionRuntimeState>;
 
 type SessionRuntimePatch = Partial<Pick<ChatState, (typeof SESSION_RUNTIME_PATCH_KEYS)[number]>>;
+type HistoryMessageSource = 'gateway' | 'local' | 'cron';
+
+type AdaptedChatEvent = {
+  event: Record<string, unknown>;
+  state: string;
+  message: RawMessage | null;
+};
 
 function createEmptySessionRuntimeState(): SessionRuntimeState {
   return {
@@ -959,10 +970,109 @@ function buildChatEventDedupeKey(eventState: string, event: Record<string, unkno
   const runId = event.runId != null ? String(event.runId) : '';
   const sessionKey = event.sessionKey != null ? String(event.sessionKey) : '';
   const seq = event.seq != null ? String(event.seq) : '';
+  const deltaText = typeof event.deltaText === 'string' ? event.deltaText : '';
+  if (eventState === 'delta' && deltaText && !seq) {
+    return null;
+  }
   if (runId || sessionKey || seq || eventState) {
     return [runId, sessionKey, seq, eventState].join('|');
   }
   return null;
+}
+
+function resolveChatEventState(event: Record<string, unknown>): string {
+  const explicitState = typeof event.state === 'string' ? event.state : '';
+  if (explicitState) return explicitState;
+  if (typeof event.deltaText === 'string') return 'delta';
+  if (event.message && typeof event.message === 'object') {
+    const msg = event.message as Record<string, unknown>;
+    const stopReason = msg.stopReason ?? msg.stop_reason;
+    if (stopReason) return 'final';
+    if (msg.role || msg.content) return 'delta';
+  }
+  return '';
+}
+
+function buildTextContent(text: string): ContentBlock[] {
+  return [{ type: 'text', text }];
+}
+
+function synthesizeDeltaTextMessage(
+  event: Record<string, unknown>,
+  previousStreamingMessage?: RawMessage | null,
+): RawMessage | null {
+  const deltaText = typeof event.deltaText === 'string' ? event.deltaText : '';
+  if (!deltaText) return null;
+
+  const previousText = previousStreamingMessage
+    && !isToolResultRole(previousStreamingMessage.role)
+    && (previousStreamingMessage.role === 'assistant' || previousStreamingMessage.role === undefined)
+      ? getMessageText(previousStreamingMessage.content)
+      : '';
+  const nextText = event.replace === true ? deltaText : `${previousText}${deltaText}`;
+  if (!nextText) return null;
+
+  const runId = typeof event.runId === 'string' ? event.runId : '';
+  const seq = event.seq != null ? String(event.seq) : '';
+
+  let timestamp: number;
+  if (typeof event.timestamp === 'number') {
+    timestamp = event.timestamp;
+    // Cache explicit timestamps too so subsequent deltas reuse the same turn time.
+    if (runId) _turnStartTimestamp.set(runId, event.timestamp);
+  } else if (runId) {
+    // Reuse cached timestamp for this run, or capture a new one.
+    timestamp = _turnStartTimestamp.get(runId) ?? (Date.now() / 1000);
+    if (!_turnStartTimestamp.has(runId)) _turnStartTimestamp.set(runId, timestamp);
+  } else {
+    timestamp = Date.now() / 1000;
+  }
+
+  const id = previousStreamingMessage?.id
+    ?? (runId ? `run-${runId}${seq ? `-delta-${seq}` : '-delta'}` : undefined);
+
+  return {
+    role: 'assistant',
+    content: buildTextContent(nextText),
+    timestamp,
+    ...(id ? { id } : {}),
+  };
+}
+
+function adaptChatEvent(
+  event: Record<string, unknown>,
+  previousStreamingMessage?: RawMessage | null,
+): AdaptedChatEvent {
+  const state = resolveChatEventState(event);
+  const explicitMessage = event.message && typeof event.message === 'object'
+    ? event.message as RawMessage
+    : null;
+  const synthesizedMessage = explicitMessage ?? (state === 'delta'
+    ? synthesizeDeltaTextMessage(event, previousStreamingMessage)
+    : null);
+  const message = synthesizedMessage && (state === 'final' || state === 'error' || state === 'aborted')
+    ? {
+        ...synthesizedMessage,
+        ...(synthesizedMessage.stopReason === undefined && typeof event.stopReason === 'string'
+          ? { stopReason: event.stopReason }
+          : {}),
+        ...(synthesizedMessage.stop_reason === undefined && typeof event.stop_reason === 'string'
+          ? { stop_reason: event.stop_reason }
+          : {}),
+        ...(synthesizedMessage.usage === undefined && event.usage !== undefined ? { usage: event.usage } : {}),
+        ...(synthesizedMessage.errorMessage === undefined && typeof event.errorMessage === 'string'
+          ? { errorMessage: event.errorMessage }
+          : {}),
+      }
+    : synthesizedMessage;
+
+  return {
+    event: message && (message !== explicitMessage || event.state !== state)
+      ? { ...event, state, message }
+      : (state && event.state !== state ? { ...event, state } : event),
+    state,
+    message,
+  };
 }
 
 function isDuplicateChatEvent(eventState: string, event: Record<string, unknown>): boolean {
@@ -2302,6 +2412,7 @@ function bindRunToSession(
 function clearRunBinding(set: ChatStoreSet, runId: string | null | undefined): void {
   const normalizedRunId = (runId || '').trim();
   if (!normalizedRunId) return;
+  _turnStartTimestamp.delete(normalizedRunId);
   set((state) => {
     if (!state.runSessionIndex?.[normalizedRunId]) return {};
     const nextRunSessionIndex = { ...(state.runSessionIndex ?? {}) };
@@ -3977,10 +4088,18 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         });
       };
 
-      const observeHistoryState = (filteredMsgs: RawMessage[], userMs: number) => {
+      const observeHistoryState = (
+        filteredMsgs: RawMessage[],
+        normalizedMsgs: RawMessage[],
+        userMs: number,
+      ) => {
+        const isCurrentTurnMessage = (message: RawMessage): boolean => {
+          if (!userMs || !message.timestamp) return true;
+          return isTimestampAtOrAfter(userMs, message.timestamp);
+        };
         const hasSettledAssistant = [...filteredMsgs].some((message) => {
           if (message.role !== 'assistant') return false;
-          if (userMs && message.timestamp && toMs(message.timestamp) < userMs) return false;
+          if (!isCurrentTurnMessage(message)) return false;
           return hasAssistantFinalTextContent(message) || isEmptyAssistantResponse(message);
         });
         const orderedAssistantAfterUser = (() => {
@@ -3991,10 +4110,20 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
             && (hasAssistantFinalTextContent(message) || isEmptyAssistantResponse(message))
           ));
         })();
+        const controlAssistantAfterUser = (() => {
+          const userIndex = findLastUserMessageIndex(normalizedMsgs);
+          const candidates = userIndex >= 0 ? normalizedMsgs.slice(userIndex + 1) : normalizedMsgs;
+          return [...candidates].reverse().find((message) => (
+            message.role === 'assistant'
+            && isInternalAssistantControlMessage(message)
+            && isCurrentTurnMessage(message)
+          ));
+        })();
         return {
-          loadedHistoryHasSettledAssistant: hasSettledAssistant,
+          loadedHistoryHasSettledAssistant: hasSettledAssistant || controlAssistantAfterUser != null,
           loadedHistoryOrderedAssistantAfterUser: orderedAssistantAfterUser,
-          loadedHistoryHasOrderedAssistantAfterUser: orderedAssistantAfterUser != null,
+          loadedHistoryControlAssistantAfterUser: controlAssistantAfterUser,
+          loadedHistoryHasOrderedAssistantAfterUser: orderedAssistantAfterUser != null || controlAssistantAfterUser != null,
         };
       };
 
@@ -4098,6 +4227,9 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
               return toMs(msg.timestamp) >= staleStreamingReferenceTs;
             })
           : undefined;
+        const historyControlAssistant = (effectiveHistoryIsSendingNow || historyPendingFinal)
+          ? observations.loadedHistoryControlAssistantAfterUser
+          : undefined;
         const historySettledAssistantError = historySettledAssistant
           ? getAssistantRuntimeErrorNotice(historySettledAssistant)
           : null;
@@ -4140,6 +4272,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           shouldRetryIncompleteHistory,
           historyRecentAssistant,
           historyEmptyAssistant,
+          historyControlAssistant,
           historyRecentAssistantError,
           historySettledAssistant,
           historySettledAssistantError,
@@ -4157,7 +4290,8 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       ): Partial<ChatState> => {
         const shouldFinalizeFromHistory = sm.historyRecentAssistant && !sm.shouldDeferHistoryCurrentTurn;
         const shouldFinalizeEmptyAssistant = sm.historyEmptyAssistant && !sm.shouldDeferHistoryCurrentTurn;
-        const nextIsRunning = shouldFinalizeFromHistory || shouldFinalizeEmptyAssistant
+        const shouldFinalizeControlAssistant = sm.historyControlAssistant != null;
+        const nextIsRunning = shouldFinalizeFromHistory || shouldFinalizeEmptyAssistant || shouldFinalizeControlAssistant
           ? false
           : sm.effectiveHistoryIsSendingNow;
 
@@ -4183,7 +4317,21 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         return {
           ...baseState,
           sessionRunningState,
-          ...(shouldFinalizeFromHistory
+          ...(shouldFinalizeControlAssistant
+            ? {
+                sending: false,
+                activeRunId: null,
+                sendStage: null,
+                pendingFinal: false,
+                lastUserMessageAt: null,
+                streamingText: '',
+                streamingMessage: null,
+                streamingTools: [],
+                pendingToolImages: [],
+                sessionNotice: null,
+                error: null,
+              }
+            : shouldFinalizeFromHistory
             ? {
                 sending: false,
                 activeRunId: null,
@@ -4252,10 +4400,10 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         messages: RawMessage[],
         restoredViewStillWaiting: boolean,
       ) => {
-        if (sm.historyRecentAssistant || sm.historyEmptyAssistant || sm.historySettledAssistant || observations.loadedHistoryHasOrderedAssistantAfterUser || sm.shouldDeferSettledHistoryFinal) {
+        if (sm.historyRecentAssistant || sm.historyEmptyAssistant || sm.historyControlAssistant || sm.historySettledAssistant || observations.loadedHistoryHasOrderedAssistantAfterUser || sm.shouldDeferSettledHistoryFinal) {
           clearHistoryPoll();
         }
-        if (sm.historyRecentAssistant || sm.historyEmptyAssistant || sm.historySettledAssistant || observations.loadedHistoryHasOrderedAssistantAfterUser) {
+        if (sm.historyRecentAssistant || sm.historyEmptyAssistant || sm.historyControlAssistant || sm.historySettledAssistant || observations.loadedHistoryHasOrderedAssistantAfterUser) {
           clearNoResponseRecovery(currentSessionKey);
         }
         if (sm.shouldRetryIncompleteHistory) {
@@ -4322,93 +4470,103 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         });
       };
 
-      const applyLoadedMessages = (rawMessages: RawMessage[], thinkingLevel: string | null, isLoadMore = false, pageState?: { cursor?: string | null; hasMore?: boolean } | null) => {
-      if (!isCurrentSession()) return;
+      const applyLoadedMessages = (
+        rawMessages: RawMessage[],
+        thinkingLevel: string | null,
+        isLoadMore = false,
+        pageState?: { cursor?: string | null; hasMore?: boolean } | null,
+        source: HistoryMessageSource = 'gateway',
+      ) => {
+        if (!isCurrentSession()) return;
 
-      // 1. Validate
-      const validated = validateMessageArray(rawMessages);
+        // 1. Validate
+        const validated = validateMessageArray(rawMessages);
 
-      // 2. Normalize & enrich
-      const normalizedMessages = normalizeMessagePipeline(validated);
-      const filteredMessages = filterMessagePipeline(normalizedMessages);
-      const enrichedMessages = enrichCachedAttachments(filteredMessages, _imageCache);
+        // 2. Normalize & enrich. Official OpenClaw chat.history already returns
+        // display-normalized rows, while local transcript fallback can still contain
+        // raw tool_result/system/control records.
+        const normalizedMessages = normalizeMessagePipeline(validated);
+        const filteredMessages = source === 'gateway'
+          ? normalizeDisplayHistoryPipeline(validated)
+          : filterMessagePipeline(normalizedMessages);
+        const enrichedMessages = enrichCachedAttachments(filteredMessages, _imageCache);
 
-      if (isLoadMore) {
-        const existingKeys = new Set(get().messages.map((message) => (
-          message.id
-            ? `id:${message.id}`
-            : `content:${message.role}:${message.timestamp ?? ''}:${buildMessageContentKey(message.content)}`
-        )));
-        const olderMessages = enrichedMessages.filter((message) => {
-          const key = message.id
-            ? `id:${message.id}`
-            : `content:${message.role}:${message.timestamp ?? ''}:${buildMessageContentKey(message.content)}`;
-          if (existingKeys.has(key)) return false;
-          existingKeys.add(key);
-          return true;
-        });
-        set((state) => ({
-          messages: dedupeMessagePipeline([...olderMessages, ...state.messages]),
-          loadingMoreHistory: false,
-          loading: false,
-          historyCursor: pageState?.cursor ?? null,
-          hasMoreHistory: pageState?.hasMore === true,
-        }));
-        void loadMissingPreviews(olderMessages, currentSessionKey).then((updated) => {
-          if (!isCurrentSession() || !updated) return;
+        if (isLoadMore) {
+          const existingKeys = new Set(get().messages.map((message) => (
+            message.id
+              ? `id:${message.id}`
+              : `content:${message.role}:${message.timestamp ?? ''}:${buildMessageContentKey(message.content)}`
+          )));
+          const olderMessages = enrichedMessages.filter((message) => {
+            const key = message.id
+              ? `id:${message.id}`
+              : `content:${message.role}:${message.timestamp ?? ''}:${buildMessageContentKey(message.content)}`;
+            if (existingKeys.has(key)) return false;
+            existingKeys.add(key);
+            return true;
+          });
           set((state) => ({
-            messages: mergeHydratedMessages(state.messages, olderMessages),
+            messages: dedupeMessagePipeline([...olderMessages, ...state.messages]),
+            loadingMoreHistory: false,
+            loading: false,
+            historyCursor: pageState?.cursor ?? null,
+            hasMoreHistory: pageState?.hasMore === true,
           }));
-        });
-        return;
-      }
+          void loadMissingPreviews(olderMessages, currentSessionKey).then((updated) => {
+            if (!isCurrentSession() || !updated) return;
+            set((state) => ({
+              messages: mergeHydratedMessages(state.messages, olderMessages),
+            }));
+          });
+          return;
+        }
 
-      // 3. Observe history state
-      const userMsgAt = get().lastUserMessageAt;
-      const historyUserMs = userMsgAt ? toMs(userMsgAt) : 0;
-      const observations = observeHistoryState(filteredMessages, historyUserMs);
+        // 3. Observe history state
+        const userMsgAt = get().lastUserMessageAt;
+        const historyUserMs = userMsgAt ? toMs(userMsgAt) : 0;
+        const observations = observeHistoryState(filteredMessages, normalizedMessages, historyUserMs);
 
-      // 4. Merge with local state
-      let finalMessages = enrichedMessages;
-      if (get().sending && userMsgAt) {
-        finalMessages = preserveOptimisticUser(get().messages, enrichedMessages, toMs(userMsgAt));
-      }
-      if ((get().sending || quiet) && userMsgAt && !observations.loadedHistoryHasSettledAssistant) {
-        finalMessages = preservePendingAssistantMessages(get().messages, finalMessages, userMsgAt);
-      }
-      finalMessages = preserveLocalUnpersistedTurnSuffix(get().messages, finalMessages);
+        // 4. Merge with local state
+        let finalMessages = enrichedMessages;
+        if (get().sending && userMsgAt) {
+          finalMessages = preserveOptimisticUser(get().messages, enrichedMessages, toMs(userMsgAt));
+        }
+        if ((get().sending || quiet) && userMsgAt && !observations.loadedHistoryHasSettledAssistant) {
+          finalMessages = preservePendingAssistantMessages(get().messages, finalMessages, userMsgAt);
+        }
+        finalMessages = preserveLocalUnpersistedTurnSuffix(get().messages, finalMessages);
 
-      // 5. Recover session view
-      let recoveredSessionView = restoreSessionView(currentSessionKey);
-      if (!hasRecoverableSessionView(recoveredSessionView)) {
-        recoveredSessionView = readMatchingPersistedSessionView(finalMessages) ?? recoveredSessionView;
-      }
-      const restoredViewStillWaiting = false;
+        // 5. Recover session view
+        let recoveredSessionView = restoreSessionView(currentSessionKey);
+        if (!hasRecoverableSessionView(recoveredSessionView)) {
+          recoveredSessionView = readMatchingPersistedSessionView(finalMessages) ?? recoveredSessionView;
+        }
+        const restoredViewStillWaiting = false;
 
-      // 6. Compute state machine
-      const sm = computeHistoryStateMachine(filteredMessages, finalMessages, observations, restoredViewStillWaiting, recoveredSessionView);
+        // 6. Compute state machine
+        const sm = computeHistoryStateMachine(filteredMessages, finalMessages, observations, restoredViewStillWaiting, recoveredSessionView);
 
-      // 7. Deduplicate
-      const deferredMergeResult = sm.shouldDeferHistoryCurrentTurn
-        ? mergeDeferredCurrentTurnMessages(get().messages, finalMessages, sm.effectiveHistoryLastUserMessageAt)
-        : { messages: finalMessages, appendedProcessCount: 0 };
-      const mergedMessages = dedupeMessagePipeline(deferredMergeResult.messages);
+        // 7. Deduplicate
+        const deferredMergeResult = sm.shouldDeferHistoryCurrentTurn
+          ? mergeDeferredCurrentTurnMessages(get().messages, finalMessages, sm.effectiveHistoryLastUserMessageAt)
+          : { messages: finalMessages, appendedProcessCount: 0 };
+        const mergedMessages = dedupeMessagePipeline(deferredMergeResult.messages);
 
-      // 8. Set state
-      const stateUpdate = buildHistorySetState(sm, mergedMessages, thinkingLevel, restoredViewStillWaiting, recoveredSessionView, deferredMergeResult, pageState);
-      set(stateUpdate);
+        // 8. Set state
+        const stateUpdate = buildHistorySetState(sm, mergedMessages, thinkingLevel, restoredViewStillWaiting, recoveredSessionView, deferredMergeResult, pageState);
+        set(stateUpdate);
 
-      // 9. Side effects
-      handlePostLoadSideEffects(sm, observations, mergedMessages, restoredViewStillWaiting);
+        // 9. Side effects
+        handlePostLoadSideEffects(sm, observations, mergedMessages, restoredViewStillWaiting);
       };
 
       let localHistoryFallback: Awaited<ReturnType<typeof loadLocalSessionHistory>> | null = null;
 
-        try {
-          const stateBeforeHistoryLoad = get();
-          const shouldTryLocalSessionHistory = !isCronSessionKey(currentSessionKey)
-            && (!stateBeforeHistoryLoad.sending || quiet);
-          if (shouldTryLocalSessionHistory) {
+      try {
+        const stateBeforeHistoryLoad = get();
+        const shouldTryLocalSessionHistory = !isCronSessionKey(currentSessionKey)
+          && (!stateBeforeHistoryLoad.sending || quiet);
+        if (shouldTryLocalSessionHistory) {
           const localHistory = await loadLocalSessionHistory(currentSessionKey, historyLimit, cursor);
           if (localHistory.resolved) {
             const localHistoryHasUsablePage = localHistory.messages.length > 0 || localHistory.hasMore || loadMore;
@@ -4417,7 +4575,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
                 !stateBeforeHistoryLoad.sending
                 || shouldUseLocalHistoryDuringActiveSend(localHistory.messages, stateBeforeHistoryLoad)
               ) {
-                applyLoadedMessages(localHistory.messages, localHistory.thinkingLevel, loadMore, localHistory);
+                applyLoadedMessages(localHistory.messages, localHistory.thinkingLevel, loadMore, localHistory, 'local');
                 return;
               }
               localHistoryFallback = localHistory;
@@ -4425,41 +4583,41 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           }
         }
 
-          const data = await useGatewayStore.getState().rpc<Record<string, unknown>>(
-            'chat.history',
-            { sessionKey: currentSessionKey, limit: historyLimit, turnLimit: CHAT_HISTORY_DEFAULT_TURN_LIMIT, cursor, ...(cursor ? { direction: 'before' as const } : {}) },
-            CHAT_HISTORY_RPC_TIMEOUT_MS,
-          );
-          if (data) {
-            let rawMessages = Array.isArray(data.messages) ? data.messages as RawMessage[] : [];
-            const thinkingLevel = data.thinkingLevel ? String(data.thinkingLevel) : null;
-            const nextCursor = typeof data.cursor === 'string' ? data.cursor : null;
-            const hasMore = data.hasMore === true;
-            if (rawMessages.length === 0 && isCronSessionKey(currentSessionKey)) {
-              rawMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
-            }
-
-            applyLoadedMessages(rawMessages, thinkingLevel, loadMore, { cursor: nextCursor, hasMore });
-          } else {
-            const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
-            if (fallbackMessages.length > 0) {
-              applyLoadedMessages(fallbackMessages, null, loadMore, null);
-            } else if (localHistoryFallback) {
-              applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore, localHistoryFallback);
-            } else {
-              applyLoadFailure('Failed to load chat history');
-            }
+        const data = await useGatewayStore.getState().rpc<Record<string, unknown>>(
+          'chat.history',
+          { sessionKey: currentSessionKey, limit: historyLimit, turnLimit: CHAT_HISTORY_DEFAULT_TURN_LIMIT, cursor, ...(cursor ? { direction: 'before' as const } : {}) },
+          CHAT_HISTORY_RPC_TIMEOUT_MS,
+        );
+        if (data) {
+          let rawMessages = Array.isArray(data.messages) ? data.messages as RawMessage[] : [];
+          const thinkingLevel = data.thinkingLevel ? String(data.thinkingLevel) : null;
+          const nextCursor = typeof data.cursor === 'string' ? data.cursor : null;
+          const hasMore = data.hasMore === true;
+          if (rawMessages.length === 0 && isCronSessionKey(currentSessionKey)) {
+            rawMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
           }
-        } catch (err) {
-          console.warn('Failed to load chat history:', err);
+
+          applyLoadedMessages(rawMessages, thinkingLevel, loadMore, { cursor: nextCursor, hasMore }, 'gateway');
+        } else {
           const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
           if (fallbackMessages.length > 0) {
-            applyLoadedMessages(fallbackMessages, null, loadMore, null);
+            applyLoadedMessages(fallbackMessages, null, loadMore, null, 'cron');
           } else if (localHistoryFallback) {
-            applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore, localHistoryFallback);
+            applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore, localHistoryFallback, 'local');
           } else {
-            applyLoadFailure(String(err));
+            applyLoadFailure('Failed to load chat history');
           }
+        }
+      } catch (err) {
+        console.warn('Failed to load chat history:', err);
+        const fallbackMessages = await loadCronFallbackMessages(currentSessionKey, historyLimit);
+        if (fallbackMessages.length > 0) {
+          applyLoadedMessages(fallbackMessages, null, loadMore, null, 'cron');
+        } else if (localHistoryFallback) {
+          applyLoadedMessages(localHistoryFallback.messages, localHistoryFallback.thinkingLevel, loadMore, localHistoryFallback, 'local');
+        } else {
+          applyLoadFailure(String(err));
+        }
       }
     })();
 
@@ -4829,9 +4987,13 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
 
   handleChatEvent: (event: Record<string, unknown>) => {
     const runId = String(event.runId || '');
-    const eventState = String(event.state || '');
     const eventSessionKey = event.sessionKey != null ? String(event.sessionKey) : null;
     const { activeRunId, currentSessionKey, sessions, runSessionIndex, sending } = get();
+    const adaptedForCurrentSession = adaptChatEvent(
+      event,
+      getSessionRuntimeStateValue(get(), currentSessionKey).streamingMessage as RawMessage | null | undefined,
+    );
+    const eventState = adaptedForCurrentSession.state;
     const resolvedEventSessionKey = eventSessionKey != null
       ? resolveSessionKeyAlias(eventSessionKey, [currentSessionKey, ...sessions.map((session) => session.key)])
       : null;
@@ -4855,42 +5017,27 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       return;
     }
     if (targetSessionKey && !sessionKeysMatch(targetSessionKey, currentSessionKey)) {
-      let resolvedState = eventState;
-      if (!resolvedState && event.message && typeof event.message === 'object') {
-        const msg = event.message as Record<string, unknown>;
-        const stopReason = msg.stopReason ?? msg.stop_reason;
-        if (stopReason) {
-          resolvedState = 'final';
-        } else if (msg.role || msg.content) {
-          resolvedState = 'delta';
-        }
-      }
-      applyDetachedSessionRuntimeEvent(set, targetSessionKey, { event, resolvedState, runId });
+      const detachedRuntime = getSessionRuntimeStateValue(get(), targetSessionKey);
+      const adaptedDetachedEvent = adaptChatEvent(event, detachedRuntime.streamingMessage as RawMessage | null | undefined);
+      const resolvedState = adaptedDetachedEvent.state;
+      applyDetachedSessionRuntimeEvent(set, targetSessionKey, {
+        event: adaptedDetachedEvent.event,
+        resolvedState,
+        runId,
+      });
       if (resolvedState === 'final' || resolvedState === 'error' || resolvedState === 'aborted') {
         clearRunBinding(set, runId);
       }
       return;
     }
 
-    if (isDuplicateChatEvent(eventState, event)) return;
+    const adaptedEvent = adaptedForCurrentSession.event;
+    if (isDuplicateChatEvent(eventState, adaptedEvent)) return;
 
     _lastChatEventAt = Date.now();
 
-    // Defensive: if state is missing but we have a message, try to infer state.
-    let resolvedState = eventState;
-    if (!resolvedState && event.message && typeof event.message === 'object') {
-      const msg = event.message as Record<string, unknown>;
-      const stopReason = msg.stopReason ?? msg.stop_reason;
-      if (stopReason) {
-        resolvedState = 'final';
-      } else if (msg.role || msg.content) {
-        resolvedState = 'delta';
-      }
-    }
-
-    const eventMessage = event.message && typeof event.message === 'object'
-      ? event.message as RawMessage
-      : null;
+    const resolvedState = eventState;
+    const eventMessage = adaptedForCurrentSession.message;
     const eventBelongsToDifferentActiveRun = !!activeRunId && !!runId && runId !== activeRunId;
     if ((resolvedState === 'delta' || resolvedState === 'final') && eventMessage) {
       let mergedIntoSettledTurn = false;
@@ -4989,9 +5136,9 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           pendingDeltaClearError = true;
         }
         recordIncomingEvent();
-        const updates = collectToolUpdates(event.message, resolvedState);
-        if (event.message && typeof event.message === 'object') {
-          pendingDeltaMessages.push(event.message as RawMessage);
+        const updates = collectToolUpdates(eventMessage, resolvedState);
+        if (eventMessage) {
+          pendingDeltaMessages.push(eventMessage);
         }
         mergePendingDeltaUpdates(updates);
         set({ sendStage: 'running', sessionNotice: null });
@@ -5005,7 +5152,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
           set({ error: null, sessionNotice: null });
         }
         // Message complete - add to history and clear streaming
-        const finalMsg = event.message as RawMessage | undefined;
+        const finalMsg = eventMessage ?? undefined;
         if (finalMsg) {
           const updates = collectToolUpdates(finalMsg, resolvedState);
           if (isToolResultRole(finalMsg.role)) {
@@ -5247,7 +5394,7 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
       case 'error': {
         flushPendingDelta(set);
         clearHistoryIncompleteRetry(currentSessionKey);
-        const errorMsg = String(event.errorMessage || 'An error occurred');
+        const errorMsg = String(adaptedEvent.errorMessage || 'An error occurred');
         const wasSending = get().sending;
 
         // Snapshot the current streaming message into messages[] so partial
@@ -5351,11 +5498,11 @@ export const useChatStore = create<ChatState>((baseSet, get) => {
         // with a message, attempt to process it as streaming data. This handles
         // edge cases where the Gateway sends events without a state field.
         const { sending } = get();
-        if (sending && event.message && typeof event.message === 'object') {
-          console.warn(`[handleChatEvent] Unknown event state "${resolvedState}", treating message as streaming delta. Event keys:`, Object.keys(event));
-          const updates = collectToolUpdates(event.message, 'delta');
+        if (sending && eventMessage) {
+          console.warn(`[handleChatEvent] Unknown event state "${resolvedState}", treating message as streaming delta. Event keys:`, Object.keys(adaptedEvent));
+          const updates = collectToolUpdates(eventMessage, 'delta');
           set((s) => ({
-            streamingMessage: event.message ?? s.streamingMessage,
+            streamingMessage: eventMessage ?? s.streamingMessage,
             sendStage: 'running',
             streamingTools: updates.length > 0 ? upsertToolStatuses(s.streamingTools, updates) : s.streamingTools,
           }));

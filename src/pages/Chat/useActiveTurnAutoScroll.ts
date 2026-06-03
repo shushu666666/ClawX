@@ -9,6 +9,8 @@ import {
   type ChatScrollTopTarget,
   DETACHED_USER_SCROLL_CAPTURE_MS,
   getPinnedBottomScrollTop,
+  isPrimaryPointerIntent,
+  isScrollIntentKeyboardEvent,
 } from './chat-scroll-types';
 
 export type ActiveTurnAutoScrollModel = {
@@ -100,7 +102,7 @@ export function useActiveTurnUserScrollIntentEffect(params: {
       handleActiveTurnUserInterrupt();
     };
     const handlePointerDown = (event: PointerEvent) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      if (!isPrimaryPointerIntent(event)) return;
 
       const target = event.target;
       if (!(target instanceof Node)) return;
@@ -111,7 +113,7 @@ export function useActiveTurnUserScrollIntentEffect(params: {
       }
     };
     const handleKeyboardInterrupt = (event: KeyboardEvent) => {
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'PageUp' || event.key === 'PageDown' || event.key === 'Home' || event.key === 'End' || event.key === ' ') {
+      if (isScrollIntentKeyboardEvent(event)) {
         releaseFollowForUserIntent(true);
       }
     };
@@ -132,10 +134,12 @@ export function useActiveTurnUserScrollIntentEffect(params: {
   }, [
     activeTurnScrollKey,
     captureDetachedViewport,
+    detachedViewportRefreshUntilRef,
     handleActiveTurnUserInterrupt,
     isFollowingLatest,
     scrollContainerNode,
     sending,
+    userScrollIntentUntilRef,
   ]);
 }
 
@@ -208,12 +212,18 @@ export function useActiveTurnAutoScrollModeEffect(params: {
     setActiveTurnUserInterruptVersion((value) => value + 1);
   }, [
     activeTurnScrollKey,
+    activeTurnAutoScrollModeRef,
+    activeTurnAutoScrollTargetRef,
+    activeTurnTrackedTurnKeyRef,
     cancelPendingSessionEntryBottom,
     cancelScrollTopTransition,
     currentSessionKey,
     isFollowingLatest,
     isScrollNearBottom,
+    pendingLocalSendFollowBottomRef,
     sending,
+    setActiveTurnUserInterruptVersion,
+    suppressedAutoFollowTurnKeyRef,
   ]);
 }
 
@@ -314,23 +324,9 @@ export function useActiveTurnAutoScrollMegaEffect(params: {
       cancelAnimationFrame(frame1);
       handleActiveTurnUserInterrupt();
     };
-    const handleKeyboardInterrupt = (event: KeyboardEvent) => {
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'PageUp' || event.key === 'PageDown' || event.key === 'Home' || event.key === 'End' || event.key === ' ') {
-        releaseTopLock();
-      }
-    };
     const handlePointerScrollIntentStart = (event: PointerEvent) => {
+      if (!isPrimaryPointerIntent(event)) return;
       pointerScrollIntentActive = true;
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-
-      const scrollElement = scrollContainerRef.current;
-      const target = event.target;
-      if (!scrollElement || !(target instanceof Node)) return;
-
-      const contentColumn = scrollElement.querySelector<HTMLElement>('[data-testid="chat-content-column"]');
-      if (contentColumn?.contains(target)) {
-        releaseTopLock();
-      }
     };
     const clearPointerScrollIntent = () => {
       pointerScrollIntentActive = false;
@@ -361,13 +357,10 @@ export function useActiveTurnAutoScrollMegaEffect(params: {
         : null;
 
       scrollElement.addEventListener('scroll', handleManualScroll, { passive: true });
-      scrollElement.addEventListener('wheel', releaseTopLock, { passive: true });
-      scrollElement.addEventListener('touchmove', releaseTopLock, { passive: true });
       scrollElement.addEventListener('pointerdown', handlePointerScrollIntentStart, { passive: true });
       scrollElement.addEventListener('pointerup', clearPointerScrollIntent, { passive: true });
       scrollElement.addEventListener('pointercancel', clearPointerScrollIntent, { passive: true });
       scrollElement.addEventListener('pointerleave', clearPointerScrollIntent, { passive: true });
-      scrollElement.addEventListener('keydown', handleKeyboardInterrupt);
       resizeObserver?.observe(scrollElement);
       const contentColumn = scrollElement.querySelector<HTMLElement>('[data-testid="chat-content-column"]');
       if (contentColumn) {
@@ -381,24 +374,25 @@ export function useActiveTurnAutoScrollMegaEffect(params: {
     return () => {
       resizeObserver?.disconnect();
       attachedScrollElement?.removeEventListener('scroll', handleManualScroll);
-      attachedScrollElement?.removeEventListener('wheel', releaseTopLock);
-      attachedScrollElement?.removeEventListener('touchmove', releaseTopLock);
       attachedScrollElement?.removeEventListener('pointerdown', handlePointerScrollIntentStart);
       attachedScrollElement?.removeEventListener('pointerup', clearPointerScrollIntent);
       attachedScrollElement?.removeEventListener('pointercancel', clearPointerScrollIntent);
       attachedScrollElement?.removeEventListener('pointerleave', clearPointerScrollIntent);
-      attachedScrollElement?.removeEventListener('keydown', handleKeyboardInterrupt);
       cancelScrollTopTransition();
       cancelAnimationFrame(readinessFrame);
       cancelAnimationFrame(frame1);
     };
   }, [
     activeTurnScrollKey,
+    activeTurnAutoScrollModeRef,
+    activeTurnAutoScrollTargetRef,
     activeTurnUserInterruptVersion,
     applyScrollTopTo,
     cancelScrollTopTransition,
     currentSessionKey,
     handleActiveTurnUserInterrupt,
+    scrollContainerRef,
     sending,
+    suppressedAutoFollowTurnKeyRef,
   ]);
 }

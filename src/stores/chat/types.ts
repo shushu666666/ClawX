@@ -9,7 +9,7 @@ export interface AttachedFileMeta {
 
 /** Raw message from OpenClaw chat.history */
 export interface RawMessage {
-  role: 'user' | 'assistant' | 'system' | 'toolresult';
+  role: 'user' | 'assistant' | 'system' | 'toolresult' | 'tool_result';
   content: unknown; // string | ContentBlock[]
   timestamp?: number;
   id?: string;
@@ -18,13 +18,21 @@ export interface RawMessage {
   api?: string;
   modelRef?: string;
   stopReason?: string;
+  stop_reason?: string;
   errorMessage?: string;
+  usage?: unknown;
   toolCallId?: string;
   toolName?: string;
+  MediaPath?: string;
+  MediaPaths?: string[];
+  MediaType?: string;
+  MediaTypes?: string[];
   details?: unknown;
   isError?: boolean;
   /** Local-only: file metadata for user-uploaded attachments (not sent to/from Gateway) */
   _attachedFiles?: AttachedFileMeta[];
+  /** Local-only: original assistant text leaked reasoning before ending in an internal control token. */
+  _assistantControlFromLeakedReasoning?: 'HEARTBEAT_OK' | 'NO_REPLY';
 }
 
 /** Content block inside a message */

@@ -4,6 +4,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ForwardedRef,
   type ReactNode,
   type RefCallback,
@@ -23,6 +24,12 @@ const CHAT_SCROLL_TOP_BREATHING_ROOM_PX = 20;
 const CHAT_SCROLL_TOP_LOAD_THRESHOLD_PX = 24;
 const CHAT_HISTORY_LOAD_MORE_COOLDOWN_MS = 300;
 const CHAT_VIRTUOSO_FIRST_ITEM_INDEX_BASE = 1_000_000;
+
+type StableFirstItemIndexState = {
+  sessionKey: string;
+  firstItemIndex: number;
+  itemKeys: string[];
+};
 
 type ChatTranscriptListProps = {
   chatListContext: ChatVirtuosoContext;
@@ -189,6 +196,46 @@ const ChatVirtuosoItem = forwardRef<HTMLDivElement, ItemProps<ChatListItem> & Co
   },
 );
 
+function resolveStableFirstItemIndex(
+  previous: StableFirstItemIndexState | null,
+  sessionKey: string,
+  itemKeys: string[],
+): StableFirstItemIndexState {
+  const resetIndex = CHAT_VIRTUOSO_FIRST_ITEM_INDEX_BASE - itemKeys.length;
+  if (!previous || previous.sessionKey !== sessionKey) {
+    return { sessionKey, firstItemIndex: resetIndex, itemKeys };
+  }
+
+  if (itemKeys.length === 0 || previous.itemKeys.length === 0) {
+    return { sessionKey, firstItemIndex: resetIndex, itemKeys };
+  }
+
+  const previousFirstKey = previous.itemKeys[0];
+  const previousFirstPosition = itemKeys.indexOf(previousFirstKey);
+  if (previousFirstPosition === 0) {
+    return { sessionKey, firstItemIndex: previous.firstItemIndex, itemKeys };
+  }
+  if (previousFirstPosition > 0) {
+    return {
+      sessionKey,
+      firstItemIndex: previous.firstItemIndex - previousFirstPosition,
+      itemKeys,
+    };
+  }
+
+  return { sessionKey, firstItemIndex: resetIndex, itemKeys };
+}
+
+function areStableFirstItemIndexStatesEqual(
+  left: StableFirstItemIndexState,
+  right: StableFirstItemIndexState,
+): boolean {
+  return left.sessionKey === right.sessionKey
+    && left.firstItemIndex === right.firstItemIndex
+    && left.itemKeys.length === right.itemKeys.length
+    && left.itemKeys.every((key, index) => key === right.itemKeys[index]);
+}
+
 function ChatLoadingTranscript({
   setScrollContainerNode,
   contentColumnMeasureRef,
@@ -292,6 +339,14 @@ export function ChatTranscriptList({
   const loadingMoreHistoryRef = useRef(loadingMoreHistory);
   const previousSessionKeyRef = useRef(currentSessionKey);
   const unlockLoadMoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [storedFirstItemIndexState, setStoredFirstItemIndexState] = useState<StableFirstItemIndexState>(() => {
+    const itemKeys = chatListItems.map((item) => item.key);
+    return {
+      sessionKey: currentSessionKey,
+      firstItemIndex: CHAT_VIRTUOSO_FIRST_ITEM_INDEX_BASE - itemKeys.length,
+      itemKeys,
+    };
+  });
 
   const clearUnlockLoadMoreTimer = useCallback(() => {
     if (unlockLoadMoreTimerRef.current == null) return;
@@ -354,6 +409,16 @@ export function ChatTranscriptList({
     ...chatListContext,
     onTopBoundaryInteraction: handleTopBoundaryInteraction,
   }), [chatListContext, handleTopBoundaryInteraction]);
+  const itemKeys = useMemo(() => chatListItems.map((item) => item.key), [chatListItems]);
+  const firstItemIndexState = useMemo(() => resolveStableFirstItemIndex(
+    storedFirstItemIndexState,
+    currentSessionKey,
+    itemKeys,
+  ), [currentSessionKey, itemKeys, storedFirstItemIndexState]);
+
+  if (!areStableFirstItemIndexStatesEqual(storedFirstItemIndexState, firstItemIndexState)) {
+    setStoredFirstItemIndexState(firstItemIndexState);
+  }
 
   if (showSessionLoadingState) {
     return (
@@ -385,7 +450,7 @@ export function ChatTranscriptList({
       increaseViewportBy={{ top: 0, bottom: 360 }}
       context={chatListContextWithTopBoundary}
       computeItemKey={(_, item) => item.key}
-      firstItemIndex={CHAT_VIRTUOSO_FIRST_ITEM_INDEX_BASE - chatListItems.length}
+      firstItemIndex={firstItemIndexState.firstItemIndex}
       initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
       startReached={handleTopBoundaryInteraction}
       components={{

@@ -46,6 +46,7 @@ import { checkUvInstalled, installUv, setupManagedPython } from '../utils/uv-set
 import {
   ensureDingTalkPluginInstalled,
   ensureFeishuPluginInstalled,
+  ensureQQBotPluginInstalled,
   ensureWeComPluginInstalled,
 } from '../utils/plugin-install';
 import { updateSkillConfig, getSkillConfig, getAllSkillConfigs } from '../utils/skill-config';
@@ -267,8 +268,8 @@ function registerUnifiedRequestHandlers(gatewayManager: GatewayManager): void {
           }
           if (request.action === 'validateKey') {
             const payload = request.payload as
-              | { providerId?: string; apiKey?: string; options?: { baseUrl?: string; apiProtocol?: string } }
-              | [string, string, { baseUrl?: string; apiProtocol?: string }?]
+              | { providerId?: string; apiKey?: string; options?: { baseUrl?: string; apiProtocol?: string; model?: string } }
+              | [string, string, { baseUrl?: string; apiProtocol?: string; model?: string }?]
               | undefined;
             const providerId = Array.isArray(payload) ? payload[0] : payload?.providerId;
             const apiKey = Array.isArray(payload) ? payload[1] : payload?.apiKey;
@@ -285,6 +286,7 @@ function registerUnifiedRequestHandlers(gatewayManager: GatewayManager): void {
             data = await validateApiKeyWithProvider(providerType, apiKey, {
               baseUrl: resolvedBaseUrl,
               apiProtocol: resolvedProtocol,
+              model: options?.model,
             });
             break;
           }
@@ -1366,52 +1368,6 @@ function registerGatewayHandlers(
     }
   });
 
-  ipcMain.handle('chat:sendWithMedia', async (_, params: {
-    sessionKey: string;
-    message: string;
-    deliver?: boolean;
-    idempotencyKey: string;
-    media?: Array<{ filePath: string; mimeType: string; fileName: string }>;
-  }) => {
-    try {
-      const fsP = await import('fs/promises');
-      const attachmentsForRpc: Array<{ content: string; mimeType: string; fileName: string }> = [];
-
-      if (params.media && params.media.length > 0) {
-        for (const m of params.media) {
-          if (!m) continue;
-          try {
-            const fileBuffer = await fsP.readFile(m.filePath);
-            const base64 = fileBuffer.toString('base64');
-            attachmentsForRpc.push({ content: base64, mimeType: m.mimeType, fileName: m.fileName });
-            logger.info(`[chat:sendWithMedia] Loaded file: ${m.fileName} (${m.mimeType}), size: ${fileBuffer.length}`);
-          } catch (readErr) {
-            logger.error(`[chat:sendWithMedia] Failed to read file ${m.filePath}: ${String(readErr)}`);
-          }
-        }
-      }
-
-      const rpcParams: Record<string, unknown> = {
-        sessionKey: params.sessionKey,
-        message: params.message,
-        deliver: params.deliver ?? false,
-        idempotencyKey: params.idempotencyKey,
-      };
-      if (attachmentsForRpc.length > 0) {
-        rpcParams.attachments = attachmentsForRpc;
-      }
-
-      logger.info(`[chat:sendWithMedia] Sending: message="${params.message.substring(0, 100)}", attachments=${attachmentsForRpc.length}`);
-
-      const result = await gatewayManager.rpc('chat.send', rpcParams, 120000);
-      logger.info(`[chat:sendWithMedia] RPC result: ${JSON.stringify(result)}`);
-      return { success: true, result };
-    } catch (error) {
-      logger.error(`[chat:sendWithMedia] Error: ${String(error)}`);
-      return { success: false, error: String(error) };
-    }
-  });
-
   // Get the Control UI URL with token for embedding
   ipcMain.handle('gateway:getControlUiUrl', async () => {
     try {
@@ -1446,12 +1402,6 @@ function registerGatewayHandlers(
   gatewayManager.on('status', (status) => {
     if (!mainWindow.isDestroyed()) {
       mainWindow.webContents.send('gateway:status-changed', status);
-    }
-  });
-
-  gatewayManager.on('message', (message) => {
-    if (!mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('gateway:message', message);
     }
   });
 
@@ -1604,7 +1554,22 @@ function registerOpenClawHandlers(gatewayManager: GatewayManager): void {
           warning: installResult.warning,
         };
       }
-      // QQBot is a built-in channel since OpenClaw 3.31 — no plugin install needed
+      if (channelType === 'qqbot') {
+        const installResult = await ensureQQBotPluginInstalled();
+        if (!installResult.installed) {
+          return {
+            success: false,
+            error: installResult.warning || 'QQBot plugin install failed',
+          };
+        }
+        await saveChannelConfig(channelType, config);
+        scheduleGatewayChannelSaveRefresh(channelType, `channel:saveConfig (${channelType})`);
+        return {
+          success: true,
+          pluginInstalled: installResult.installed,
+          warning: installResult.warning,
+        };
+      }
       if (channelType === 'feishu') {
         const installResult = await ensureFeishuPluginInstalled();
         if (!installResult.installed) {
@@ -2070,7 +2035,7 @@ function registerProviderHandlers(gatewayManager: GatewayManager): void {
       _,
       providerId: string,
       apiKey: string,
-      options?: { baseUrl?: string; apiProtocol?: string }
+      options?: { baseUrl?: string; apiProtocol?: string; model?: string }
     ) => {
       logLegacyProviderChannel('provider:validateKey');
       try {
@@ -2090,6 +2055,7 @@ function registerProviderHandlers(gatewayManager: GatewayManager): void {
         return await validateApiKeyWithProvider(providerType, apiKey, {
           baseUrl: resolvedBaseUrl,
           apiProtocol: resolvedProtocol,
+          model: options?.model,
         });
       } catch (error) {
         console.error('Validation error:', error);

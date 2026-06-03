@@ -14,7 +14,7 @@ describe('openclaw config schema sanitizer', () => {
           {
             id: 'main',
             name: 'Main',
-            description: 'legacy role description',
+            legacyRoleDescription: 'legacy role description',
             workspace: '~/.openclaw/workspace',
           },
         ],
@@ -25,7 +25,7 @@ describe('openclaw config schema sanitizer', () => {
 
     expect(result).toEqual({
       modified: true,
-      removedPaths: ['agents.list.0.description'],
+      removedPaths: ['agents.list.0.legacyRoleDescription'],
     });
     expect(config.agents.list[0]).toEqual({
       id: 'main',
@@ -67,8 +67,8 @@ describe('openclaw config schema sanitizer', () => {
       commands: { restart: true },
       agents: {
         list: [
-          { id: 'main', description: 'remove main' },
-          { id: 'support', description: 'remove support', name: 'Support' },
+          { id: 'main', legacyRoleDescription: 'remove main' },
+          { id: 'support', legacyRoleDescription: 'remove support', name: 'Support' },
         ],
       },
     };
@@ -76,8 +76,8 @@ describe('openclaw config schema sanitizer', () => {
     const result = removeUnknownOpenClawConfigKeysWithSchema(config, OpenClawSchema);
 
     expect(result.removedPaths).toEqual([
-      'agents.list.0.description',
-      'agents.list.1.description',
+      'agents.list.0.legacyRoleDescription',
+      'agents.list.1.legacyRoleDescription',
     ]);
     expect(config.agents.list).toEqual([
       { id: 'main' },

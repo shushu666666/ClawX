@@ -265,6 +265,23 @@ function readPluginVersion(pkgJsonPath: string): string | null {
   }
 }
 
+function readPluginDependencies(pkgJsonPath: string): string[] {
+  try {
+    const raw = readFileSync(fsPath(pkgJsonPath), 'utf-8');
+    const parsed = JSON.parse(raw) as { dependencies?: Record<string, unknown> };
+    return Object.keys(parsed.dependencies ?? {});
+  } catch {
+    return [];
+  }
+}
+
+export function listMissingPluginRuntimeDependencies(pluginDir: string): string[] {
+  return readPluginDependencies(join(pluginDir, 'package.json')).filter((dependency) => {
+    const dependencyPath = join(pluginDir, 'node_modules', ...dependency.split('/'), 'package.json');
+    return !existsSync(fsPath(dependencyPath));
+  });
+}
+
 // ── pnpm-aware node_modules copy helpers ─────────────────────────────────────
 
 /** Walk up from a path until we find a parent named node_modules. */
@@ -391,13 +408,20 @@ export function ensurePluginInstalled(
     if (!sourceDir) return { installed: true }; // no bundled source to compare, keep existing
     const installedVersion = readPluginVersion(targetPkgJson);
     const sourceVersion = readPluginVersion(join(sourceDir, 'package.json'));
-    if (!sourceVersion || !installedVersion || sourceVersion === installedVersion) {
+    const missingDependencies = listMissingPluginRuntimeDependencies(targetDir);
+    if (!sourceVersion || !installedVersion || (sourceVersion === installedVersion && missingDependencies.length === 0)) {
       return { installed: true }; // same version or unable to compare
     }
     // Version differs — fall through to overwrite install
-    logger.info(
-      `[plugin] Upgrading ${pluginLabel} plugin: ${installedVersion} → ${sourceVersion}`,
-    );
+    if (sourceVersion === installedVersion) {
+      logger.info(
+        `[plugin] Reinstalling ${pluginLabel} plugin because runtime dependencies are missing: ${missingDependencies.join(', ')}`,
+      );
+    } else {
+      logger.info(
+        `[plugin] Upgrading ${pluginLabel} plugin: ${installedVersion} → ${sourceVersion}`,
+      );
+    }
   }
 
   // Fresh install or upgrade — try bundled/build sources first
@@ -453,10 +477,17 @@ export function ensurePluginInstalled(
       if (existsSync(fsPath(join(npmPkgPath, 'openclaw.plugin.json')))) {
         const installedVersion = existsSync(fsPath(targetPkgJson)) ? readPluginVersion(targetPkgJson) : null;
         const sourceVersion = readPluginVersion(join(npmPkgPath, 'package.json'));
-        if (sourceVersion && (!installedVersion || sourceVersion !== installedVersion)) {
+        const missingDependencies = existsSync(fsPath(targetManifest))
+          ? listMissingPluginRuntimeDependencies(targetDir)
+          : [];
+        if (sourceVersion && (!installedVersion || sourceVersion !== installedVersion || missingDependencies.length > 0)) {
           logger.info(
             `[plugin] ${installedVersion ? 'Upgrading' : 'Installing'} ${pluginLabel} plugin` +
-            `${installedVersion ? `: ${installedVersion} → ${sourceVersion}` : `: ${sourceVersion}`} (dev/node_modules)`,
+            `${installedVersion
+              ? sourceVersion === installedVersion
+                ? `: reinstalling ${sourceVersion} (missing deps: ${missingDependencies.join(', ')})`
+                : `: ${installedVersion} → ${sourceVersion}`
+              : `: ${sourceVersion}`} (dev/node_modules)`,
           );
           try {
             mkdirSync(fsPath(join(homedir(), '.openclaw', 'extensions')), { recursive: true });
@@ -526,7 +557,9 @@ export function ensureFeishuPluginInstalled(): { installed: boolean; warning?: s
   );
 }
 
-
+export function ensureQQBotPluginInstalled(): { installed: boolean; warning?: string } {
+  return ensurePluginInstalled('qqbot', buildCandidateSources('qqbot'), 'QQBot');
+}
 
 export function ensureWeChatPluginInstalled(): { installed: boolean; warning?: string } {
   return ensurePluginInstalled('openclaw-weixin', buildCandidateSources('openclaw-weixin'), 'WeChat');
@@ -542,6 +575,7 @@ const ALL_BUNDLED_PLUGINS = [
   { fn: ensureWeComPluginInstalled, label: 'WeCom' },
 
   { fn: ensureFeishuPluginInstalled, label: 'Feishu' },
+  { fn: ensureQQBotPluginInstalled, label: 'QQBot' },
   { fn: ensureWeChatPluginInstalled, label: 'WeChat' },
 ] as const;
 

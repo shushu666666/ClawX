@@ -788,6 +788,7 @@ exports.default = async function afterPack(context) {
     { npmName: '@soimy/dingtalk', pluginId: 'dingtalk' },
     { npmName: '@wecom/wecom-openclaw-plugin', pluginId: 'wecom' },
     { npmName: '@larksuite/openclaw-lark', pluginId: 'feishu-openclaw-plugin' },
+    { npmName: '@openclaw/qqbot', pluginId: 'qqbot' },
     { npmName: '@tencent-weixin/openclaw-weixin', pluginId: 'openclaw-weixin' },
   ];
 
@@ -809,7 +810,7 @@ exports.default = async function afterPack(context) {
   }
 
   // 1.2 Copy built-in extension node_modules that electron-builder skipped.
-  //     OpenClaw 3.31+ ships built-in extensions (discord, qqbot, etc.) under
+  //     OpenClaw ships built-in extensions (discord, telegram, etc.) under
   //     dist/extensions/<ext>/node_modules/. These are skipped by extraResources
   //     because .gitignore contains "node_modules/".
   //

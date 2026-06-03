@@ -221,26 +221,23 @@ describe('WeCom plugin configuration', () => {
     expect(channels.whatsapp.enabled).toBe(true);
   });
 
-  it('saves qqbot as a built-in channel without plugin registration (OpenClaw 3.31+)', async () => {
+  it('saves qqbot channel config and enables the qqbot plugin', async () => {
     const { saveChannelConfig } = await import('@electron/utils/channel-config');
 
     await saveChannelConfig('discord', { token: 'discord-token' }, 'default');
     await saveChannelConfig('whatsapp', { enabled: true }, 'default');
-    await saveChannelConfig('qqbot', { appId: 'qq-app', token: 'qq-token', appSecret: 'qq-secret' }, 'default');
+    await saveChannelConfig('qqbot', { appId: 'qq-app', clientSecret: 'qq-secret' }, 'default');
 
     const config = await readOpenClawJson();
     const channels = config.channels as Record<string, { accounts?: Record<string, unknown> }>;
 
-    // QQBot config should be saved under channels.qqbot
     expect(channels.qqbot.accounts?.default).toBeDefined();
 
-    // QQBot should NOT appear in plugins.entries (built-in channel)
-    const plugins = config.plugins as { entries?: Record<string, unknown> } | undefined;
-    if (plugins?.entries) {
-      expect(plugins.entries['openclaw-qqbot']).toBeUndefined();
-      expect(plugins.entries['qqbot']).toBeUndefined();
-    }
+    const plugins = config.plugins as { allow?: string[]; entries?: Record<string, { enabled?: boolean }> };
+    expect(plugins.allow).toContain('qqbot');
+    expect(plugins.entries?.qqbot?.enabled).toBe(true);
   });
+
 });
 
 describe('WeChat dangling plugin cleanup', () => {

@@ -22,7 +22,7 @@ import {
 const OPENCLAW_DIR = join(homedir(), '.openclaw');
 const CONFIG_FILE = join(OPENCLAW_DIR, 'openclaw.json');
 const WECOM_PLUGIN_ID = 'wecom';
-// Note: QQBot is a built-in channel since OpenClaw 3.31 — no plugin ID needed.
+const QQBOT_PLUGIN_ID = 'qqbot';
 const WECHAT_PLUGIN_ID = OPENCLAW_WECHAT_CHANNEL_TYPE;
 const FEISHU_PLUGIN_ID_CANDIDATES = ['openclaw-lark', 'feishu-openclaw-plugin'] as const;
 const DEFAULT_ACCOUNT_ID = 'default';
@@ -53,7 +53,6 @@ const BUILTIN_CHANNEL_IDS = new Set([
     'msteams',
     'googlechat',
     'mattermost',
-    'qqbot',
 ]);
 
 // Unique credential key per channel type – used for duplicate bot detection.
@@ -526,7 +525,9 @@ async function ensurePluginAllowlist(currentConfig: OpenClawConfig, channelType:
         }
     }
 
-    // Note: QQBot is a built-in channel since OpenClaw 3.31 — no plugin registration needed.
+    if (channelType === QQBOT_PLUGIN_ID) {
+        ensurePluginRegistration(currentConfig, QQBOT_PLUGIN_ID);
+    }
 
     if (channelType === WECHAT_PLUGIN_ID) {
         if (!currentConfig.plugins) {

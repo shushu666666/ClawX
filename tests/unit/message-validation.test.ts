@@ -17,6 +17,10 @@ describe('validateRawMessage', () => {
     expect(validateRawMessage({ role: 'toolresult', content: 'result' })).toBe(true);
   });
 
+  it('accepts official snake_case tool_result messages', () => {
+    expect(validateRawMessage({ role: 'tool_result', content: 'result' })).toBe(true);
+  });
+
   it('accepts a system message', () => {
     expect(validateRawMessage({ role: 'system', content: 'system prompt' })).toBe(true);
   });

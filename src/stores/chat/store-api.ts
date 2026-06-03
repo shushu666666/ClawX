@@ -11,8 +11,3 @@ export type SessionHistoryActions = Pick<
   ChatState,
   'loadSessions' | 'switchSession' | 'newSession' | 'renameSession' | 'toggleSessionPin' | 'archiveSession' | 'restoreSession' | 'deleteSession' | 'cleanupEmptySession' | 'loadHistory'
 >;
-
-export type RuntimeActions = Pick<
-  ChatState,
-  'sendMessage' | 'abortRun' | 'handleChatEvent' | 'handleChatEvents' | 'toggleThinking' | 'refresh' | 'clearError' | 'queueOfflineMessage' | 'flushQueuedMessage' | 'clearQueuedMessage'
->;

@@ -7,7 +7,7 @@
 
 import type { ContentBlock, RawMessage } from '../stores/chat/types';
 
-const VALID_ROLES: RawMessage['role'][] = ['user', 'assistant', 'system', 'toolresult'];
+const VALID_ROLES: RawMessage['role'][] = ['user', 'assistant', 'system', 'toolresult', 'tool_result'];
 
 /**
  * Check if a value is a valid ContentBlock object.

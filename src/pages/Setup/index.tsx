@@ -1184,6 +1184,7 @@ function ProviderContent({
             apiProtocol: (selectedProvider === 'custom' || selectedProvider === 'ollama')
               ? apiProtocol
               : undefined,
+            model: savedModelId,
           }
         ) as { valid: boolean; error?: string };
 

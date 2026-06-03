@@ -122,6 +122,7 @@ export async function handleProviderRoutes(
         model?: string;
         baseUrl?: string;
         apiProtocol?: string;
+        probeImages?: boolean;
       }>(req);
       const existing = body.accountId ? await providerService.getAccount(body.accountId) : null;
       const vendorId = body.vendorId || existing?.vendorId;
@@ -135,6 +136,7 @@ export async function handleProviderRoutes(
         model: body.model || existing?.model,
         baseUrl: body.baseUrl || existing?.baseUrl,
         apiProtocol: body.apiProtocol || existing?.apiProtocol,
+        probeImages: body.probeImages === true,
       });
       sendJson(res, result.valid ? 200 : 400, result);
     } catch (error) {
@@ -344,6 +346,7 @@ export async function handleProviderRoutes(
         model?: string;
         baseUrl?: string;
         apiProtocol?: string;
+        probeImages?: boolean;
       }>(req);
       const existing = await providerService.getAccount(accountId);
       if (!existing) {
@@ -356,6 +359,7 @@ export async function handleProviderRoutes(
         model: body.model || existing.model,
         baseUrl: body.baseUrl || existing.baseUrl,
         apiProtocol: body.apiProtocol || existing.apiProtocol,
+        probeImages: body.probeImages === true,
       });
       sendJson(res, result.valid ? 200 : 400, result);
     } catch (error) {
@@ -478,13 +482,13 @@ export async function handleProviderRoutes(
   if (url.pathname === '/api/providers/validate' && req.method === 'POST') {
     logLegacyProviderRoute('POST /api/providers/validate');
     try {
-      const body = await parseJsonBody<{ providerId: string; apiKey: string; options?: { baseUrl?: string; apiProtocol?: string } }>(req);
+      const body = await parseJsonBody<{ providerId: string; apiKey: string; options?: { baseUrl?: string; apiProtocol?: string; model?: string } }>(req);
       const provider = await providerService.getLegacyProvider(body.providerId);
       const providerType = provider?.type || body.providerId;
       const registryBaseUrl = getProviderConfig(providerType)?.baseUrl;
       const resolvedBaseUrl = body.options?.baseUrl || provider?.baseUrl || registryBaseUrl;
       const resolvedProtocol = body.options?.apiProtocol || provider?.apiProtocol;
-      sendJson(res, 200, await validateApiKeyWithProvider(providerType, body.apiKey, { baseUrl: resolvedBaseUrl, apiProtocol: resolvedProtocol }));
+      sendJson(res, 200, await validateApiKeyWithProvider(providerType, body.apiKey, { baseUrl: resolvedBaseUrl, apiProtocol: resolvedProtocol, model: body.options?.model }));
     } catch (error) {
       sendJson(res, 500, { valid: false, error: String(error) });
     }

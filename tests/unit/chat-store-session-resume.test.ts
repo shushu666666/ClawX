@@ -300,6 +300,22 @@ describe('chat store session resume', () => {
       sessionLabels: {},
       sessionLastActivity: {},
       sessionRunningState: { 'agent:main:main': true },
+      sessionRuntimeState: {
+        'agent:main:main': {
+          sending: true,
+          activeRunId: 'run-live',
+          streamingText: '',
+          streamingMessage: null,
+          streamingTools: [],
+          sendStage: 'running',
+          pendingFinal: false,
+          lastUserMessageAt: userTimestampMs,
+          pendingToolImages: [],
+          activeTurnBuffer: undefined,
+          error: null,
+          sessionNotice: null,
+        },
+      },
       sending: true,
       activeRunId: 'run-live',
       streamingText: '',
@@ -320,7 +336,7 @@ describe('chat store session resume', () => {
     const next = useChatStore.getState();
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/history', {
       method: 'POST',
-      body: JSON.stringify({ sessionKey: 'agent:main:main', limit: 30, cursor: null }),
+      body: JSON.stringify({ sessionKey: 'agent:main:main', limit: 1000, turnLimit: 5, cursor: null }),
     });
     expect(gatewayRpcMock).not.toHaveBeenCalledWith(
       'chat.history',
@@ -392,7 +408,8 @@ describe('chat store session resume', () => {
       method: 'POST',
       body: JSON.stringify({
         sessionKey: 'agent:main:main',
-        limit: 30,
+        limit: 1000,
+        turnLimit: 5,
         cursor: `${userTimestampSeconds}:latest-user`,
       }),
     });
@@ -1023,6 +1040,22 @@ describe('chat store session resume', () => {
       sessionLabels: {},
       sessionLastActivity: {},
       sessionRunningState: {},
+      sessionRuntimeState: {
+        'agent:main:main': {
+          sending: false,
+          activeRunId: null,
+          streamingText: '',
+          streamingMessage: null,
+          streamingTools: [],
+          sendStage: null,
+          pendingFinal: false,
+          lastUserMessageAt: null,
+          pendingToolImages: [],
+          activeTurnBuffer: undefined,
+          error: 'Localized no response',
+          sessionNotice: null,
+        },
+      },
       sending: false,
       activeRunId: null,
       streamingText: '',
@@ -1364,7 +1397,7 @@ describe('chat store session resume', () => {
     const next = useChatStore.getState();
     expect(gatewayRpcMock).toHaveBeenCalledWith(
       'chat.history',
-      { sessionKey: 'agent:main:main', limit: 30, cursor: null },
+      { sessionKey: 'agent:main:main', limit: 1000, turnLimit: 5, cursor: null },
       expect.any(Number),
     );
     expect(next.sending).toBe(false);
@@ -1514,6 +1547,125 @@ describe('chat store session resume', () => {
     expect(next.sending).toBe(false);
     expect(next.activeRunId).toBeNull();
     expect(next.streamingMessage).toBeNull();
+  });
+
+  it('streams official deltaText-only events and honors replace updates', async () => {
+    const { useChatStore } = await import('@/stores/chat');
+
+    useChatStore.setState({
+      currentSessionKey: 'agent:main:main',
+      currentAgentId: 'main',
+      sessions: [{ key: 'agent:main:main' }],
+      messages: [
+        { id: 'user-1', role: 'user', content: 'Question', timestamp: userTimestampSeconds },
+      ],
+      sessionLabels: {},
+      sessionLastActivity: {},
+      sessionRunningState: { 'agent:main:main': true },
+      sending: true,
+      activeRunId: 'run-delta-text',
+      streamingText: '',
+      streamingMessage: null,
+      streamingTools: [],
+      pendingFinal: false,
+      lastUserMessageAt: userTimestampMs,
+      pendingToolImages: [],
+      error: null,
+      loading: false,
+      thinkingLevel: null,
+      showThinking: true,
+      sendStage: 'running',
+    });
+
+    useChatStore.getState().handleChatEvent({
+      state: 'delta',
+      runId: 'run-delta-text',
+      sessionKey: 'agent:main:main',
+      seq: 1,
+      deltaText: 'Hello',
+    });
+    await vi.advanceTimersByTimeAsync(60);
+    expect(useChatStore.getState().streamingMessage).toMatchObject({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Hello' }],
+    });
+
+    useChatStore.getState().handleChatEvent({
+      state: 'delta',
+      runId: 'run-delta-text',
+      sessionKey: 'agent:main:main',
+      seq: 2,
+      deltaText: ' world',
+    });
+    await vi.advanceTimersByTimeAsync(60);
+    expect(useChatStore.getState().streamingMessage).toMatchObject({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Hello world' }],
+    });
+
+    useChatStore.getState().handleChatEvent({
+      state: 'delta',
+      runId: 'run-delta-text',
+      sessionKey: 'agent:main:main',
+      seq: 3,
+      deltaText: 'Replacement',
+      replace: true,
+    });
+    await vi.advanceTimersByTimeAsync(60);
+    expect(useChatStore.getState().streamingMessage).toMatchObject({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Replacement' }],
+    });
+  });
+
+  it('copies official top-level final metadata onto the final message', async () => {
+    const { useChatStore } = await import('@/stores/chat');
+
+    useChatStore.setState({
+      currentSessionKey: 'agent:main:main',
+      currentAgentId: 'main',
+      sessions: [{ key: 'agent:main:main' }],
+      messages: [
+        { id: 'user-1', role: 'user', content: 'Question', timestamp: userTimestampSeconds },
+      ],
+      sessionLabels: {},
+      sessionLastActivity: {},
+      sessionRunningState: { 'agent:main:main': true },
+      sending: true,
+      activeRunId: 'run-final-meta',
+      streamingText: '',
+      streamingMessage: null,
+      streamingTools: [],
+      pendingFinal: false,
+      lastUserMessageAt: userTimestampMs,
+      pendingToolImages: [],
+      error: null,
+      loading: false,
+      thinkingLevel: null,
+      showThinking: true,
+      sendStage: 'running',
+    });
+
+    const usage = { input: 10, output: 3, totalTokens: 13 };
+    useChatStore.getState().handleChatEvent({
+      state: 'final',
+      runId: 'run-final-meta',
+      sessionKey: 'agent:main:main',
+      stopReason: 'stop',
+      usage,
+      message: {
+        id: 'assistant-final-meta',
+        role: 'assistant',
+        content: 'Done',
+        timestamp: assistantTimestampSeconds,
+      },
+    });
+
+    const finalMessage = useChatStore.getState().messages.find((message) => message.id === 'assistant-final-meta');
+    expect(finalMessage).toMatchObject({
+      stopReason: 'stop',
+      usage,
+    });
   });
 
   it('dedupes assistant messages that already exist in loaded history with only whitespace differences', async () => {
@@ -1980,6 +2132,22 @@ describe('chat store session resume', () => {
       sessionLabels: {},
       sessionLastActivity: {},
       sessionRunningState: { 'agent:main:main': true },
+      sessionRuntimeState: {
+        'agent:main:main': {
+          sending: true,
+          activeRunId: 'run-current',
+          streamingText: '',
+          streamingMessage: currentStreamingMessage,
+          streamingTools: [],
+          sendStage: 'running',
+          pendingFinal: false,
+          lastUserMessageAt: newUserTimestamp * 1000,
+          pendingToolImages: [],
+          activeTurnBuffer: undefined,
+          error: null,
+          sessionNotice: null,
+        },
+      },
       sending: true,
       activeRunId: 'run-current',
       streamingText: '',
@@ -2107,7 +2275,7 @@ describe('chat store session resume', () => {
     const next = useChatStore.getState();
     expect(gatewayRpcMock).toHaveBeenCalledWith(
       'chat.history',
-      { sessionKey: 'agent:main:main', limit: 30, cursor: null },
+      { sessionKey: 'agent:main:main', limit: 1000, turnLimit: 5, cursor: null },
       expect.any(Number),
     );
     expect(next.sending).toBe(false);
@@ -2492,10 +2660,10 @@ describe('chat store session resume', () => {
     expect(gatewayRpcMock).not.toHaveBeenCalled();
     expect(useChatStore.getState().currentSessionKey).toMatch(/^agent:main:session-\d+$/);
     expect(useChatStore.getState().sessions.map((session) => session.key)).toEqual([
-      'agent:main:session-recovered',
       'agent:main:main',
+      'agent:main:session-recovered',
     ]);
-    expect(useChatStore.getState().sessions[0]?.label).toBe('Recovered session');
+    expect(useChatStore.getState().sessions.find((session) => session.key === 'agent:main:session-recovered')?.label).toBe('Recovered session');
   });
 
   it('creates a new draft session under the current role instead of resetting to the configured default role', async () => {
@@ -2731,8 +2899,8 @@ describe('chat store session resume', () => {
     expect(gatewayRpcMock).not.toHaveBeenCalled();
     expect(next.currentSessionKey).toBe('agent:main:session-draft');
     expect(next.sessions.map((session) => session.key)).toEqual([
-      'agent:main:session-recovered',
       'agent:main:main',
+      'agent:main:session-recovered',
     ]);
   });
 
@@ -2802,7 +2970,7 @@ describe('chat store session resume', () => {
 
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/history', {
       method: 'POST',
-      body: JSON.stringify({ sessionKey: 'agent:main:session-local', limit: 30, cursor: null }),
+      body: JSON.stringify({ sessionKey: 'agent:main:session-local', limit: 1000, turnLimit: 5, cursor: null }),
     });
     expect(hostApiFetchMock).toHaveBeenCalledWith('/api/sessions/auto-label', {
       method: 'POST',
@@ -2888,7 +3056,7 @@ describe('chat store session resume', () => {
 
     expect(gatewayRpcMock).toHaveBeenCalledWith(
       'chat.history',
-      { sessionKey: 'agent:main:session-empty-local', limit: 30, cursor: null },
+      { sessionKey: 'agent:main:session-empty-local', limit: 1000, turnLimit: 5, cursor: null },
       60_000,
     );
     expect(useChatStore.getState().messages.map((message) => message.id)).toEqual([
@@ -3018,6 +3186,79 @@ describe('chat store session resume', () => {
     await useChatStore.getState().loadHistory(true);
 
     expect(useChatStore.getState().messages).toEqual([]);
+  });
+
+  it('clears the running state when history catches up with a hidden NO_REPLY final', async () => {
+    const leakedNoReplyText = 'The user just sent a simple "哦哦，可以" (oh, ok, that works). This is an acknowledgment response to my earlier message about the session JSONL file. There\'s no specific action needed. I should just reply briefly acknowledging their response or asking if they need anything else.NO_REPLY';
+    const noVisibleReplyText = '（无可显示回复）';
+
+    gatewayRpcMock.mockReset();
+    gatewayRpcMock.mockImplementation((method: string) => {
+      if (method === 'chat.history') {
+        return Promise.resolve({
+          messages: [
+            {
+              id: 'user-no-reply',
+              role: 'user',
+              content: '哦哦，可以',
+              timestamp: userTimestampSeconds,
+            },
+            {
+              id: 'assistant-hidden-no-reply',
+              role: 'assistant',
+              content: leakedNoReplyText,
+              timestamp: assistantTimestampSeconds,
+            },
+          ],
+        });
+      }
+      if (method === 'sessions.list') return Promise.resolve({ sessions: [] });
+      throw new Error(`Unexpected gateway RPC: ${method}`);
+    });
+
+    const { useChatStore } = await import('@/stores/chat');
+
+    useChatStore.setState({
+      currentSessionKey: 'agent:main:session-no-reply-hidden',
+      currentAgentId: 'main',
+      sessions: [{ key: 'agent:main:session-no-reply-hidden' }],
+      sessionLabels: {},
+      sessionLastActivity: {},
+      sessionModels: {},
+      sessionRunningState: { 'agent:main:session-no-reply-hidden': true },
+      messages: [
+        {
+          id: 'optimistic-user-no-reply',
+          role: 'user',
+          content: '哦哦，可以',
+          timestamp: userTimestampSeconds,
+        },
+      ],
+      sending: true,
+      activeRunId: 'run-hidden-no-reply',
+      streamingText: '',
+      streamingMessage: null,
+      streamingTools: [],
+      pendingFinal: false,
+      lastUserMessageAt: userTimestampMs,
+      pendingToolImages: [],
+      error: null,
+      loading: false,
+      thinkingLevel: null,
+      showThinking: true,
+      sendStage: 'running',
+    });
+
+    await useChatStore.getState().loadHistory(true);
+
+    const next = useChatStore.getState();
+    expect(next.messages.map((message) => message.id)).toEqual(['user-no-reply', 'assistant-hidden-no-reply']);
+    expect(next.messages[1]?.content).toBe(noVisibleReplyText);
+    expect(next.sending).toBe(false);
+    expect(next.pendingFinal).toBe(false);
+    expect(next.activeRunId).toBeNull();
+    expect(next.sendStage).toBeNull();
+    expect(next.sessionRunningState).toEqual({});
   });
 
   it('reruns an explicit history reload after an in-flight quiet load finishes', async () => {
@@ -3299,8 +3540,8 @@ describe('chat store session resume', () => {
     expect(gatewayRpcMock).not.toHaveBeenCalled();
     expect(next.currentSessionKey).toBe(`agent:main:session-${Date.now()}`);
     expect(next.sessions.map((session) => session.key)).toEqual([
-      'agent:main:session-latest',
       'agent:main:main',
+      'agent:main:session-latest',
     ]);
     expect(next.messages).toEqual([]);
   });

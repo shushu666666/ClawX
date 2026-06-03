@@ -234,4 +234,65 @@ describe('plugin installer diagnostics', () => {
     expect(mockRealpathSync).toHaveBeenCalledWith(npmPkgPath);
     expect(mockRealpathSync).not.toHaveBeenCalledWith(expect.stringMatching(/^\\\\\?\\/));
   });
+
+  it('reports missing plugin runtime dependencies from package.json dependencies', async () => {
+    mockReadFileSync.mockImplementation((input: string) => {
+      if (String(input).endsWith('package.json')) {
+        return JSON.stringify({
+          dependencies: {
+            'qrcode-terminal': '0.12.0',
+            zod: '^4.3.6',
+          },
+        });
+      }
+      return '{}';
+    });
+    mockExistsSync.mockImplementation((input: string) => {
+      const value = String(input);
+      return value.endsWith('/node_modules/qrcode-terminal/package.json');
+    });
+
+    const { listMissingPluginRuntimeDependencies } = await import('@electron/utils/plugin-install');
+    expect(listMissingPluginRuntimeDependencies('/home/test/.openclaw/extensions/openclaw-weixin')).toEqual(['zod']);
+  });
+
+  it('reinstalls same-version bundled plugin when runtime dependencies are missing', async () => {
+    const sourceDir = '/bundle/openclaw-weixin';
+    mockReadFileSync.mockImplementation((input: string) => {
+      if (String(input).endsWith('package.json')) {
+        return JSON.stringify({
+          version: '2.4.4',
+          dependencies: {
+            'qrcode-terminal': '0.12.0',
+            zod: '^4.3.6',
+          },
+        });
+      }
+      return '{}';
+    });
+    mockExistsSync.mockImplementation((input: string) => {
+      const value = String(input);
+      if (value.endsWith('openclaw.plugin.json')) return true;
+      if (value.endsWith('/node_modules/qrcode-terminal/package.json')) return true;
+      if (value.endsWith('/node_modules/zod/package.json')) return false;
+      return false;
+    });
+
+    const { ensurePluginInstalled } = await import('@electron/utils/plugin-install');
+    const result = ensurePluginInstalled('openclaw-weixin', [sourceDir], 'WeChat');
+
+    expect(result).toEqual({ installed: true });
+    expect(mockRmSync).toHaveBeenCalledWith(
+      '/home/test/.openclaw/extensions/openclaw-weixin',
+      { recursive: true, force: true },
+    );
+    expect(mockCpSync).toHaveBeenCalledWith(
+      sourceDir,
+      '/home/test/.openclaw/extensions/openclaw-weixin',
+      { recursive: true, dereference: true },
+    );
+    expect(mockLoggerInfo).toHaveBeenCalledWith(
+      '[plugin] Reinstalling WeChat plugin because runtime dependencies are missing: zod',
+    );
+  });
 });

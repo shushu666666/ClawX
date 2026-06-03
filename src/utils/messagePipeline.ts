@@ -8,6 +8,14 @@
 
 import type { AttachedFileMeta, ContentBlock, RawMessage, ToolStatus } from '../stores/chat/types';
 import { sanitizeInboundUserText } from '../../shared/inbound-user-text';
+import {
+  isAssistantControlVisibleText,
+  sanitizeAssistantMessageVisibleText,
+  sanitizeAssistantVisibleText,
+} from '../../shared/assistant-visible-text';
+
+const FILE_REF_EXTENSIONS = 'png|jpe?g|gif|webp|bmp|avif|svg|pdf|docx?|xlsx?|pptx?|txt|csv|md|rtf|epub|zip|tar|gz|rar|7z|mp3|wav|ogg|aac|flac|m4a|mp4|mov|avi|mkv|webm|m4v';
+const NO_VISIBLE_ASSISTANT_REPLY_TEXT = '（无可显示回复）';
 
 /**
  * Check if a role represents a tool result message.
@@ -38,8 +46,8 @@ function isInternalMessage(msg: { role?: unknown; content?: unknown }): boolean 
     if (isPreCompactionMemoryFlushPrompt(text)) return true;
   }
   if (msg.role === 'assistant') {
-    const text = getMessageText(msg.content);
-    if (/^(HEARTBEAT_OK|NO_REPLY)\s*$/.test(text)) return true;
+    const text = sanitizeAssistantVisibleText(getMessageText(msg.content));
+    if (isAssistantControlVisibleText(text)) return true;
   }
   return false;
 }
@@ -96,21 +104,11 @@ function extractRawFilePaths(text: string): Array<{ filePath: string; mimeType: 
   // CJK filenames) between the drive/root and the extension. A `[\w.-]+`-style class
   // would truncate paths like `C:\…\Top10美股数据.xlsx` at the first CJK char and
   // drop the extension — see extractRawFilePaths in stores/chat helpers (kept in sync).
-  const exts = 'png|jpe?g|gif|webp|bmp|avif|svg|pdf|docx?|xlsx?|pptx?|txt|csv|md|rtf|epub|zip|tar|gz|rar|7z|mp3|wav|ogg|aac|flac|m4a|mp4|mov|avi|mkv|webm|m4v';
-  const mediaDirectiveRegex = new RegExp(`\\bMEDIA:\\s*(?:"([^"\\r\\n]+?\\.(?:${exts}))"|'([^'\\r\\n]+?\\.(?:${exts}))'|([^\\r\\n]+?\\.(?:${exts})))(?=\\s*(?:\\r?\\n|$))`, 'gi');
-  let mediaMatch;
-  while ((mediaMatch = mediaDirectiveRegex.exec(text)) !== null) {
-    const filePath = (mediaMatch[1] || mediaMatch[2] || mediaMatch[3])?.trim();
-    if (filePath && !seen.has(filePath)) {
-      seen.add(filePath);
-      refs.push({ filePath, mimeType: inferMimeType(filePath) });
-    }
-  }
   // Unix absolute paths (/... or ~/...) — lookbehind rejects mid-token slashes
   // (e.g. "path/to/file.mp4", "https://example.com/file.mp4")
-  const unixRegex = new RegExp(`(?<![\\w./:])((?:\\/|~\\/)[^\\s\\n"'()\\[\\],<>]*?\\.(?:${exts}))`, 'gi');
+  const unixRegex = new RegExp(`(?<![\\w./:])((?:\\/|~\\/)[^\\s\\n"'()\\[\\],<>]*?\\.(?:${FILE_REF_EXTENSIONS}))`, 'gi');
   // Windows absolute paths (C:\... D:\...) — lookbehind rejects drive letter glued to a word
-  const winRegex = new RegExp(`(?<![\\w])([A-Za-z]:\\\\[^\\s\\n"'()\\[\\],<>]*?\\.(?:${exts}))`, 'gi');
+  const winRegex = new RegExp(`(?<![\\w])([A-Za-z]:\\\\[^\\s\\n"'()\\[\\],<>]*?\\.(?:${FILE_REF_EXTENSIONS}))`, 'gi');
   for (const regex of [unixRegex, winRegex]) {
     let match;
     while ((match = regex.exec(text)) !== null) {
@@ -128,6 +126,61 @@ function getFileExtension(value: string | undefined): string {
   if (!value) return '';
   const match = /\.([a-z0-9]+)$/i.exec(value);
   return match?.[1]?.toLowerCase() ?? '';
+}
+
+function extractMediaDirectiveRefs(text: string): Array<{ filePath: string; mimeType: string }> {
+  const refs: Array<{ filePath: string; mimeType: string }> = [];
+  const seen = new Set<string>();
+  const pattern = /^MEDIA:\s*(.+)$/gim;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    const rawPath = match[1]?.trim();
+    if (!rawPath) continue;
+    const normalizedPath = rawPath
+      .replace(/^["'`<]+/, '')
+      .replace(/[>"'`]+$/, '')
+      .trim();
+    const pathMatch = normalizedPath.match(new RegExp(`^(.+?\\.(?:${FILE_REF_EXTENSIONS}))$`, 'i'));
+    const filePath = pathMatch?.[1]?.trim();
+    if (!filePath || seen.has(filePath)) continue;
+    seen.add(filePath);
+    refs.push({ filePath, mimeType: inferMimeType(filePath) });
+  }
+  return refs;
+}
+
+function readStringArray(value: unknown): string[] {
+  if (typeof value === 'string' && value.trim()) return [value.trim()];
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    .map((entry) => entry.trim());
+}
+
+function extractOpenClawMediaFields(message: RawMessage): Array<{ filePath: string; mimeType: string }> {
+  const paths = [
+    ...readStringArray(message.MediaPaths),
+    ...readStringArray(message.MediaPath),
+  ];
+  if (paths.length === 0) return [];
+
+  const mimeTypes = [
+    ...readStringArray(message.MediaTypes),
+    ...readStringArray(message.MediaType),
+  ];
+  const refs: Array<{ filePath: string; mimeType: string }> = [];
+  const seen = new Set<string>();
+
+  paths.forEach((filePath, index) => {
+    if (seen.has(filePath)) return;
+    seen.add(filePath);
+    refs.push({
+      filePath,
+      mimeType: mimeTypes[index] || mimeTypes[0] || inferMimeType(filePath),
+    });
+  });
+
+  return refs;
 }
 
 function inferMimeType(filePath: string, fileName?: string): string {
@@ -510,6 +563,18 @@ export function normalizeToolResultMessages(messages: RawMessage[]): RawMessage[
   return messages.map((msg) => createToolResultProcessMessage(msg) ?? msg);
 }
 
+function sanitizeAssistantMessages(messages: RawMessage[]): RawMessage[] {
+  let changed = false;
+  const sanitized = messages.map((message) => {
+    const nextMessage = sanitizeAssistantMessageVisibleText(message);
+    if (nextMessage !== message) {
+      changed = true;
+    }
+    return nextMessage;
+  });
+  return changed ? sanitized : messages;
+}
+
 export function createToolResultProcessMessage(message: RawMessage): RawMessage | null {
   if (!isToolResultRole(message.role)) return null;
 
@@ -561,7 +626,8 @@ export function createToolResultProcessMessage(message: RawMessage): RawMessage 
 /**
  * Enrich messages with cached image attachments from local file references.
  * Restores _attachedFiles for messages loaded from history by scanning
- * message text for file paths and [media attached: ...] patterns.
+ * message text for file paths, legacy [media attached: ...] patterns,
+ * and OpenClaw MediaPath fields.
  *
  * @param messages - Messages to enrich
  * @param imageCache - Map of file paths to cached preview data
@@ -572,12 +638,14 @@ export function enrichCachedAttachments(
 ): RawMessage[] {
   const cache = imageCache || new Map();
   return messages.map((msg, idx) => {
-    if ((msg.role !== 'user' && msg.role !== 'assistant') || msg._attachedFiles) return msg;
+    if (msg.role !== 'user' && msg.role !== 'assistant') return msg;
     const text = getMessageText(msg.content);
 
     // Path 1: [media attached: path (mime) | path]
     const mediaRefs = extractMediaRefs(text);
-    const mediaRefPaths = new Set(mediaRefs.map((r) => r.filePath));
+    const mediaDirectiveRefs = extractMediaDirectiveRefs(text);
+    const openClawMediaRefs = extractOpenClawMediaFields(msg);
+    const mediaRefPaths = new Set([...mediaRefs, ...mediaDirectiveRefs, ...openClawMediaRefs].map((r) => r.filePath));
 
     // Path 2: Raw file paths
     let rawRefs: Array<{ filePath: string; mimeType: string }> = [];
@@ -602,7 +670,7 @@ export function enrichCachedAttachments(
       }
     }
 
-    const allRefs = [...mediaRefs, ...rawRefs];
+    const allRefs = [...mediaRefs, ...mediaDirectiveRefs, ...openClawMediaRefs, ...rawRefs];
     if (allRefs.length === 0) return msg;
 
     const files: AttachedFileMeta[] = allRefs.map((ref) => {
@@ -611,7 +679,10 @@ export function enrichCachedAttachments(
       const fileName = ref.filePath.split(/[\\/]/).pop() || 'file';
       return { fileName, mimeType: ref.mimeType, fileSize: 0, preview: null, filePath: ref.filePath };
     });
-    return { ...msg, _attachedFiles: mergeEquivalentAttachedFiles(files) };
+    return {
+      ...msg,
+      _attachedFiles: mergeEquivalentAttachedFiles([...(msg._attachedFiles ?? []), ...files]),
+    };
   });
 }
 
@@ -684,6 +755,36 @@ export function filterMessages(messages: RawMessage[]): RawMessage[] {
   return messages.filter((msg) => !isToolResultRole(msg.role) && !isInternalMessage(msg));
 }
 
+function createNoVisibleAssistantReplyMessage(message: RawMessage): RawMessage {
+  return {
+    ...message,
+    content: NO_VISIBLE_ASSISTANT_REPLY_TEXT,
+  };
+}
+
+function filterMessagesForDisplay(messages: RawMessage[], options: { dropSystem: boolean }): RawMessage[] {
+  const visibleMessages: RawMessage[] = [];
+
+  for (const message of messages) {
+    if (isToolResultRole(message.role)) continue;
+    if (options.dropSystem && message.role === 'system') continue;
+    if (message.role === 'user' && isPreCompactionMemoryFlushPrompt(getMessageText(message.content))) continue;
+
+    if (message.role === 'assistant' && isInternalAssistantControlMessage(message)) {
+      const previousVisibleMessage = visibleMessages[visibleMessages.length - 1];
+      if (message._assistantControlFromLeakedReasoning && previousVisibleMessage?.role === 'user') {
+        visibleMessages.push(createNoVisibleAssistantReplyMessage(message));
+      }
+      continue;
+    }
+
+    if (isInternalMessage(message)) continue;
+    visibleMessages.push(message);
+  }
+
+  return visibleMessages;
+}
+
 // ============================================================================
 // High-level Pipeline Wrappers
 // ============================================================================
@@ -695,7 +796,7 @@ export function filterMessages(messages: RawMessage[]): RawMessage[] {
  */
 export function normalizeMessagePipeline(messages: RawMessage[]): RawMessage[] {
   const { messages: enriched } = enrichToolResultAttachments(messages);
-  return normalizeToolResultMessages(enriched);
+  return sanitizeAssistantMessages(normalizeToolResultMessages(enriched));
 }
 
 /**
@@ -703,7 +804,18 @@ export function normalizeMessagePipeline(messages: RawMessage[]): RawMessage[] {
  * Removes tool_result role messages and internal/system messages.
  */
 export function filterMessagePipeline(messages: RawMessage[]): RawMessage[] {
-  return filterMessages(messages);
+  return filterMessagesForDisplay(messages, { dropSystem: false });
+}
+
+/**
+ * Normalize Gateway chat.history rows that are already display-normalized by
+ * official OpenClaw. Keep user rows intact and only apply compatibility work
+ * for legacy raw tool results or leaked assistant/system control rows.
+ */
+export function normalizeDisplayHistoryPipeline(messages: RawMessage[]): RawMessage[] {
+  const { messages: enriched } = enrichToolResultAttachments(messages);
+  const normalized = sanitizeAssistantMessages(normalizeToolResultMessages(enriched));
+  return filterMessagesForDisplay(normalized, { dropSystem: true });
 }
 
 /**
@@ -810,7 +922,7 @@ function isSettledFinalAssistantMessage(message: RawMessage | undefined): boolea
   if (isInternalAssistantControlMessage(message)) return false;
   if (isToolOnlyMessage(message)) return false;
   if (!hasNonToolAssistantContent(message)) return false;
-  if (isToolUseStopReason(message.stopReason)) return false;
+  if (isToolUseStopReason(message.stopReason ?? message.stop_reason)) return false;
 
   if (!message.stopReason && hasToolInteractionContent(message)) {
     return false;

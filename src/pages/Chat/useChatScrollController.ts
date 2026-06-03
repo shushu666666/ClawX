@@ -11,6 +11,7 @@ import {
   getPinnedBottomScrollTop,
   hashDebugValue,
   INITIAL_CHAT_SCROLL_STATE,
+  isScrollIntentKeyboardEvent,
   reduceChatScrollState,
   sanitizeDebugAnchor,
 } from './chat-scroll-types';
@@ -289,7 +290,7 @@ export function useChatScrollController({
       cancelPendingSessionEntryBottom(true);
     };
     const handleKeyboardInterrupt = (event: KeyboardEvent) => {
-      if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Space'].includes(event.code)) return;
+      if (!isScrollIntentKeyboardEvent(event)) return;
       interruptPendingEntry();
     };
 
@@ -429,7 +430,6 @@ export function useChatScrollController({
     let frame2 = 0;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let resizeObserver: ResizeObserver | null = null;
-    let lastResizePinAt = 0;
 
     const cancelFrames = () => {
       cancelAnimationFrame(frame1);
@@ -492,9 +492,6 @@ export function useChatScrollController({
           || (entry.target instanceof HTMLElement && entry.target.dataset.testid === 'chat-content-column')
         ));
         if (!observedTranscriptResize) return;
-        const now = performance.now();
-        if (now - lastResizePinAt < ACTIVE_TURN_PROGRAMMATIC_SCROLL_GUARD_MS) return;
-        lastResizePinAt = now;
         applySessionEntryBottom();
       });
       resizeObserver.observe(scrollElement);
@@ -546,6 +543,7 @@ export function useChatScrollController({
     };
   }, [
     activeTurnScrollKey,
+    bottomStateProgrammaticGuardUntilRef,
     isEmpty,
     isFollowingLatest,
     latestTranscriptActivitySignature,
@@ -573,7 +571,15 @@ export function useChatScrollController({
 
     restoreDetachedViewport();
     syncBottomState();
-  }, [isFollowingLatest, latestTranscriptActivitySignature, restoreDetachedViewport, sending, syncBottomState]);
+  }, [
+    detachedViewportSignatureRef,
+    isFollowingLatest,
+    latestTranscriptActivitySignature,
+    restoreDetachedViewport,
+    sending,
+    syncBottomState,
+    userScrollIntentUntilRef,
+  ]);
 
   useEffect(() => {
     const previousSignature = latestTranscriptActivitySignatureRef.current;
@@ -667,11 +673,16 @@ export function useChatScrollController({
     setActiveTurnUserInterruptVersion((value) => value + 1);
   }, [
     activeTurnScrollKey,
+    activeTurnAutoScrollModeRef,
+    activeTurnTrackedTurnKeyRef,
     beginPendingSessionEntryBottom,
     cancelPendingSessionEntryBottom,
     currentSessionKey,
+    pendingLocalSendFollowBottomRef,
     resumeFollowingLatest,
     sending,
+    setActiveTurnUserInterruptVersion,
+    suppressedAutoFollowTurnKeyRef,
   ]);
 
   useActiveTurnAutoScrollModeEffect({

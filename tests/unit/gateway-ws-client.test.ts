@@ -126,8 +126,21 @@ describe('connectGatewaySocket', () => {
     await flushMicrotasks();
 
     expect(socket.sentFrames).toHaveLength(1);
-    const connectFrame = JSON.parse(socket.sentFrames[0]) as { id: string; method: string };
+    const connectFrame = JSON.parse(socket.sentFrames[0]) as {
+      id: string;
+      method: string;
+      params: {
+        minProtocol: number;
+        maxProtocol: number;
+        client: { id: string; mode: string };
+        auth: { token: string };
+      };
+    };
     expect(connectFrame.method).toBe('connect');
+    expect(connectFrame.params.minProtocol).toBe(3);
+    expect(connectFrame.params.maxProtocol).toBe(4);
+    expect(connectFrame.params.client).toMatchObject({ id: 'gateway-client', mode: 'ui' });
+    expect(connectFrame.params.auth.token).toBe('token-123');
     expect(pendingRequests.size).toBe(1);
 
     await vi.advanceTimersByTimeAsync(GATEWAY_CONNECT_HANDSHAKE_TIMEOUT_MS - 1_000);
@@ -137,12 +150,84 @@ describe('connectGatewaySocket', () => {
       type: 'res',
       id: connectFrame.id,
       ok: true,
-      payload: { protocol: 3 },
+      payload: { protocol: 4 },
     });
 
     await expect(connectionPromise).resolves.toBe(socket);
     expect(onHandshakeComplete).toHaveBeenCalledWith(socket);
     expect(pendingRequests.size).toBe(0);
+  });
+
+  it('retries the connect handshake when official OpenClaw reports startup sidecars are unavailable', async () => {
+    const pendingRequests = new Map();
+    const onHandshakeComplete = vi.fn();
+
+    const connectionPromise = connectGatewaySocket({
+      port: 18789,
+      deviceIdentity: null,
+      platform: 'darwin',
+      pendingRequests,
+      getToken: vi.fn().mockResolvedValue('token-123'),
+      onHandshakeComplete,
+      onMessage: (message) => {
+        if (typeof message !== 'object' || message === null) return;
+        const msg = message as { type?: string; id?: string; ok?: boolean; payload?: unknown; error?: unknown };
+        if (msg.type !== 'res' || typeof msg.id !== 'string') return;
+        const pending = pendingRequests.get(msg.id);
+        if (!pending) return;
+        if (msg.ok === false || msg.error) {
+          pending.reject(new Error(String(msg.error ?? 'Gateway request failed')));
+          return;
+        }
+        pending.resolve(msg.payload ?? msg);
+      },
+      onCloseAfterHandshake: vi.fn(),
+    });
+
+    const firstSocket = getLatestSocket();
+    firstSocket.emitOpen();
+    firstSocket.emitJsonMessage({
+      type: 'event',
+      event: 'connect.challenge',
+      payload: { nonce: 'nonce-first' },
+    });
+    await flushMicrotasks();
+
+    const firstFrame = JSON.parse(firstSocket.sentFrames[0]) as { id: string };
+    firstSocket.emitJsonMessage({
+      type: 'res',
+      id: firstFrame.id,
+      ok: false,
+      error: {
+        code: 'UNAVAILABLE',
+        message: 'startup sidecars unavailable',
+        details: { reason: 'startup-sidecars', retryAfterMs: 500 },
+      },
+    });
+    await flushMicrotasks();
+    expect(pendingRequests.size).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(500);
+    const retrySocket = getLatestSocket();
+    expect(retrySocket).not.toBe(firstSocket);
+    retrySocket.emitOpen();
+    retrySocket.emitJsonMessage({
+      type: 'event',
+      event: 'connect.challenge',
+      payload: { nonce: 'nonce-retry' },
+    });
+    await flushMicrotasks();
+
+    const retryFrame = JSON.parse(retrySocket.sentFrames[0]) as { id: string };
+    retrySocket.emitJsonMessage({
+      type: 'res',
+      id: retryFrame.id,
+      ok: true,
+      payload: { protocol: 4 },
+    });
+
+    await expect(connectionPromise).resolves.toBe(retrySocket);
+    expect(onHandshakeComplete).toHaveBeenCalledWith(retrySocket);
   });
 
   it('still fails when the connect response exceeds the configured timeout after handshake retries are exhausted', async () => {

@@ -7,6 +7,8 @@ export const DETACHED_USER_SCROLL_CAPTURE_MS = 450;
 export const SESSION_ENTRY_BOTTOM_STABILIZE_MS = 400;
 export const SESSION_ENTRY_BOTTOM_MAX_STABILIZE_MS = 1_500;
 export const SCROLL_TOP_LOCKED_ANCHOR_TYPES = new Set(['active-turn', 'streaming-final', 'activity', 'typing']);
+const SCROLL_INTENT_KEYBOARD_CODES = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Space']);
+const SCROLL_INTENT_KEYBOARD_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Spacebar']);
 
 export type ActiveTurnAutoScrollMode = 'idle' | 'follow-bottom';
 export type ChatScrollMode = 'following' | 'detached' | 'session-entering';
@@ -186,4 +188,12 @@ export function easeOutCubic(progress: number): number {
 
 export function getPinnedBottomScrollTop(scrollElement: HTMLElement): number {
   return Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight - CHAT_BOTTOM_OFFSET_PX);
+}
+
+export function isScrollIntentKeyboardEvent(event: Pick<KeyboardEvent, 'code' | 'key'>): boolean {
+  return SCROLL_INTENT_KEYBOARD_CODES.has(event.code) || SCROLL_INTENT_KEYBOARD_KEYS.has(event.key);
+}
+
+export function isPrimaryPointerIntent(event: Pick<PointerEvent, 'button' | 'pointerType'>): boolean {
+  return event.pointerType !== 'mouse' || event.button === 0;
 }

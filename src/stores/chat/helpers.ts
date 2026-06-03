@@ -5,7 +5,12 @@ import { sanitizeToolOutputText } from '@/lib/tool-output-text';
 import {
   hasNonToolAssistantContent,
   isToolOnlyMessage,
+  isToolUseStopReason,
 } from '@/utils/messagePipeline';
+import {
+  isAssistantControlVisibleText,
+  sanitizeAssistantVisibleText,
+} from '../../../shared/assistant-visible-text';
 import { sanitizeInboundUserText } from '../../../shared/inbound-user-text';
 import type { AttachedFileMeta, ChatComposerDraft, ChatSession, ContentBlock, RawMessage, ToolStatus } from './types';
 
@@ -1046,8 +1051,8 @@ function isInternalMessage(msg: { role?: unknown; content?: unknown }): boolean 
     if (isPreCompactionMemoryFlushPrompt(text)) return true;
   }
   if (msg.role === 'assistant') {
-    const text = getMessageText(msg.content);
-    if (/^(HEARTBEAT_OK|NO_REPLY)\s*$/.test(text)) return true;
+    const text = sanitizeAssistantVisibleText(getMessageText(msg.content));
+    if (isAssistantControlVisibleText(text)) return true;
   }
   return false;
 }
@@ -1481,18 +1486,20 @@ function createAssistantDeltaSnapshot(message: RawMessage, snapshotId: string): 
  */
 function hasAssistantFinalTextContent(message: RawMessage | undefined): boolean {
   if (!message) return false;
+  if (isInternalMessage(message)) return false;
   if (Array.isArray(message._attachedFiles) && message._attachedFiles.length > 0) return true;
-  if (typeof message.content === 'string' && message.content.trim()) return true;
+  if (typeof message.content === 'string' && sanitizeAssistantVisibleText(message.content).trim()) return true;
 
   if (Array.isArray(message.content)) {
     for (const block of message.content as ContentBlock[]) {
-      if (block.type === 'text' && block.text && block.text.trim()) return true;
+      if (block.type === 'text' && block.text && sanitizeAssistantVisibleText(block.text).trim()) return true;
       if (block.type === 'image') return true;
     }
   }
 
   const msg = message as unknown as Record<string, unknown>;
-  if (msg.stopReason || msg.stop_reason) return true;
+  const stopReason = msg.stopReason ?? msg.stop_reason;
+  if (stopReason && !isToolUseStopReason(stopReason)) return true;
   if (typeof msg.text === 'string' && msg.text.trim()) return true;
 
   return false;

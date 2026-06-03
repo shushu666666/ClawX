@@ -56,9 +56,9 @@ vi.mock('react-virtuoso', async () => {
   return { Virtuoso };
 });
 
-const makeItems = (count: number): ChatListItem[] => Array.from({ length: count }, (_, index) => ({
+const makeItems = (count: number, start = 1): ChatListItem[] => Array.from({ length: count }, (_, index) => ({
   type: 'activity',
-  key: `item-${index + 1}`,
+  key: `item-${start + index}`,
 }));
 
 const chatListContext: ChatVirtuosoContext = {
@@ -80,7 +80,7 @@ describe('ChatTranscriptList history pagination', () => {
     const { rerender } = render(
       <ChatTranscriptList
         chatListContext={chatListContext}
-        chatListItems={makeItems(50)}
+        chatListItems={makeItems(50, 51)}
         chatListRef={chatListRef}
         currentSessionKey="agent:main:pagination-test"
         hasMoreHistory
@@ -102,7 +102,7 @@ describe('ChatTranscriptList history pagination', () => {
     rerender(
       <ChatTranscriptList
         chatListContext={chatListContext}
-        chatListItems={makeItems(50)}
+        chatListItems={makeItems(50, 51)}
         chatListRef={chatListRef}
         currentSessionKey="agent:main:pagination-test-next"
         hasMoreHistory
@@ -128,7 +128,7 @@ describe('ChatTranscriptList history pagination', () => {
     rerender(
       <ChatTranscriptList
         chatListContext={chatListContext}
-        chatListItems={makeItems(100)}
+        chatListItems={makeItems(100, 1)}
         chatListRef={chatListRef}
         currentSessionKey="agent:main:pagination-test-next"
         hasMoreHistory
@@ -160,7 +160,7 @@ describe('ChatTranscriptList history pagination', () => {
     rerender(
       <ChatTranscriptList
         chatListContext={chatListContext}
-        chatListItems={makeItems(150)}
+        chatListItems={makeItems(150, 1)}
         chatListRef={chatListRef}
         currentSessionKey="agent:main:pagination-test-next"
         hasMoreHistory={false}
@@ -174,5 +174,46 @@ describe('ChatTranscriptList history pagination', () => {
     );
 
     expect(onLoadMoreHistory).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps firstItemIndex stable when new messages append at the bottom', () => {
+    const onLoadMoreHistory = vi.fn();
+    const chatListRef = createRef<VirtuosoHandle | null>();
+
+    const { rerender } = render(
+      <ChatTranscriptList
+        chatListContext={chatListContext}
+        chatListItems={makeItems(50, 1)}
+        chatListRef={chatListRef}
+        currentSessionKey="agent:main:append-test"
+        hasMoreHistory
+        isEmpty={false}
+        loadingMoreHistory={false}
+        onLoadMoreHistory={onLoadMoreHistory}
+        renderItem={(_, item) => <div>{item.key}</div>}
+        setScrollContainerNode={vi.fn()}
+        showSessionLoadingState={false}
+      />,
+    );
+
+    expect(virtuosoState.lastProps?.firstItemIndex).toBe(999_950);
+
+    rerender(
+      <ChatTranscriptList
+        chatListContext={chatListContext}
+        chatListItems={makeItems(51, 1)}
+        chatListRef={chatListRef}
+        currentSessionKey="agent:main:append-test"
+        hasMoreHistory
+        isEmpty={false}
+        loadingMoreHistory={false}
+        onLoadMoreHistory={onLoadMoreHistory}
+        renderItem={(_, item) => <div>{item.key}</div>}
+        setScrollContainerNode={vi.fn()}
+        showSessionLoadingState={false}
+      />,
+    );
+
+    expect(virtuosoState.lastProps?.firstItemIndex).toBe(999_950);
   });
 });

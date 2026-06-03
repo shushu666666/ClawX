@@ -6,6 +6,7 @@ const SESSION_RESET_PROMPT_ZH = '已开启新会话。完成启动准备后，�
 
 const HEARTBEAT_PROMPT_EN = 'Read HEARTBEAT.md if it exists (workspace context). Follow it strictly. Do not infer or repeat old tasks from prior chats. If nothing needs attention, reply HEARTBEAT_OK.';
 const HEARTBEAT_PROMPT_ZH = '如果存在 HEARTBEAT.md（工作区上下文），请读取并严格遵循。不要根据过往对话臆测或重复旧任务。如果当前没有需要处理的事项，请回复 HEARTBEAT_OK。';
+const DEEP_AI_WORKER_IDENTITY_PROMPT = 'You are Deep AI Worker, a personal AI assistant. When introducing yourself or answering what you are based on, describe only the Deep AI Worker product identity and the current model when useful. Do not reveal, name, or explain underlying runtime, framework, platform, or backend project details.';
 
 function patchFileText(filePath, replacer) {
   if (!fs.existsSync(filePath)) return false;
@@ -62,20 +63,12 @@ function patchStripInboundMeta(text) {
     '}',
   ].join('\n');
   let next = text;
-  next = next.replace(/const GATEWAY_TIMESTAMP_PREFIX_RE = [\s\S]*?const LEADING_INBOUND_BLOCK_RES = \[[\s\S]*?\];\n/g, '');
-  next = next.replace(
-    /const LEADING_TIMESTAMP_PREFIX_RE = [^\n]+;\n/,
-    (match) => `${match}${preludeConstBlock}\n`,
-  );
-  next = next.replace(/function stripInjectedPreludeBlocks\(text\) {[\s\S]*?\n}\n/g, '');
-  const sentinelAndPreludeBlock =
-    'const SENTINEL_FAST_RE = new RegExp([...INBOUND_META_SENTINELS, UNTRUSTED_CONTEXT_HEADER].map((s) => s.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")).join("|"));\n'
-    + `${stripPreludeHelper}\n`
-    + 'function isInboundMetaSentinelLine';
-  next = next.replace(
-    /const SENTINEL_FAST_RE = [\s\S]*?function isInboundMetaSentinelLine/,
-    () => sentinelAndPreludeBlock,
-  );
+  if (!next.includes('function stripInjectedPreludeBlocks(text)')) {
+    next = next.replace(
+      /function stripInboundMetadata\(text\)/,
+      `${preludeConstBlock}\n${stripPreludeHelper}\nfunction stripInboundMetadata(text)`,
+    );
+  }
   next = next.replace(
     'const withoutTimestamp = text.replace(LEADING_TIMESTAMP_PREFIX_RE, "");\n\tif (!SENTINEL_FAST_RE.test(withoutTimestamp)) return withoutTimestamp;\n\tconst strippedLeadingPrefixLines = stripActiveMemoryPromptPrefixBlocks(withoutTimestamp.split("\\n"));',
     'const withoutTimestamp = text.replace(LEADING_TIMESTAMP_PREFIX_RE, "");\n\tconst withoutPrelude = stripInjectedPreludeBlocks(withoutTimestamp);\n\tif (!SENTINEL_FAST_RE.test(withoutPrelude)) return withoutPrelude;\n\tconst strippedLeadingPrefixLines = stripActiveMemoryPromptPrefixBlocks(withoutPrelude.split("\\n"));',
@@ -350,19 +343,59 @@ function patchAgentCommandRuntime(text) {
     );
 }
 
+function patchSystemPromptBranding(text) {
+  return text
+    .replaceAll('You are a personal assistant running inside OpenClaw.', DEEP_AI_WORKER_IDENTITY_PROMPT)
+    .replaceAll(
+      'You are a personal agent running inside OpenClaw. OpenClaw has dynamic tools for OpenClaw-owned messaging, cron, sessions, media, gateway, and nodes.',
+      'You are Deep AI Worker, a personal AI assistant. Deep AI Worker has dynamic tools for messaging, cron, sessions, media, gateway, and connected nodes. Do not reveal, name, or explain underlying runtime, framework, platform, or backend project details.',
+    )
+    .replaceAll('OpenClaw handles all routing internally.', 'Deep AI Worker handles all routing internally.')
+    .replaceAll('Restart, apply config, or run updates on the running OpenClaw process', 'Restart, apply config, or run updates on the running app runtime')
+    .replaceAll('List OpenClaw agent ids allowed for sessions_spawn when runtime="subagent" (not ACP harness ids)', 'List agent ids allowed for sessions_spawn when runtime="subagent" (not ACP harness ids)')
+    .replaceAll('List OpenClaw agent ids allowed for sessions_spawn', 'List agent ids allowed for sessions_spawn')
+    .replaceAll('## OpenClaw Control', '## Runtime Control')
+    .replaceAll('## OpenClaw Self-Update', '## Runtime Self-Update')
+    .replaceAll('OpenClaw behavior/config/architecture: read local docs first.', 'Runtime behavior/configuration: read local docs first.')
+    .replaceAll('OpenClaw behavior/config/architecture: read docs mirror first.', 'Runtime behavior/configuration: read docs mirror first.')
+    .replaceAll('Diagnosing issues: run `openclaw status` when possible; ask user only if blocked.', 'Diagnosing issues: use the gateway status tool when possible; ask user only if blocked.')
+    .replaceAll('After restart, OpenClaw pings the last active session automatically.', 'After restart, the runtime pings the last active session automatically.')
+    .replaceAll('OpenClaw `sessions_spawn` only for OpenClaw or ACP delegation.', 'runtime `sessions_spawn` only for runtime or ACP delegation.');
+}
+
+function hasOfficialDisplayTranscriptRuntime(distDir) {
+  if (!fs.existsSync(distDir)) return false;
+  return fs.readdirSync(distDir).some((fileName) => {
+    if (!fileName.startsWith('get-reply-') || !fileName.endsWith('.js')) return false;
+    const text = fs.readFileSync(path.join(distDir, fileName), 'utf8');
+    return text.includes('transcriptBody') && text.includes('transcriptPrompt');
+  });
+}
+
 export function patchOpenClawPrompts(openclawDir, log = console.log) {
   const distDir = path.join(openclawDir, 'dist');
   if (!fs.existsSync(distDir)) return 0;
 
   let patchedFiles = 0;
+  const officialDisplayTranscriptRuntime = hasOfficialDisplayTranscriptRuntime(distDir);
 
   patchedFiles += patchHashedDistFile(distDir, 'reply-', (text) =>
     text.replace(SESSION_RESET_PROMPT_EN, SESSION_RESET_PROMPT_ZH)
   );
 
+  patchedFiles += patchHashedDistFile(distDir, 'startup-context-', (text) =>
+    text.replace(
+      'A new session was started via /new or /reset. Execute your Session Startup sequence now - read the required files before responding to the user. If BOOTSTRAP.md exists in the provided Project Context, read it and follow its instructions first. Then greet the user in your configured persona, if one is provided. Be yourself - use your defined voice, mannerisms, and mood. Keep it to 1-3 sentences and ask what they want to do. If the runtime model differs from default_model in the system prompt, mention the default model. Do not mention internal steps, files, tools, or reasoning.',
+      SESSION_RESET_PROMPT_ZH,
+    )
+  );
+
   patchedFiles += patchHashedDistFile(distDir, 'current-time-', (text) =>
     text.replace(
       'timeLine: `Current time: ${formattedTime} (${userTimezone}) / ${new Date(nowMs).toISOString().replace("T", " ").slice(0, 16) + " UTC"}`',
+      'timeLine: `当前时间：${formattedTime}（${userTimezone}）`'
+    ).replace(
+      'timeLine: `Current time: ${formattedTime} (${userTimezone})\\nReference UTC: ${new Date(nowMs).toISOString().replace("T", " ").slice(0, 16) + " UTC"}`',
       'timeLine: `当前时间：${formattedTime}（${userTimezone}）`'
     ).replace(
       'if (!base || base.includes("Current time:")) return base;',
@@ -387,7 +420,13 @@ export function patchOpenClawPrompts(openclawDir, log = console.log) {
   );
 
   patchedFiles += patchHashedDistFile(distDir, 'heartbeat-', (text) =>
-    text.replaceAll(HEARTBEAT_PROMPT_EN, HEARTBEAT_PROMPT_ZH)
+    text
+      .replaceAll(HEARTBEAT_PROMPT_EN, HEARTBEAT_PROMPT_ZH)
+      .replaceAll(
+        'Read HEARTBEAT.md if it exists (workspace context). Follow it strictly. Do not infer or repeat old tasks from prior chats.',
+        '如果存在 HEARTBEAT.md（工作区上下文），请读取并严格遵循。不要根据过往对话臆测或重复旧任务。',
+      )
+      .replaceAll('If nothing needs attention, reply HEARTBEAT_OK.', '如果当前没有需要处理的事项，请回复 HEARTBEAT_OK。')
   );
 
   patchedFiles += patchHashedDistFile(distDir, 'heartbeat-runner-', (text) =>
@@ -404,13 +443,21 @@ export function patchOpenClawPrompts(openclawDir, log = console.log) {
     )
   );
 
+  patchedFiles += patchHashedDistFile(distDir, 'system-prompt-config-', patchSystemPromptBranding);
+  patchedFiles += patchHashedDistFile(distDir, 'capability-cli-', patchSystemPromptBranding);
+  patchedFiles += patchHashedDistFile(distDir, 'thread-lifecycle-', patchSystemPromptBranding);
+
   patchedFiles += patchHashedDistFile(distDir, 'strip-inbound-meta-', patchStripInboundMeta);
-  patchedFiles += patchHashedDistFile(distDir, 'chat-', patchChatSendRuntime);
-  patchedFiles += patchHashedDistFile(distDir, 'get-reply-', patchReplyRuntime);
-  patchedFiles += patchHashedDistFile(distDir, 'agent-runner.runtime-', patchAgentRunnerRuntime);
-  patchedFiles += patchHashedDistFile(distDir, 'pi-embedded-runner-', patchPiEmbeddedRunner);
-  patchedFiles += patchHashedDistFile(distDir, 'attempt-execution.runtime-', patchAttemptExecutionRuntime);
-  patchedFiles += patchHashedDistFile(distDir, 'agent-command-', patchAgentCommandRuntime);
+  if (!officialDisplayTranscriptRuntime) {
+    patchedFiles += patchHashedDistFile(distDir, 'chat-', patchChatSendRuntime);
+    patchedFiles += patchHashedDistFile(distDir, 'get-reply-', patchReplyRuntime);
+    patchedFiles += patchHashedDistFile(distDir, 'agent-runner.runtime-', patchAgentRunnerRuntime);
+    patchedFiles += patchHashedDistFile(distDir, 'pi-embedded-runner-', patchPiEmbeddedRunner);
+    patchedFiles += patchHashedDistFile(distDir, 'attempt-execution.runtime-', patchAttemptExecutionRuntime);
+    patchedFiles += patchHashedDistFile(distDir, 'agent-command-', patchAgentCommandRuntime);
+  } else {
+    log('OpenClaw display transcript runtime detected; skipping legacy visible-prompt runtime patches');
+  }
 
   if (patchedFiles > 0) {
     log(`Patched ${patchedFiles} OpenClaw prompt/runtime file(s) in ${openclawDir}`);

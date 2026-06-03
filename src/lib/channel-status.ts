@@ -6,6 +6,7 @@ export interface ChannelRuntimeAccountSnapshot {
   running?: boolean;
   lastError?: string | null;
   lastConnectedAt?: number | null;
+  lastEventAt?: number | null;
   lastInboundAt?: number | null;
   lastOutboundAt?: number | null;
   lastProbeAt?: number | null;
@@ -26,14 +27,15 @@ function hasNonEmptyError(value: string | null | undefined): boolean {
 }
 
 export function hasRecentChannelActivity(
-  account: Pick<ChannelRuntimeAccountSnapshot, 'lastConnectedAt' | 'lastInboundAt' | 'lastOutboundAt'>,
+  account: Pick<ChannelRuntimeAccountSnapshot, 'lastConnectedAt' | 'lastEventAt' | 'lastInboundAt' | 'lastOutboundAt'>,
   now = Date.now(),
   recentMs = RECENT_ACTIVITY_MS,
 ): boolean {
   return (
     (typeof account.lastInboundAt === 'number' && now - account.lastInboundAt < recentMs) ||
     (typeof account.lastOutboundAt === 'number' && now - account.lastOutboundAt < recentMs) ||
-    (typeof account.lastConnectedAt === 'number' && now - account.lastConnectedAt < recentMs)
+    (typeof account.lastConnectedAt === 'number' && now - account.lastConnectedAt < recentMs) ||
+    (typeof account.lastEventAt === 'number' && now - account.lastEventAt < recentMs)
   );
 }
 

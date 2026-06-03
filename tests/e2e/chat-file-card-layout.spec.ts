@@ -107,6 +107,177 @@ function createHostApiMocks(
 }
 
 test.describe('Chat file card layout', () => {
+  test('restores OpenClaw MediaPath image attachments from history', async ({ launchElectronApp, homeDir }) => {
+    test.setTimeout(120_000);
+
+    const sessionKey = 'agent:main:file-card-openclaw-media-path';
+    const mediaPath = join(homeDir, '.openclaw', 'media', 'inbound', 'history-image.png');
+    const preview = 'data:image/png;base64,iVBORw0KGgo=';
+
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      await installIpcMocks(app, {
+        gatewayStatus: { state: 'running', port: 18789, pid: 12345, connectedAt: Date.now() },
+        hostApi: createHostApiMocks(
+          sessionKey,
+          'OpenClaw MediaPath',
+          [
+            {
+              id: 'user-openclaw-media-path',
+              role: 'user',
+              content: '这张图片内容是啥',
+              MediaPath: mediaPath,
+              MediaPaths: [mediaPath],
+              MediaType: 'image/png',
+              MediaTypes: ['image/png'],
+              timestamp: Math.floor(Date.now() / 1000),
+            },
+          ],
+          {
+            [mediaPath]: { preview, fileSize: 48_160 },
+          },
+        ),
+      });
+
+      const page = await getStableWindow(app);
+      await expect(page.getByTestId('main-layout')).toBeVisible({ timeout: 60_000 });
+      await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows().at(-1);
+        window?.webContents.send('gateway:status-changed', {
+          state: 'running',
+          port: 18789,
+          pid: 12345,
+          connectedAt: Date.now(),
+        });
+      });
+
+      const sessionButton = page.getByTestId(`sidebar-session-${sessionKey}`).locator('button').first();
+      await expect(sessionButton).toBeVisible({ timeout: 20_000 });
+      await sessionButton.click({ force: true });
+
+      const attachmentList = page.getByTestId('chat-user-attachments');
+      await expect(attachmentList).toBeVisible({ timeout: 20_000 });
+      await expect(attachmentList.getByTestId('chat-file-card')).toHaveCount(1);
+      await expect(attachmentList).toContainText('history-image.png');
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
+  test('restores OpenClaw MediaPath non-image attachments from history', async ({ launchElectronApp, homeDir }) => {
+    test.setTimeout(120_000);
+
+    const sessionKey = 'agent:main:file-card-openclaw-media-path-pdf';
+    const mediaPath = join(homeDir, '.openclaw', 'media', 'inbound', 'requirements.pdf');
+
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      await installIpcMocks(app, {
+        gatewayStatus: { state: 'running', port: 18789, pid: 12345, connectedAt: Date.now() },
+        hostApi: createHostApiMocks(
+          sessionKey,
+          'OpenClaw MediaPath PDF',
+          [
+            {
+              id: 'user-openclaw-media-path-pdf',
+              role: 'user',
+              content: '帮我看看这个 PDF',
+              MediaPath: mediaPath,
+              MediaPaths: [mediaPath],
+              MediaType: 'application/pdf',
+              MediaTypes: ['application/pdf'],
+              timestamp: Math.floor(Date.now() / 1000),
+            },
+          ],
+        ),
+      });
+
+      const page = await getStableWindow(app);
+      await expect(page.getByTestId('main-layout')).toBeVisible({ timeout: 60_000 });
+      await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows().at(-1);
+        window?.webContents.send('gateway:status-changed', {
+          state: 'running',
+          port: 18789,
+          pid: 12345,
+          connectedAt: Date.now(),
+        });
+      });
+
+      const sessionButton = page.getByTestId(`sidebar-session-${sessionKey}`).locator('button').first();
+      await expect(sessionButton).toBeVisible({ timeout: 20_000 });
+      await sessionButton.click({ force: true });
+
+      const attachmentList = page.getByTestId('chat-user-attachments');
+      await expect(attachmentList).toBeVisible({ timeout: 20_000 });
+      await expect(attachmentList.getByTestId('chat-file-card')).toHaveCount(1);
+      await expect(attachmentList).toContainText('requirements.pdf');
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
+  test('restores assistant MEDIA directive attachments from history', async ({ launchElectronApp, homeDir }) => {
+    test.setTimeout(120_000);
+
+    const sessionKey = 'agent:main:file-card-assistant-media-directive';
+    const mediaPath = join(homeDir, '.openclaw', 'workspace', '算力市场洞察与趋势研判.pptx');
+
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      await installIpcMocks(app, {
+        gatewayStatus: { state: 'running', port: 18789, pid: 12345, connectedAt: Date.now() },
+        hostApi: createHostApiMocks(
+          sessionKey,
+          'Assistant MEDIA directive',
+          [
+            {
+              id: 'assistant-media-directive-pptx',
+              role: 'assistant',
+              content: [
+                '霍总，PPTX 已生成并检查过：',
+                '',
+                '- 已做校验：PPTX 包结构正常、10 页文本完整、无占位符残留、封面 QuickLook 预览无明显渲染问题',
+                '',
+                `MEDIA:${mediaPath}`,
+              ].join('\n'),
+              timestamp: Math.floor(Date.now() / 1000),
+            },
+          ],
+          {
+            [mediaPath]: { preview: null, fileSize: 388_867 },
+          },
+        ),
+      });
+
+      const page = await getStableWindow(app);
+      await expect(page.getByTestId('main-layout')).toBeVisible({ timeout: 60_000 });
+      await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows().at(-1);
+        window?.webContents.send('gateway:status-changed', {
+          state: 'running',
+          port: 18789,
+          pid: 12345,
+          connectedAt: Date.now(),
+        });
+      });
+
+      const sessionButton = page.getByTestId(`sidebar-session-${sessionKey}`).locator('button').first();
+      await expect(sessionButton).toBeVisible({ timeout: 20_000 });
+      await sessionButton.click({ force: true });
+
+      const attachmentList = page.getByTestId('chat-assistant-attachments');
+      await expect(attachmentList).toBeVisible({ timeout: 20_000 });
+      await expect(attachmentList.getByTestId('chat-file-card')).toHaveCount(1);
+      await expect(attachmentList).toContainText('算力市场洞察与趋势研判.pptx');
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
+
   test('restores every numbered media attachment from history text with spaced paths', async ({ launchElectronApp, homeDir }) => {
     test.setTimeout(120_000);
 

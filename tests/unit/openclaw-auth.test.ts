@@ -459,14 +459,14 @@ describe('sanitizeOpenClawConfig', () => {
     logSpy.mockRestore();
   });
 
-  it('removes schema-unknown agent description fields during sanitize', async () => {
+  it('removes schema-unknown agent fields during sanitize', async () => {
     await writeOpenClawJson({
       agents: {
         list: [
           {
             id: 'main',
             name: 'Main',
-            description: 'legacy description',
+            legacyRoleDescription: 'legacy description',
             workspace: '~/.openclaw/workspace',
           },
         ],
@@ -486,7 +486,7 @@ describe('sanitizeOpenClawConfig', () => {
       workspace: '~/.openclaw/workspace',
     });
     expect(logSpy).toHaveBeenCalledWith(
-      '[sanitize] Removed 1 unknown OpenClaw config key(s): agents.list.0.description',
+      '[sanitize] Removed 1 unknown OpenClaw config key(s): agents.list.0.legacyRoleDescription',
     );
 
     logSpy.mockRestore();
@@ -528,7 +528,7 @@ describe('sanitizeOpenClawConfig', () => {
     });
   });
 
-  it('sanitizes legacy tools.web.search.kimi for moonshot-managed config', async () => {
+  it('removes inline tools.web.search.kimi apiKey while preserving official config', async () => {
     await writeOpenClawJson({
       models: {
         providers: {
@@ -554,8 +554,10 @@ describe('sanitizeOpenClawConfig', () => {
     const tools = (result.tools as Record<string, unknown> | undefined) || {};
     const web = (tools.web as Record<string, unknown> | undefined) || {};
     const search = (web.search as Record<string, unknown> | undefined) || {};
+    const kimi = search.kimi as Record<string, unknown> | undefined;
 
-    expect(search).not.toHaveProperty('kimi');
+    expect(kimi).toEqual({ baseUrl: 'https://api.moonshot.cn/v1' });
+    expect(kimi).not.toHaveProperty('apiKey');
   });
 
   it('mirrors telegram default account credentials to top level during sanitize', async () => {
@@ -618,6 +620,36 @@ describe('sanitizeOpenClawConfig', () => {
     // Top-level credentials must be preserved
     expect(dingtalk.clientId).toBe('dt-client-id');
     expect(dingtalk.clientSecret).toBe('dt-secret');
+  });
+
+  it('preserves qqbot plugin registration during sanitize', async () => {
+    await writeOpenClawJson({
+      plugins: {
+        enabled: true,
+        allow: ['qqbot'],
+        entries: {
+          qqbot: { enabled: true },
+        },
+      },
+      channels: {
+        qqbot: {
+          enabled: true,
+          appId: 'qq-app',
+          clientSecret: 'qq-secret',
+        },
+      },
+    });
+
+    const { sanitizeOpenClawConfig } = await import('@electron/utils/openclaw-auth');
+    await sanitizeOpenClawConfig();
+
+    const result = await readOpenClawJson();
+    const plugins = result.plugins as Record<string, unknown>;
+    const allow = plugins.allow as string[];
+    const entries = plugins.entries as Record<string, Record<string, unknown>>;
+
+    expect(allow).toContain('qqbot');
+    expect(entries.qqbot).toEqual({ enabled: true });
   });
 
   it('keeps core bundled runtime plugin without auto-allowing other bundled defaults', async () => {

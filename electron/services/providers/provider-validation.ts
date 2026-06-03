@@ -24,6 +24,8 @@ export type ProviderConnectionTestResult = {
 const IMAGE_PROBE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=';
 const IMAGE_PROBE_PNG_DATA_URL = `data:image/png;base64,${IMAGE_PROBE_PNG_BASE64}`;
 const IMAGE_PROBE_PROMPT = 'describe';
+const TEXT_PROBE_PROMPT = '1';
+const TEXT_PROBE_MAX_TOKENS = 1;
 
 function logValidationStatus(provider: string, status: number): void {
   console.log(`[clawx-validate] ${provider} HTTP ${status}`);
@@ -238,17 +240,33 @@ function extractResponsesText(payload: unknown): string | undefined {
 
 function extractAnthropicText(payload: unknown): string | undefined {
   const record = payload as Record<string, unknown> | null;
+  if (typeof record?.content === 'string') {
+    const text = record.content.trim();
+    if (text) return text;
+  }
+
   const content = Array.isArray(record?.content) ? record.content : [];
   const text = content
     .map((item) => (
-      typeof item === 'object' && item && typeof (item as Record<string, unknown>).text === 'string'
-        ? (item as Record<string, unknown>).text as string
+      typeof item === 'object' && item
+        ? (
+            typeof (item as Record<string, unknown>).text === 'string'
+              ? (item as Record<string, unknown>).text as string
+              : typeof (item as Record<string, unknown>).thinking === 'string'
+                ? (item as Record<string, unknown>).thinking as string
+                : ''
+          )
         : ''
     ))
     .filter(Boolean)
     .join('\n')
     .trim();
-  return text || undefined;
+  if (text) return text;
+
+  const looksLikeAnthropicMessage = record?.type === 'message'
+    || record?.role === 'assistant'
+    || Array.isArray(record?.content);
+  return looksLikeAnthropicMessage ? 'Connection succeeded' : undefined;
 }
 
 async function performConnectionTestRequest(
@@ -543,7 +561,7 @@ async function validateOpenRouterKey(
 export async function validateApiKeyWithProvider(
   providerType: string,
   apiKey: string,
-  options?: { baseUrl?: string; apiProtocol?: string },
+  options?: { baseUrl?: string; apiProtocol?: string; model?: string },
 ): Promise<ValidationResult> {
   if (providerType === 'ollama') {
     return { valid: true };
@@ -559,6 +577,20 @@ export async function validateApiKeyWithProvider(
   const trimmedKey = apiKey.trim();
   if (!trimmedKey) {
     return { valid: false, error: 'API key is required' };
+  }
+
+  const model = options?.model?.trim();
+  if (model) {
+    const result = await testProviderConnection(providerType, trimmedKey, {
+      baseUrl: resolvedBaseUrl,
+      apiProtocol: options?.apiProtocol,
+      model,
+    });
+    return {
+      valid: result.valid,
+      error: result.error,
+      status: result.status,
+    };
   }
 
   try {
@@ -595,7 +627,7 @@ export async function validateApiKeyWithProvider(
 export async function testProviderConnection(
   providerType: string,
   apiKey: string,
-  options?: { baseUrl?: string; apiProtocol?: string; model?: string },
+  options?: { baseUrl?: string; apiProtocol?: string; model?: string; probeImages?: boolean },
 ): Promise<ProviderConnectionTestResult> {
   const profile = getValidationProfile(providerType, options);
   const resolvedBaseUrl = options?.baseUrl || getProviderConfig(providerType)?.baseUrl;
@@ -614,7 +646,7 @@ export async function testProviderConnection(
 
   const result = await dispatchTextProbe(profile, providerType, trimmedKey, resolvedBaseUrl, model);
 
-  if (result.valid && profile !== 'none') {
+  if (options?.probeImages === true && result.valid && profile !== 'none') {
     const supportsImages = await probeImageSupport(profile, providerType, trimmedKey, resolvedBaseUrl, model);
     if (supportsImages === true) {
       result.supportsImages = true;
@@ -766,8 +798,8 @@ async function dispatchTextProbe(
         headers,
         body: JSON.stringify({
           model,
-          messages: [{ role: 'user', content: '请简短回复“连接成功”，并带上当前模型名。' }],
-          max_tokens: 64,
+          messages: [{ role: 'user', content: TEXT_PROBE_PROMPT }],
+          max_tokens: TEXT_PROBE_MAX_TOKENS,
           temperature: 0,
         }),
       },
@@ -791,8 +823,8 @@ async function dispatchTextProbe(
         headers,
         body: JSON.stringify({
           model,
-          input: '请简短回复“连接成功”，并带上当前模型名。',
-          max_output_tokens: 64,
+          input: TEXT_PROBE_PROMPT,
+          max_output_tokens: TEXT_PROBE_MAX_TOKENS,
         }),
       },
       extractResponsesText,
@@ -815,8 +847,8 @@ async function dispatchTextProbe(
         },
         body: JSON.stringify({
           model,
-          max_tokens: 64,
-          messages: [{ role: 'user', content: '请简短回复“连接成功”，并带上当前模型名。' }],
+          max_tokens: TEXT_PROBE_MAX_TOKENS,
+          messages: [{ role: 'user', content: TEXT_PROBE_PROMPT }],
         }),
       },
       extractAnthropicText,
@@ -834,7 +866,11 @@ async function dispatchTextProbe(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: '请简短回复“连接成功”，并带上当前模型名。' }] }],
+          contents: [{ parts: [{ text: TEXT_PROBE_PROMPT }] }],
+          generationConfig: {
+            maxOutputTokens: TEXT_PROBE_MAX_TOKENS,
+            temperature: 0,
+          },
         }),
       },
       (payload) => {

@@ -1,0 +1,8 @@
+{"ts":0,"type":"gateway_event","runId":"run-v4-1","sessionKey":"agent:main:session-v4","seq":1,"state":"delta","deltaText":"Hello","fanout":1}
+{"ts":0.2,"type":"gateway_event","runId":"run-v4-1","sessionKey":"agent:main:session-v4","seq":2,"state":"delta","deltaText":"Hello, revised","replace":true,"fanout":1}
+{"ts":0.4,"type":"gateway_event","runId":"run-v4-1","sessionKey":"agent:main:session-v4","seq":3,"state":"final","role":"tool_result","fanout":1}
+{"ts":0.6,"type":"history_load","sessionKey":"agent:main:session-v4","action":"start"}
+{"ts":0.8,"type":"history_load","sessionKey":"agent:main:session-v4","action":"end"}
+{"ts":1.0,"type":"gateway_event","runId":"run-v4-1","sessionKey":"agent:main:session-v4","seq":4,"state":"final","stopReason":"stop","usage":{"input":10,"output":4,"totalTokens":14},"fanout":1}
+{"ts":1.2,"type":"rpc","method":"chat.send","latencyMs":210,"timeout":false}
+{"ts":1.6,"type":"message","lost":false,"orderViolation":false}

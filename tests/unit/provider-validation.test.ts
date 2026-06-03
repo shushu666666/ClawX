@@ -50,6 +50,72 @@ describe('validateApiKeyWithProvider', () => {
     );
   });
 
+  it('uses the selected model for strict OpenAI-compatible validation when provided', async () => {
+    proxyAwareFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: 'Connection succeeded with mimo-v2.5',
+            },
+          },
+        ],
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      })
+    );
+
+    const { validateApiKeyWithProvider } = await import('@electron/services/providers/provider-validation');
+
+    const result = await validateApiKeyWithProvider('custom', 'sk-custom-test', {
+      baseUrl: 'https://exchange-api.szdeepdata.cn/v1',
+      apiProtocol: 'openai-completions',
+      model: 'mimo-v2.5',
+    });
+
+    expect(result).toMatchObject({ valid: true, status: 200 });
+    expect(proxyAwareFetch).toHaveBeenCalledTimes(1);
+    expect(proxyAwareFetch).toHaveBeenCalledWith(
+      'https://exchange-api.szdeepdata.cn/v1/chat/completions',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer sk-custom-test',
+          'Content-Type': 'application/json',
+        }),
+      })
+    );
+    const body = JSON.parse(String(proxyAwareFetch.mock.calls[0]?.[1]?.body)) as {
+      model?: string;
+      messages?: Array<{ content?: string }>;
+      max_tokens?: number;
+    };
+    expect(body.model).toBe('mimo-v2.5');
+    expect(body.messages?.[0]?.content).toBe('1');
+    expect(body.max_tokens).toBe(1);
+  });
+
+  it('rejects malformed strict validation responses', async () => {
+    proxyAwareFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    const { validateApiKeyWithProvider } = await import('@electron/services/providers/provider-validation');
+
+    const result = await validateApiKeyWithProvider('custom', 'sk-custom-test', {
+      baseUrl: 'https://api.example.com/v1',
+      apiProtocol: 'openai-completions',
+      model: 'mimo-v2.5',
+    });
+
+    expect(result).toMatchObject({ valid: false, status: 200 });
+    expect(result.error).toContain('did not match');
+  });
+
   it('does not require an Ollama API key even when an OpenAI-compatible protocol is selected', async () => {
     const { validateApiKeyWithProvider } = await import('@electron/services/providers/provider-validation');
 
@@ -294,6 +360,62 @@ describe('testProviderConnection', () => {
       status: 200,
       output: 'Connection succeeded with fake-model',
     });
+    expect(proxyAwareFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('probes image support only when explicitly requested', async () => {
+    proxyAwareFetch
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: 'Connection succeeded with fake-model',
+              },
+            },
+          ],
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: 'Image input supported',
+              },
+            },
+          ],
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        })
+      );
+
+    const { testProviderConnection } = await import('@electron/services/providers/provider-validation');
+    const result = await testProviderConnection('custom', 'abc', {
+      baseUrl: 'https://api.example.com/v1',
+      apiProtocol: 'openai-completions',
+      model: 'fake-model',
+      probeImages: true,
+    });
+
+    expect(result).toMatchObject({
+      valid: true,
+      supportsImages: true,
+    });
+    expect(proxyAwareFetch).toHaveBeenCalledTimes(2);
+
+    const imageProbeBody = JSON.parse(String(proxyAwareFetch.mock.calls[1]?.[1]?.body)) as {
+      messages: Array<{ content: Array<{ type: string }> }>;
+    };
+    expect(imageProbeBody.messages[0]?.content).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'image_url' }),
+      ])
+    );
   });
 
   it('tests Ollama OpenAI-compatible connections with a local placeholder key', async () => {
@@ -369,6 +491,67 @@ describe('testProviderConnection', () => {
       status: 200,
       model: 'qwen3:8b',
       output: 'Connection succeeded',
+    });
+  });
+
+  it('accepts Anthropic-compatible message responses with empty content', async () => {
+    proxyAwareFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        id: 'msg_test',
+        type: 'message',
+        role: 'assistant',
+        content: [],
+        stop_reason: 'end_turn',
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      })
+    );
+
+    const { testProviderConnection } = await import('@electron/services/providers/provider-validation');
+    const result = await testProviderConnection('custom', 'abc', {
+      baseUrl: 'https://api.example.com/anthropic',
+      apiProtocol: 'anthropic-messages',
+      model: 'mimo-v2.5',
+    });
+
+    expect(result).toMatchObject({
+      valid: true,
+      status: 200,
+      model: 'mimo-v2.5',
+      output: 'Connection succeeded',
+    });
+  });
+
+  it('extracts text from Anthropic-compatible thinking blocks', async () => {
+    proxyAwareFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        id: 'msg_test',
+        type: 'message',
+        role: 'assistant',
+        content: [
+          {
+            type: 'thinking',
+            thinking: 'Connection succeeded with mimo-v2.5',
+          },
+        ],
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      })
+    );
+
+    const { testProviderConnection } = await import('@electron/services/providers/provider-validation');
+    const result = await testProviderConnection('custom', 'abc', {
+      baseUrl: 'https://api.example.com/anthropic',
+      apiProtocol: 'anthropic-messages',
+      model: 'mimo-v2.5',
+    });
+
+    expect(result).toMatchObject({
+      valid: true,
+      status: 200,
+      output: 'Connection succeeded with mimo-v2.5',
     });
   });
 

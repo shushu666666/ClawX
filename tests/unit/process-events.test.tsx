@@ -502,7 +502,7 @@ describe('ProcessEventMessage', () => {
           id: 'assistant-3',
           role: 'assistant',
           content: [
-            { type: 'tool_use', id: 'read-1', name: 'read_file', input: { path: 'src/runtime-send-actions.ts' } },
+            { type: 'tool_use', id: 'read-1', name: 'read_file', input: { path: 'src/stores/chat.ts' } },
             { type: 'tool_use', id: 'read-2', name: 'open_file', input: { file_path: 'src/ChatInput.tsx' } },
             { type: 'tool_use', id: 'search-1', name: 'search_code', input: { query: 'sendWithMedia' } },
           ],

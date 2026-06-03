@@ -169,7 +169,7 @@ export function buildGatewayConnectFrame(options: {
       method: 'connect',
       params: {
         minProtocol: 3,
-        maxProtocol: 3,
+        maxProtocol: 4,
         client: {
           id: clientId,
           displayName: options.brandingDisplayName || DEFAULT_BRANDING.productName,
@@ -194,9 +194,62 @@ export function buildGatewayConnectFrame(options: {
 // 其自身的 ws handshake timeout 会先关闭连接。
 // 此函数在握手阶段被 Gateway 关闭时自动重试，避免上层重启进程。
 const CONNECT_MAX_RETRIES = 2;
+const CONNECT_STARTUP_SIDECAR_MAX_RETRIES = 5;
 const CONNECT_RETRY_DELAY_MS = 2_000;
+const CONNECT_STARTUP_SIDECAR_RETRY_MIN_MS = 250;
+const CONNECT_STARTUP_SIDECAR_RETRY_MAX_MS = 15_000;
 const RETRYABLE_CONNECT_ERROR_PATTERN =
   /closed before handshake|Connect handshake timeout|Timed out waiting for connect\.challenge/i;
+
+class StartupSidecarsUnavailableError extends Error {
+  readonly retryAfterMs: number;
+
+  constructor(message: string, retryAfterMs: number) {
+    super(message);
+    this.name = 'StartupSidecarsUnavailableError';
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function clampStartupSidecarRetryAfter(value: unknown): number {
+  const numeric = typeof value === 'number'
+    ? value
+    : typeof value === 'string' ? Number(value) : NaN;
+  if (!Number.isFinite(numeric)) return CONNECT_RETRY_DELAY_MS;
+  return Math.max(
+    CONNECT_STARTUP_SIDECAR_RETRY_MIN_MS,
+    Math.min(CONNECT_STARTUP_SIDECAR_RETRY_MAX_MS, Math.floor(numeric)),
+  );
+}
+
+function getStartupSidecarsUnavailableError(message: unknown): StartupSidecarsUnavailableError | null {
+  if (!message || typeof message !== 'object') return null;
+  const msg = message as Record<string, unknown>;
+  if (msg.type !== 'res' || msg.ok !== false) return null;
+
+  const error = msg.error && typeof msg.error === 'object'
+    ? msg.error as Record<string, unknown>
+    : null;
+  const details = error?.details && typeof error.details === 'object'
+    ? error.details as Record<string, unknown>
+    : null;
+  const code = typeof error?.code === 'string' ? error.code : '';
+  const reason = typeof details?.reason === 'string' ? details.reason : '';
+  if (code !== 'UNAVAILABLE' && reason !== 'startup-sidecars') return null;
+
+  const retryAfterMs = clampStartupSidecarRetryAfter(details?.retryAfterMs);
+  const errorMessage = typeof error?.message === 'string' && error.message.trim()
+    ? error.message.trim()
+    : 'Gateway startup sidecars are still initializing';
+  return new StartupSidecarsUnavailableError(
+    `${errorMessage} (code=${code || 'UNAVAILABLE'}, reason=${reason || 'startup-sidecars'}, retryAfterMs=${retryAfterMs})`,
+    retryAfterMs,
+  );
+}
+
+function getStartupSidecarsRetryAfterMs(error: unknown): number | null {
+  return error instanceof StartupSidecarsUnavailableError ? error.retryAfterMs : null;
+}
 
 function attemptSingleConnect(options: {
   port: number;
@@ -326,6 +379,19 @@ function attemptSingleConnect(options: {
           return;
         }
 
+        if (connectId && typeof message === 'object' && message !== null) {
+          const msg = message as Record<string, unknown>;
+          if (msg.type === 'res' && msg.id === connectId) {
+            const startupUnavailable = getStartupSidecarsUnavailableError(msg);
+            if (startupUnavailable) {
+              logger.warn(`Gateway connect unavailable during startup: ${startupUnavailable.message}`);
+              ws.close();
+              rejectOnce(startupUnavailable);
+              return;
+            }
+          }
+        }
+
         options.onMessage(message);
       } catch (error) {
         logger.debug('Failed to parse Gateway WebSocket message:', error);
@@ -371,11 +437,12 @@ export async function connectGatewaySocket(options: {
 }): Promise<WebSocket> {
   const challengeTimeoutMs = options.challengeTimeoutMs ?? GATEWAY_CHALLENGE_TIMEOUT_MS;
   const connectTimeoutMs = options.connectTimeoutMs ?? GATEWAY_CONNECT_HANDSHAKE_TIMEOUT_MS;
+  let retryDelayMs = CONNECT_RETRY_DELAY_MS;
 
-  for (let attempt = 0; attempt <= CONNECT_MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt <= CONNECT_STARTUP_SIDECAR_MAX_RETRIES; attempt++) {
     if (attempt > 0) {
-      logger.debug(`Connect retry ${attempt}/${CONNECT_MAX_RETRIES} after ${CONNECT_RETRY_DELAY_MS}ms`);
-      await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_DELAY_MS));
+      logger.debug(`Connect retry ${attempt}/${CONNECT_STARTUP_SIDECAR_MAX_RETRIES} after ${retryDelayMs}ms`);
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     }
     // 重试时使用更长的 challenge timeout，因为 Gateway 刚从 model-pricing
     // 等阻塞操作恢复，可能需要更多时间才能发出 challenge。
@@ -389,12 +456,17 @@ export async function connectGatewaySocket(options: {
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
+      const startupSidecarsRetryAfterMs = getStartupSidecarsRetryAfterMs(error);
       // 仅在 Gateway 主动关闭 WS（handshake 阶段）或 RPC 超时时重试，
       // 其他错误（如 ECONNREFUSED）直接抛出。
-      const isRetryable = RETRYABLE_CONNECT_ERROR_PATTERN.test(msg);
-      if (!isRetryable || attempt >= CONNECT_MAX_RETRIES) {
+      const isRetryable = startupSidecarsRetryAfterMs != null || RETRYABLE_CONNECT_ERROR_PATTERN.test(msg);
+      const retryLimit = startupSidecarsRetryAfterMs != null
+        ? CONNECT_STARTUP_SIDECAR_MAX_RETRIES
+        : CONNECT_MAX_RETRIES;
+      if (!isRetryable || attempt >= retryLimit) {
         throw error;
       }
+      retryDelayMs = startupSidecarsRetryAfterMs ?? CONNECT_RETRY_DELAY_MS;
       logger.warn(`Gateway connection attempt ${attempt + 1} failed (${msg}), will retry...`);
     }
   }

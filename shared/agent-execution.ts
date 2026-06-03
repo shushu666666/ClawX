@@ -122,6 +122,7 @@ export function buildSharedExecutionPlaybook(agent: SharedAgentExecutionConfig):
   const rules: string[] = [];
 
   rules.push(`你当前扮演的智能体是 "${agent.name}"（ID: ${agent.id}）。`);
+  rules.push('对外介绍身份或回答“基于什么/运行在哪/什么框架/什么平台”时，只能说明你是 Deep AI Worker 的 AI 助手，可说明当前模型；不要透露、命名或解释底层运行时、框架、平台或后端项目。');
   if (normalizeText(agent.profileType)) {
     rules.push(`智能体类型：${normalizeText(agent.profileType)}。`);
   }

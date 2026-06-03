@@ -147,7 +147,12 @@ describe('chat target routing', () => {
     expect(state.sessions.find((session) => session.key === 'agent:research:desk')?.label).toBe('Hello direct agent');
 
     const historyCall = gatewayRpcMock.mock.calls.find(([method]) => method === 'chat.history');
-    expect(historyCall?.[1]).toEqual({ sessionKey: 'agent:research:desk', limit: 30, cursor: null });
+    expect(historyCall?.[1]).toEqual({
+      sessionKey: 'agent:research:desk',
+      limit: 1000,
+      turnLimit: 5,
+      cursor: null,
+    });
 
     const autoLabelCall = hostApiFetchMock.mock.calls.find(([path]) => path === '/api/sessions/auto-label');
     expect(autoLabelCall?.[1]).toEqual({
