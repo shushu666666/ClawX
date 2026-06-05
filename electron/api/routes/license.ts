@@ -8,6 +8,14 @@ import {
   getLicenseStatus,
   importEntitlement,
 } from '../../services/license/service';
+import { isLicenseEnforcementEnabled } from '../../services/license/guard';
+
+const DISABLED_LICENSE_STATE = {
+  status: 'active' as const,
+  features: {},
+  message: 'license enforcement disabled',
+};
+
 export async function handleLicenseRoutes(
   req: IncomingMessage,
   res: ServerResponse,
@@ -15,11 +23,19 @@ export async function handleLicenseRoutes(
   _ctx: HostApiContext,
 ): Promise<boolean> {
   if (url.pathname === '/api/license/status' && req.method === 'GET') {
+    if (!isLicenseEnforcementEnabled()) {
+      sendJson(res, 200, { success: true, data: DISABLED_LICENSE_STATE });
+      return true;
+    }
     sendJson(res, 200, { success: true, data: await getLicenseStatus() });
     return true;
   }
 
   if (url.pathname === '/api/license/features' && req.method === 'GET') {
+    if (!isLicenseEnforcementEnabled()) {
+      sendJson(res, 200, { success: true, data: {} });
+      return true;
+    }
     sendJson(res, 200, { success: true, data: await getLicenseFeatures() });
     return true;
   }
@@ -46,6 +62,10 @@ export async function handleLicenseRoutes(
   }
 
   if (url.pathname === '/api/license/refresh' && req.method === 'POST') {
+    if (!isLicenseEnforcementEnabled()) {
+      sendJson(res, 200, { success: true, data: DISABLED_LICENSE_STATE });
+      return true;
+    }
     sendJson(res, 200, { success: true, data: await getLicenseStatus() });
     return true;
   }

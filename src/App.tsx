@@ -39,6 +39,8 @@ const Settings = lazy(() => import('./pages/Settings').then((module) => ({ defau
 const Setup = lazy(() => import('./pages/Setup').then((module) => ({ default: module.Setup })));
 const LicensePage = lazy(() => import('./pages/License').then((module) => ({ default: module.LicensePage })));
 
+const licenseModuleDisabled = import.meta.env.VITE_LICENSE_ENFORCEMENT !== '1';
+
 const toastStyle = {
   zIndex: 99999,
   '--toast-close-button-start': 'unset',
@@ -432,7 +434,13 @@ function App() {
   }, []);
 
   const refreshLicenseStatus = useCallback(async () => {
-    if (skipSetupForE2E || isFilePreviewWindow || isStartupSecurityWindow || location.pathname.startsWith('/setup')) {
+    if (
+      licenseModuleDisabled ||
+      skipSetupForE2E ||
+      isFilePreviewWindow ||
+      isStartupSecurityWindow ||
+      location.pathname.startsWith('/setup')
+    ) {
       setLicenseStatus('active');
       return;
     }
@@ -498,7 +506,7 @@ function App() {
             <Routes>
               {/* Setup wizard (shown on first launch) */}
               <Route path="/setup/*" element={<Setup />} />
-              <Route path="/license" element={<LicensePage />} />
+              <Route path="/license" element={licenseModuleDisabled ? <Navigate to="/" replace /> : <LicensePage />} />
               <Route path="/file-preview" element={<ChatFilePreviewWindowPage />} />
               <Route path="/startup-security" element={<StartupSecurityWindow />} />
 

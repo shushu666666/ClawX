@@ -1,15 +1,12 @@
 import type { FeatureValue, LicenseViewState } from '../../../shared/license';
 import { getLicenseStatus } from './service';
 
-/** E2E / 显式关闭时不做硬门禁 */
+/** 当前版本默认关闭授权门禁；需要临时恢复检测时显式设置 LICENSE_ENFORCEMENT=1。 */
 export function isLicenseEnforcementEnabled(): boolean {
   if (process.env.CLAWX_E2E === '1') {
     return false;
   }
-  if (process.env.LICENSE_ENFORCEMENT === '0') {
-    return false;
-  }
-  return true;
+  return process.env.LICENSE_ENFORCEMENT === '1';
 }
 
 export class LicenseGateError extends Error {
