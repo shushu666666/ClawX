@@ -7,6 +7,7 @@
  */
 
 export const PROVIDER_TYPES = [
+  'ciyuantong',
   'anthropic',
   'openai',
   'google',
@@ -25,6 +26,7 @@ export const PROVIDER_TYPES = [
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
 
 export const BUILTIN_PROVIDER_TYPES = [
+  'ciyuantong',
   'anthropic',
   'openai',
   'google',
@@ -151,6 +153,7 @@ import { providerIcons } from '@/assets/providers';
 
 /** All supported provider types with UI metadata */
 export const PROVIDER_TYPE_INFO: ProviderTypeInfo[] = [
+  { id: 'ciyuantong', name: '词元通', icon: '词', placeholder: 'sk-...', model: 'Multi-Model', requiresApiKey: true, defaultBaseUrl: 'https://exchange.szdeepdata.cn/v1', showBaseUrl: false, showModelId: false },
   {
     id: 'anthropic',
     name: 'Anthropic',
@@ -335,6 +338,10 @@ export function getRecommendedModelOptions(
 ): ProviderModelOption[] {
   const key = inferModelCatalogKey(providerType, options);
   return PROVIDER_MODEL_OPTIONS[key] ?? [];
+}
+
+export function requiresRemoteModelSelection(providerType: ProviderType | string | null | undefined): boolean {
+  return providerType === 'ciyuantong';
 }
 
 /** Get the SVG logo URL for a provider type, falls back to undefined */

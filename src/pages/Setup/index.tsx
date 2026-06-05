@@ -108,11 +108,16 @@ import {
   getProviderDocsUrl,
   getProviderIconUrl,
   getRecommendedModelOptions,
+  requiresRemoteModelSelection,
   resolveProviderApiKeyForSave,
   resolveProviderModelForSave,
   shouldInvertInDark,
   shouldShowProviderModelId,
 } from '@/lib/providers';
+import {
+  loadRemoteProviderModels,
+  type RemoteProviderModelOption,
+} from '@/lib/provider-model-discovery';
 import {
   buildProviderAccountId,
   fetchProviderSnapshot,
@@ -845,6 +850,10 @@ function ProviderContent({
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [baseUrl, setBaseUrl] = useState('');
   const [modelId, setModelId] = useState('');
+  const [remoteModels, setRemoteModels] = useState<RemoteProviderModelOption[]>([]);
+  const [remoteModelsLoading, setRemoteModelsLoading] = useState(false);
+  const [remoteModelsError, setRemoteModelsError] = useState<string | null>(null);
+  const [remoteModelStep, setRemoteModelStep] = useState<'key' | 'models'>('key');
   const [apiProtocol, setApiProtocol] = useState<ProviderAccount['apiProtocol']>('openai-completions');
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const providerMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1042,6 +1051,10 @@ function ProviderContent({
     (async () => {
       if (!selectedProvider) return;
       setApiProtocol('openai-completions');
+      setRemoteModels([]);
+      setRemoteModelsError(null);
+      setRemoteModelsLoading(false);
+      setRemoteModelStep('key');
       try {
         const snapshot = await fetchProviderSnapshot();
         const statusMap = new Map(snapshot.statuses.map((status) => [status.id, status]));
@@ -1123,6 +1136,7 @@ function ProviderContent({
     : undefined;
   const showBaseUrlField = selectedProviderData?.showBaseUrl ?? false;
   const showModelIdField = shouldShowProviderModelId(selectedProviderData, devModeUnlocked);
+  const remoteModelSelectionRequired = requiresRemoteModelSelection(selectedProvider);
   const recommendedModels = useMemo(
     () => selectedProvider
       ? getRecommendedModelOptions(selectedProvider, { baseUrl, apiProtocol })
@@ -1149,6 +1163,32 @@ function ProviderContent({
   const isOAuth = selectedProviderData?.isOAuth ?? false;
   const supportsApiKey = selectedProviderData?.supportsApiKey ?? false;
   const useOAuthFlow = isOAuth && (!supportsApiKey || authMode === 'oauth');
+  const showProviderSaveButton = !remoteModelSelectionRequired || remoteModelStep === 'models';
+
+  const handleLoadRemoteModels = async () => {
+    if (!selectedProvider || !apiKey.trim()) return;
+
+    setRemoteModelsLoading(true);
+    setRemoteModelsError(null);
+    setKeyValid(null);
+    onConfiguredChange(false);
+
+    try {
+      const models = await loadRemoteProviderModels(selectedProvider, apiKey);
+      setRemoteModels(models);
+      setRemoteModelStep('models');
+      if (!models.some((option) => option.id === modelId.trim())) {
+        setModelId('');
+      }
+    } catch (error) {
+      setRemoteModels([]);
+      setModelId('');
+      setRemoteModelStep('key');
+      setRemoteModelsError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRemoteModelsLoading(false);
+    }
+  };
 
   const handleValidateAndSave = async () => {
     if (!selectedProvider) return;
@@ -1296,6 +1336,9 @@ function ProviderContent({
   const canSubmit =
     selectedProvider
     && (isApiKeyRequired ? apiKey.length > 0 : true)
+    && (remoteModelSelectionRequired
+      ? modelId.trim().length > 0 && remoteModels.some((option) => option.id === modelId.trim())
+      : true)
     && (showModelIdField ? modelId.trim().length > 0 : true)
     && !useOAuthFlow;
 
@@ -1305,6 +1348,10 @@ function ProviderContent({
     onConfiguredChange(false);
     onApiKeyChange('');
     setKeyValid(null);
+    setRemoteModels([]);
+    setRemoteModelsError(null);
+    setRemoteModelsLoading(false);
+    setRemoteModelStep('key');
     setProviderMenuOpen(false);
     setAuthMode('oauth');
     setArkMode('apikey');
@@ -1641,6 +1688,12 @@ function ProviderContent({
                     onApiKeyChange(e.target.value);
                     onConfiguredChange(false);
                     setKeyValid(null);
+                    if (remoteModelSelectionRequired) {
+                      setRemoteModels([]);
+                      setRemoteModelsError(null);
+                      setModelId('');
+                      setRemoteModelStep('key');
+                    }
                   }}
                   autoComplete="off"
                   className="pr-10 bg-background border-input"
@@ -1653,6 +1706,88 @@ function ProviderContent({
                   {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+            </div>
+          )}
+
+          {remoteModelSelectionRequired && !useOAuthFlow && (
+            <div
+              data-testid="setup-provider-remote-model-section"
+              className="space-y-2"
+            >
+              {remoteModelStep === 'key' ? (
+                <>
+                  <Button
+                    type="button"
+                    data-testid="setup-provider-next-button"
+                    onClick={handleLoadRemoteModels}
+                    disabled={!apiKey.trim() || remoteModelsLoading}
+                    className="w-full"
+                  >
+                    {remoteModelsLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 mr-2" />
+                    )}
+                    {remoteModelsLoading
+                      ? t('provider.remoteModels.loading')
+                      : t('provider.remoteModels.next')}
+                  </Button>
+                  {remoteModelsError && (
+                    <p
+                      data-testid="setup-provider-remote-model-error"
+                      className="text-xs text-red-400"
+                    >
+                      {remoteModelsError}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <Label htmlFor="remoteModelId">{t('provider.remoteModels.label')}</Label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="setup-provider-load-models-button"
+                      onClick={handleLoadRemoteModels}
+                      disabled={!apiKey.trim() || remoteModelsLoading}
+                      className="shrink-0"
+                    >
+                      {remoteModelsLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                      )}
+                      {remoteModelsLoading
+                        ? t('provider.remoteModels.loading')
+                        : t('provider.remoteModels.refresh')}
+                    </Button>
+                  </div>
+                  <Select
+                    id="remoteModelId"
+                    data-testid="setup-provider-remote-model-select"
+                    value={remoteModels.some((option) => option.id === modelId) ? modelId : ''}
+                    disabled={remoteModelsLoading || remoteModels.length === 0}
+                    onChange={(e) => {
+                      setModelId(e.target.value);
+                      onConfiguredChange(false);
+                      setKeyValid(null);
+                    }}
+                    className="bg-background border-input font-sans"
+                  >
+                    <option value="">{t('provider.remoteModels.placeholder')}</option>
+                    {remoteModels.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    {t('provider.remoteModels.loaded', { count: remoteModels.length })}
+                  </p>
+                </>
+              )}
             </div>
           )}
 
@@ -1790,7 +1925,7 @@ function ProviderContent({
             data-testid="setup-provider-save-button"
             onClick={handleValidateAndSave}
             disabled={!canSubmit || validating}
-            className={cn("w-full", useOAuthFlow && "hidden")}
+            className={cn("w-full", (useOAuthFlow || !showProviderSaveButton) && "hidden")}
           >
             {validating ? (
               <Loader2 className="h-4 w-4 animate-spin mr-2" />

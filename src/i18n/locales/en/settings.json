@@ -167,6 +167,22 @@
         "keepSavedKey": "Leave blank to keep the saved key",
         "optionalApiKey": "Optional API Key"
       },
+      "remoteModels": {
+        "back": "Back",
+        "hint": "Enter the Ciyuantong API Key first. The next step loads currently available models.",
+        "keyRequired": "Enter the Ciyuantong API Key first",
+        "label": "Available models",
+        "latency": "Latency",
+        "loaded": "{{count}} models loaded. Select one before testing the connection.",
+        "loadFirst": "Load available models first",
+        "model": "Model",
+        "next": "Next",
+        "placeholder": "Select a model",
+        "provider": "Provider",
+        "reviewDescription": "The model connection passed testing. You can now save this model configuration.",
+        "reviewTitle": "Ciyuantong is ready",
+        "refresh": "Refresh models"
+      },
       "protocolOptions": {
         "openaiCompletions": "OpenAI Completions compatible"
       },

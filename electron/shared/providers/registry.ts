@@ -7,6 +7,27 @@ import type {
 
 export const PROVIDER_DEFINITIONS: ProviderDefinition[] = [
   {
+    id: 'ciyuantong',
+    name: '词元通',
+    icon: '词',
+    placeholder: 'sk-...',
+    model: 'Multi-Model',
+    requiresApiKey: true,
+    defaultBaseUrl: 'https://exchange.szdeepdata.cn/v1',
+    showBaseUrl: false,
+    showModelId: false,
+    category: 'official',
+    envVar: 'CIYUANTONG_API_KEY',
+    supportedAuthModes: ['api_key'],
+    defaultAuthMode: 'api_key',
+    supportsMultipleAccounts: true,
+    providerConfig: {
+      baseUrl: 'https://exchange.szdeepdata.cn/v1',
+      api: 'openai-completions',
+      apiKeyEnv: 'CIYUANTONG_API_KEY',
+    },
+  },
+  {
     id: 'anthropic',
     name: 'Anthropic',
     icon: '🤖',

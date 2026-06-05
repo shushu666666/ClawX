@@ -374,6 +374,37 @@ describe('provider-runtime-sync refresh strategy', () => {
     );
   });
 
+  it('syncs ciyuantong with the selected remote model as an OpenAI-compatible model', async () => {
+    const ciyuantongProvider = createProvider({
+      id: 'ciyuantong',
+      type: 'ciyuantong',
+      name: '词元通',
+      model: 'deepseek-chat',
+      baseUrl: 'https://exchange.szdeepdata.cn/v1',
+    });
+    mocks.getProviderConfig.mockReturnValue({
+      api: 'openai-completions',
+      baseUrl: 'https://exchange.szdeepdata.cn/v1',
+      apiKeyEnv: 'CIYUANTONG_API_KEY',
+    });
+
+    const gateway = createGateway('running');
+    await syncSavedProviderToRuntime(ciyuantongProvider, 'sk-ciyuantong-test', gateway as GatewayManager);
+    await flushGatewayRefreshDebounce();
+
+    expect(mocks.saveProviderKeyToOpenClaw).toHaveBeenCalledWith('ciyuantong', 'sk-ciyuantong-test');
+    expect(mocks.syncProviderConfigToOpenClaw).toHaveBeenCalledWith(
+      'ciyuantong',
+      [{ id: 'deepseek-chat', name: 'deepseek-chat', api: 'openai-completions' }],
+      expect.objectContaining({
+        baseUrl: 'https://exchange.szdeepdata.cn/v1',
+        api: 'openai-completions',
+        apiKeyEnv: 'CIYUANTONG_API_KEY',
+      }),
+    );
+    expect(gateway.debouncedReload).toHaveBeenCalledTimes(1);
+  });
+
   it('skips refresh after switching default provider when gateway is stopped', async () => {
     const gateway = createGateway('stopped');
     await syncDefaultProviderToRuntime('moonshot', gateway as GatewayManager);

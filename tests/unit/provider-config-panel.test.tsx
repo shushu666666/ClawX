@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProviderConfigPanel } from '@/pages/Models/ProviderConfigPanel';
 
@@ -74,6 +74,7 @@ vi.mock('react-i18next', () => {
     'aiProviders.modelsConfig.fields.baseUrl': 'Base URL（接口地址）',
     'aiProviders.modelsConfig.fields.modelId': '模型 ID',
     'aiProviders.modelsConfig.fields.protocol': '协议（接口格式）',
+    'aiProviders.modelsConfig.fields.supportsImages': '支持图片输入',
     'aiProviders.modelsConfig.fields.vendor': '模型厂商',
     'aiProviders.modelsConfig.help.accountName': '仅用于本地识别，默认跟随模型厂商，可自定义。',
     'aiProviders.modelsConfig.help.apiKeyCustom': '从对应服务商控制台获取 API Key{{savedKeyText}}',
@@ -87,12 +88,25 @@ vi.mock('react-i18next', () => {
     'aiProviders.modelsConfig.help.modelRecommended': '可直接输入模型 ID，也可选择推荐：{{models}}',
     'aiProviders.modelsConfig.help.protocolCustom': '选择服务接口兼容格式，自定义服务通常使用 OpenAI Completions',
     'aiProviders.modelsConfig.help.protocolVendor': '已根据 {{vendor}} 自动选择，避免协议和厂商不匹配',
+    'aiProviders.modelsConfig.help.supportsImages': '开启后，发送给该模型的图片附件将被直接传入模型',
     'aiProviders.modelsConfig.help.vendor': '先选择模型服务提供商，协议、接口地址和推荐模型会随厂商自动联动。',
     'aiProviders.modelsConfig.listSeparator': '、',
     'aiProviders.modelsConfig.placeholders.apiKey': '输入 {{vendor}} API Key',
     'aiProviders.modelsConfig.placeholders.keepSavedKey': '留空表示沿用已保存密钥',
     'aiProviders.modelsConfig.placeholders.optionalApiKey': '可选 API Key',
     'aiProviders.modelsConfig.protocolOptions.openaiCompletions': 'OpenAI Completions（兼容）',
+    'aiProviders.modelsConfig.remoteModels.back': '上一步',
+    'aiProviders.modelsConfig.remoteModels.hint': '先填写 API Key，下一步会读取当前可用模型。',
+    'aiProviders.modelsConfig.remoteModels.label': '可用模型',
+    'aiProviders.modelsConfig.remoteModels.loaded': '已加载 {{count}} 个模型，请选择一个再测试连接。',
+    'aiProviders.modelsConfig.remoteModels.next': '下一步',
+    'aiProviders.modelsConfig.remoteModels.placeholder': '选择模型',
+    'aiProviders.modelsConfig.remoteModels.provider': '模型厂商',
+    'aiProviders.modelsConfig.remoteModels.refresh': '刷新模型',
+    'aiProviders.modelsConfig.remoteModels.reviewDescription': '测试已通过，可以保存此模型配置。',
+    'aiProviders.modelsConfig.remoteModels.reviewTitle': '配置确认',
+    'aiProviders.modelsConfig.remoteModels.model': '模型',
+    'aiProviders.modelsConfig.remoteModels.latency': '回复延迟',
     'aiProviders.modelsConfig.resultTypes.chat': '聊天',
     'aiProviders.modelsConfig.resultTypes.code': '代码',
     'aiProviders.modelsConfig.resultTypes.general': '通用',
@@ -127,6 +141,10 @@ vi.mock('react-i18next', () => {
     'aiProviders.modelsConfig.toast.testFailed': '测试失败',
     'aiProviders.modelsConfig.toast.testSuccess': '测试成功 · {{latency}}ms',
     'aiProviders.modelsConfig.tooltips.currentGlobalDefault': '当前全局默认模型',
+    'aiProviders.modelsConfig.capabilityRefreshDialog.title': '重启网关让能力立即生效？',
+    'aiProviders.modelsConfig.capabilityRefreshDialog.message': '检测到该模型的图片输入能力已变化。',
+    'aiProviders.modelsConfig.capabilityRefreshDialog.confirmLabel': '立即重启',
+    'aiProviders.modelsConfig.capabilityRefreshDialog.cancelLabel': '暂不重启',
   };
 
   const t = (key: string, values?: Record<string, unknown>) => {
@@ -368,6 +386,84 @@ describe('ProviderConfigPanel', () => {
       applied: true,
     });
     expect(cached['custom:qwen3.5-plus']).toBeUndefined();
+  });
+
+  it('probes image support for ciyuantong and saves the discovered model capability', async () => {
+    providerStore.vendors = [
+      {
+        id: 'ciyuantong',
+        name: '词元通',
+        hidden: false,
+        supportsMultipleAccounts: false,
+        providerConfig: {
+          baseUrl: 'https://exchange.szdeepdata.cn/v1',
+          api: 'openai-completions',
+        },
+        defaultAuthMode: 'api_key',
+      },
+    ];
+    providerStore.createAccount.mockResolvedValueOnce(true);
+    providerStore.setDefaultAccount.mockResolvedValueOnce(true);
+    hostApiFetchMock
+      .mockResolvedValueOnce({
+        success: true,
+        models: [{ id: 'deepseek-v4-pro', name: 'deepseek-v4-pro' }],
+      })
+      .mockResolvedValueOnce({
+        valid: true,
+        latencyMs: 66,
+        output: 'ok',
+        model: 'deepseek-v4-pro',
+        supportsImages: true,
+      });
+
+    render(<ProviderConfigPanel />);
+
+    fireEvent.click(screen.getByTestId('models-config-add-button'));
+    fireEvent.change(await screen.findByTestId('models-config-sheet-api-key-input'), {
+      target: { value: 'sk-ciyuantong-test' },
+    });
+    fireEvent.click(screen.getByTestId('models-config-sheet-footer-next-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('models-config-sheet-remote-model-select')).toBeEnabled();
+    });
+    fireEvent.change(screen.getByTestId('models-config-sheet-remote-model-select'), {
+      target: { value: 'deepseek-v4-pro' },
+    });
+    fireEvent.click(screen.getByTestId('models-config-sheet-test-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('models-config-sheet-remote-review')).toBeInTheDocument();
+    });
+
+    const testBody = JSON.parse((hostApiFetchMock.mock.calls[1]?.[1] as { body: string }).body) as {
+      probeImages?: boolean;
+      vendorId?: string;
+      model?: string;
+    };
+    expect(testBody).toMatchObject({
+      vendorId: 'ciyuantong',
+      model: 'deepseek-v4-pro',
+      probeImages: true,
+    });
+
+    fireEvent.click(screen.getByTestId('models-config-apply-button'));
+    const refreshDialog = await screen.findByTestId('models-config-capability-refresh-confirm');
+    fireEvent.click(within(refreshDialog).getByText('暂不重启'));
+
+    await waitFor(() => {
+      expect(providerStore.createAccount).toHaveBeenCalledTimes(1);
+    });
+    expect(providerStore.createAccount.mock.calls[0]?.[0]).toMatchObject({
+      vendorId: 'ciyuantong',
+      model: 'deepseek-v4-pro',
+      metadata: {
+        modelInputCapabilities: {
+          'deepseek-v4-pro': ['text', 'image'],
+        },
+      },
+    });
   });
 
   it('shows an optional Ollama API key field and uses it when provided', async () => {

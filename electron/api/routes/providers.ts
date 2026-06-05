@@ -18,6 +18,7 @@ import {
   syncUpdatedProviderToRuntime,
 } from '../../services/providers/provider-runtime-sync';
 import { testProviderConnection, validateApiKeyWithProvider } from '../../services/providers/provider-validation';
+import { discoverProviderModels } from '../../services/providers/provider-model-discovery';
 import { getProviderService } from '../../services/providers/provider-service';
 import { providerAccountToConfig } from '../../services/providers/provider-store';
 import type { ProviderAccount } from '../../shared/providers/types';
@@ -58,6 +59,20 @@ export async function handleProviderRoutes(
     return true;
   }
 
+  if (url.pathname.startsWith('/api/provider-vendors/') && url.pathname.endsWith('/models') && req.method === 'POST') {
+    const vendorId = decodeURIComponent(
+      url.pathname.slice('/api/provider-vendors/'.length, -'/models'.length),
+    );
+    try {
+      const body = await parseJsonBody<{ apiKey?: string | null }>(req);
+      const result = await discoverProviderModels(vendorId, body.apiKey ?? '');
+      sendJson(res, 200, { success: true, models: result.models });
+    } catch (error) {
+      sendJson(res, 400, { success: false, error: error instanceof Error ? error.message : String(error) });
+    }
+    return true;
+  }
+
   if (url.pathname === '/api/provider-accounts' && req.method === 'GET') {
     sendJson(res, 200, await providerService.listAccounts());
     return true;
@@ -69,10 +84,6 @@ export async function handleProviderRoutes(
   }
 
   if (url.pathname === '/api/provider-accounts' && req.method === 'POST') {
-    if (isGatewayTransitioning(ctx)) {
-      sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
-      return true;
-    }
     const startedAt = Date.now();
     try {
       const body = await parseJsonBody<{
@@ -80,6 +91,10 @@ export async function handleProviderRoutes(
         apiKey?: string;
         skipGatewayRefresh?: boolean;
       }>(req);
+      if (isGatewayTransitioning(ctx) && body.skipGatewayRefresh !== true) {
+        sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
+        return true;
+      }
       const account = await providerService.createAccount(body.account, body.apiKey);
       await syncSavedProviderToRuntime(providerAccountToConfig(account), body.apiKey, ctx.gatewayManager, {
         skipGatewayRefresh: body.skipGatewayRefresh === true,
@@ -151,13 +166,13 @@ export async function handleProviderRoutes(
   }
 
   if (url.pathname === '/api/provider-accounts/default' && req.method === 'PUT') {
-    if (isGatewayTransitioning(ctx)) {
-      sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
-      return true;
-    }
     const startedAt = Date.now();
     try {
       const body = await parseJsonBody<{ accountId: string; skipGatewayRefresh?: boolean }>(req);
+      if (isGatewayTransitioning(ctx) && body.skipGatewayRefresh !== true) {
+        sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
+        return true;
+      }
       const currentDefault = await providerService.getDefaultAccountId();
       if (currentDefault === body.accountId) {
         emitMutationAudit(req, ctx, {
@@ -262,10 +277,6 @@ export async function handleProviderRoutes(
   }
 
   if (url.pathname.startsWith('/api/provider-accounts/') && req.method === 'PUT') {
-    if (isGatewayTransitioning(ctx)) {
-      sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
-      return true;
-    }
     const accountId = decodeURIComponent(url.pathname.slice('/api/provider-accounts/'.length));
     const startedAt = Date.now();
     try {
@@ -274,6 +285,10 @@ export async function handleProviderRoutes(
         apiKey?: string;
         skipGatewayRefresh?: boolean;
       }>(req);
+      if (isGatewayTransitioning(ctx) && body.skipGatewayRefresh !== true) {
+        sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
+        return true;
+      }
       const existing = await providerService.getAccount(accountId);
       if (!existing) {
         sendJson(res, 404, { success: false, error: 'Provider account not found' });
@@ -369,7 +384,8 @@ export async function handleProviderRoutes(
   }
 
   if (url.pathname.startsWith('/api/provider-accounts/') && req.method === 'DELETE') {
-    if (isGatewayTransitioning(ctx)) {
+    const skipGatewayRefresh = url.searchParams.get('skipGatewayRefresh') === '1';
+    if (isGatewayTransitioning(ctx) && !skipGatewayRefresh) {
       sendJson(res, 409, { success: false, error: 'Gateway is restarting, please try again later' });
       return true;
     }
@@ -414,7 +430,7 @@ export async function handleProviderRoutes(
         ctx.gatewayManager,
         runtimeProviderKey,
         {
-          skipGatewayRefresh: url.searchParams.get('skipGatewayRefresh') === '1',
+          skipGatewayRefresh,
         },
       );
       emitMutationAudit(req, ctx, {

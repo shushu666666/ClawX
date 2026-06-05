@@ -69,6 +69,10 @@
 
 详见 [GIT_WORKFLOW.md](./GIT_WORKFLOW.md)
 
+## 文档规范
+
+- Spec 文档统一放在 `docs/specs/`，文件名必须使用 `YYYYMMDD-topic-....md` 格式；`YYYYMMDD` 使用创建/立项日期，后半段用短横线描述主题
+
 ## 架构约束
 
 ### 双进程隔离

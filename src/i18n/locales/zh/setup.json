@@ -73,6 +73,15 @@
         "modelPreset": "推荐模型",
         "modelPresetCustom": "自定义输入",
         "modelIdDesc": "提供商的模型标识符（例如 deepseek-ai/DeepSeek-V3）",
+        "remoteModels": {
+            "label": "可用模型",
+            "next": "下一步",
+            "refresh": "刷新模型",
+            "loading": "加载中",
+            "placeholder": "请选择模型",
+            "hint": "输入 API Key 后加载词元通可用模型。",
+            "loaded": "已加载 {{count}} 个可用模型"
+        },
         "codePlanPreset": "Code Plan 预设",
         "codePlanMode": "Code Plan",
         "useCodePlanPreset": "使用 Ark Code Plan 预设",

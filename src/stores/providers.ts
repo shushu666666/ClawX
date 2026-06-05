@@ -45,6 +45,10 @@ async function confirmProviderGatewayImpact(
   });
 }
 
+function shouldDeferProviderMutation(options?: ProviderMutationOptions): boolean {
+  return options?.skipGatewayRefresh ? false : guardGatewayTransitioning();
+}
+
 interface ProviderState {
   statuses: ProviderWithKeyInfo[];
   accounts: ProviderAccount[];
@@ -148,7 +152,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   fetchProviders: async () => get().refreshProviderSnapshot(),
 
   addProvider: async (config, apiKey, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
     if (!confirmed) {
       return false;
@@ -197,7 +201,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   createAccount: async (account, apiKey, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
     if (!confirmed) {
       return false;
@@ -227,7 +231,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   addAccount: async (account, apiKey, options) => get().createAccount(account, apiKey, options),
 
   updateProvider: async (providerId, updates, apiKey, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
     if (!confirmed) {
       return false;
@@ -278,7 +282,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   updateAccount: async (accountId, updates, apiKey, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
     if (!confirmed) {
       return false;
@@ -306,7 +310,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   deleteProvider: async (providerId, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('restart', options);
     if (!confirmed) {
       return false;
@@ -330,7 +334,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   removeAccount: async (accountId, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('restart', options);
     if (!confirmed) {
       return false;
@@ -356,7 +360,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   deleteAccount: async (accountId, options) => get().removeAccount(accountId, options),
 
   setApiKey: async (providerId, apiKey, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
     if (!confirmed) {
       return false;
@@ -381,7 +385,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   updateProviderWithKey: async (providerId, updates, apiKey, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
     if (!confirmed) {
       return false;
@@ -437,7 +441,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   setDefaultProvider: async (providerId, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
     if (!confirmed) {
       return false;
@@ -461,7 +465,7 @@ export const useProviderStore = create<ProviderState>((set, get) => ({
   },
 
   setDefaultAccount: async (accountId, options) => {
-    if (guardGatewayTransitioning()) return false;
+    if (shouldDeferProviderMutation(options)) return false;
     const confirmed = await confirmProviderGatewayImpact('refresh', options);
     if (!confirmed) {
       return false;

@@ -167,6 +167,22 @@
         "keepSavedKey": "留空表示沿用已保存密钥",
         "optionalApiKey": "可选 API Key"
       },
+      "remoteModels": {
+        "back": "返回",
+        "hint": "先填写词元通 API Key，下一步会读取当前可用模型。",
+        "keyRequired": "请先填写词元通 API Key",
+        "label": "可用模型",
+        "latency": "回复延迟",
+        "loaded": "已加载 {{count}} 个模型，请选择一个再测试连接。",
+        "loadFirst": "请先通过下一步加载可用模型",
+        "model": "模型",
+        "next": "下一步",
+        "placeholder": "请选择模型",
+        "provider": "模型厂商",
+        "reviewDescription": "模型连接已测试通过，现在可以保存到模型配置。",
+        "reviewTitle": "词元通配置已就绪",
+        "refresh": "刷新模型"
+      },
       "protocolOptions": {
         "openaiCompletions": "OpenAI Completions（兼容）"
       },

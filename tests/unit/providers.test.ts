@@ -6,6 +6,7 @@ import {
   type ProviderVendorInfo,
   getProviderDocsUrl,
   getRecommendedModelOptions,
+  requiresRemoteModelSelection,
   resolveProviderApiKeyForSave,
   resolveProviderModelForSave,
   shouldShowProviderModelId,
@@ -20,6 +21,7 @@ import {
   getProviderEnvVar,
   getProviderEnvVars,
 } from '@electron/utils/provider-registry';
+import { PROVIDER_DEFINITIONS } from '@electron/shared/providers/registry';
 
 describe('provider metadata', () => {
   it('includes ark in the frontend provider registry', () => {
@@ -91,9 +93,40 @@ describe('provider metadata', () => {
     );
   });
 
+  it('includes ciyuantong in the frontend and backend provider registries', () => {
+    expect(PROVIDER_TYPES).toContain('ciyuantong');
+    expect(BUILTIN_PROVIDER_TYPES).toContain('ciyuantong');
+
+    expect(PROVIDER_TYPE_INFO).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'ciyuantong',
+          name: '词元通',
+          requiresApiKey: true,
+          defaultBaseUrl: 'https://exchange.szdeepdata.cn/v1',
+          showBaseUrl: false,
+          showModelId: false,
+        }),
+      ])
+    );
+    expect(getProviderEnvVar('ciyuantong')).toBe('CIYUANTONG_API_KEY');
+    expect(getProviderConfig('ciyuantong')).toEqual({
+      baseUrl: 'https://exchange.szdeepdata.cn/v1',
+      api: 'openai-completions',
+      apiKeyEnv: 'CIYUANTONG_API_KEY',
+    });
+  });
+
+  it('shows ciyuantong first in frontend and backend provider lists', () => {
+    expect(PROVIDER_TYPES[0]).toBe('ciyuantong');
+    expect(BUILTIN_PROVIDER_TYPES[0]).toBe('ciyuantong');
+    expect(PROVIDER_TYPE_INFO[0]?.id).toBe('ciyuantong');
+    expect(PROVIDER_DEFINITIONS[0]?.id).toBe('ciyuantong');
+  });
+
   it('keeps builtin provider sources in sync', () => {
     expect(BUILTIN_PROVIDER_TYPES).toEqual(
-      expect.arrayContaining(['anthropic', 'openai', 'google', 'openrouter', 'ark', 'moonshot', 'siliconflow', 'deepseek', 'minimax-portal', 'minimax-portal-cn', 'modelstudio', 'ollama'])
+      expect.arrayContaining(['anthropic', 'openai', 'google', 'openrouter', 'ark', 'moonshot', 'siliconflow', 'deepseek', 'ciyuantong', 'minimax-portal', 'minimax-portal-cn', 'modelstudio', 'ollama'])
     );
   });
 
@@ -227,6 +260,13 @@ describe('provider metadata', () => {
       'deepseek-v4-pro',
       'deepseek-v4-flash',
     ]);
+  });
+
+  it('requires remote model selection only for ciyuantong', () => {
+    expect(requiresRemoteModelSelection('ciyuantong')).toBe(true);
+    expect(requiresRemoteModelSelection('openrouter')).toBe(false);
+    expect(requiresRemoteModelSelection('custom')).toBe(false);
+    expect(requiresRemoteModelSelection('siliconflow')).toBe(false);
   });
 
   it('falls back to the vendor default model when a configured account is missing an explicit model', () => {

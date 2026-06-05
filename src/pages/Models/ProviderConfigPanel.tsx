@@ -15,11 +15,13 @@ import { hostApiFetch } from '@/lib/host-api';
 import {
   PROVIDER_TYPE_INFO,
   getRecommendedModelOptions,
+  requiresRemoteModelSelection,
   resolveProviderApiKeyForSave,
   type ProviderAuthMode,
   type ProviderType,
   type ProviderVendorInfo,
 } from '@/lib/providers';
+import { loadRemoteProviderModels, type RemoteProviderModelOption } from '@/lib/provider-model-discovery';
 import { buildConfiguredModelEntries, buildProviderAccountId } from '@/lib/provider-accounts';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -80,6 +82,8 @@ type TestStatus = {
   applied?: boolean;
   supportsImages?: boolean;
 };
+
+type RemoteDraftStep = 'key' | 'model' | 'review';
 
 const DEFAULT_PROTOCOL: NonNullable<ProviderAccount['apiProtocol']> = 'openai-completions';
 const TEST_RESULT_CACHE_STORAGE_KEY = 'clawx.models.testResults.v1';
@@ -624,6 +628,10 @@ export function ProviderConfigPanel() {
   const [initialDraftSignature, setInitialDraftSignature] = useState('');
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [capabilityRefreshConfirmOpen, setCapabilityRefreshConfirmOpen] = useState(false);
+  const [draftRemoteModels, setDraftRemoteModels] = useState<RemoteProviderModelOption[]>([]);
+  const [draftRemoteModelsLoading, setDraftRemoteModelsLoading] = useState(false);
+  const [draftRemoteModelsError, setDraftRemoteModelsError] = useState<string | null>(null);
+  const [draftRemoteStep, setDraftRemoteStep] = useState<RemoteDraftStep>('key');
 
   useEffect(() => {
     void refreshProviderSnapshot();
@@ -645,6 +653,20 @@ export function ProviderConfigPanel() {
     && !saving
     && draftTest.state === 'success'
     && draftTest.signature === draftSignature
+  );
+  const draftRequiresRemoteModels = requiresRemoteModelSelection(draft?.vendorId);
+  const draftEffectiveRemoteStep: RemoteDraftStep = !draftRequiresRemoteModels
+    ? 'model'
+    : draftRemoteStep === 'review' && canApplyDraft
+      ? 'review'
+      : draftRemoteStep === 'model' && draftRemoteModels.length > 0
+        ? 'model'
+        : 'key';
+  const draftRemoteModelReady = !draftRequiresRemoteModels || draftEffectiveRemoteStep === 'model' || draftEffectiveRemoteStep === 'review';
+  const draftCanTest = Boolean(
+    draft
+    && draftTest.state !== 'running'
+    && (!draftRequiresRemoteModels || (draftEffectiveRemoteStep === 'model' && draft.modelId.trim())),
   );
   const draftVendorId = draft?.vendorId;
   const draftBaseUrl = draft?.baseUrl;
@@ -715,6 +737,10 @@ export function ProviderConfigPanel() {
     setDraft(nextDraft);
     setInitialDraftSignature(getDraftSignature(nextDraft));
     setDraftTest({ state: 'idle' });
+    setDraftRemoteModels([]);
+    setDraftRemoteModelsError(null);
+    setDraftRemoteModelsLoading(false);
+    setDraftRemoteStep(requiresRemoteModelSelection(nextDraft.vendorId) ? 'key' : 'model');
     setSheetOpen(true);
   };
 
@@ -723,6 +749,12 @@ export function ProviderConfigPanel() {
     setDraft(rowDraft);
     setInitialDraftSignature(getDraftSignature(rowDraft));
     setDraftTest(getCachedResult(resultsByRow[getRowCacheKey(row)], getResultCacheSignature(rowDraft)) || { state: 'idle' });
+    setDraftRemoteModels(requiresRemoteModelSelection(rowDraft.vendorId) && rowDraft.modelId.trim()
+      ? [{ id: rowDraft.modelId.trim(), name: rowDraft.modelId.trim() }]
+      : []);
+    setDraftRemoteModelsError(null);
+    setDraftRemoteModelsLoading(false);
+    setDraftRemoteStep(requiresRemoteModelSelection(rowDraft.vendorId) ? 'model' : 'key');
     setSheetOpen(true);
   };
 
@@ -842,6 +874,10 @@ export function ProviderConfigPanel() {
 
   const handleDraftTest = async () => {
     if (!draft) return;
+    if (requiresRemoteModelSelection(draft.vendorId) && draftRemoteModels.length === 0) {
+      toast.error(t('aiProviders.modelsConfig.remoteModels.loadFirst'));
+      return;
+    }
     if (!draft.modelId.trim()) {
       toast.error(t('aiProviders.modelsConfig.toast.modelRequired'));
       return;
@@ -853,11 +889,15 @@ export function ProviderConfigPanel() {
     }
     setDraftTest({ state: 'running' });
     try {
-      const result = await runDraftTest(draft, { probeImages: draft.vendorId === 'custom' });
+      const shouldProbeImages = draft.vendorId === 'custom' || requiresRemoteModelSelection(draft.vendorId);
+      const result = await runDraftTest(draft, { probeImages: shouldProbeImages });
       setDraftTest(result);
       if (result.state === 'success') {
         toast.success(t('aiProviders.modelsConfig.toast.testSuccess', { latency: result.latencyMs ?? '-' }));
-        if (result.supportsImages && draft.vendorId === 'custom' && !draft.supportsImages) {
+        if (requiresRemoteModelSelection(draft.vendorId)) {
+          setDraftRemoteStep('review');
+        }
+        if (result.supportsImages && shouldProbeImages && !draft.supportsImages) {
           updateDraft('supportsImages', true);
         }
       } else {
@@ -954,7 +994,11 @@ export function ProviderConfigPanel() {
       }
       setSheetOpen(false);
       setDraft(null);
+      setDraftRemoteModels([]);
+      setDraftRemoteModelsError(null);
+      setDraftRemoteStep('key');
       setInitialDraftSignature('');
+      await refreshProviderSnapshot();
       await fetchAgents();
       await loadSessions();
       toast.success(t('aiProviders.modelsConfig.toast.applied'));
@@ -966,6 +1010,19 @@ export function ProviderConfigPanel() {
   };
 
   const updateDraft = <K extends keyof DraftState>(key: K, value: DraftState[K]) => {
+    if (key === 'vendorId' || key === 'apiKey') {
+      setDraftRemoteModels([]);
+      setDraftRemoteModelsError(null);
+      setDraftRemoteModelsLoading(false);
+      setDraftRemoteStep(
+        key === 'vendorId' && !requiresRemoteModelSelection(value as ProviderType)
+          ? 'model'
+          : 'key',
+      );
+    }
+    if (key === 'vendorId' || key === 'apiKey' || key === 'modelId' || key === 'baseUrl' || key === 'apiProtocol' || key === 'authMode') {
+      setDraftTest({ state: 'idle' });
+    }
     setDraft((current) => {
       if (!current) return current;
       const next = { ...current, [key]: value };
@@ -979,6 +1036,44 @@ export function ProviderConfigPanel() {
       }
       return next;
     });
+  };
+
+  const handleLoadDraftRemoteModels = async () => {
+    if (!draft) return;
+    const apiKey = draft.apiKey.trim();
+    if (!apiKey) {
+      setDraftRemoteModelsError(t('aiProviders.modelsConfig.remoteModels.keyRequired'));
+      return;
+    }
+
+    setDraftRemoteModelsLoading(true);
+    setDraftRemoteModelsError(null);
+    setDraftTest({ state: 'idle' });
+    try {
+      const models = await loadRemoteProviderModels(draft.vendorId, apiKey);
+      setDraftRemoteModels(models);
+      setDraftRemoteStep('model');
+      if (!models.some((model) => model.id === draft.modelId.trim())) {
+        updateDraft('modelId', '');
+      }
+    } catch (error) {
+      setDraftRemoteModels([]);
+      setDraftRemoteStep('key');
+      setDraftRemoteModelsError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDraftRemoteModelsLoading(false);
+    }
+  };
+
+  const handleRemoteStepBack = () => {
+    if (draftEffectiveRemoteStep === 'review') {
+      setDraftTest({ state: 'idle' });
+      setDraftRemoteStep('model');
+      return;
+    }
+    if (draftEffectiveRemoteStep === 'model') {
+      setDraftRemoteStep('key');
+    }
   };
 
   return (
@@ -1185,72 +1280,20 @@ export function ProviderConfigPanel() {
                 <p className="text-[12px] leading-5 text-muted-foreground">{t('aiProviders.modelsConfig.help.vendor')}</p>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="draft-label">{t('aiProviders.modelsConfig.fields.accountName')}</Label>
-                <Input
-                  id="draft-label"
-                  data-testid="models-config-sheet-label-input"
-                  value={draft.label}
-                  onChange={(event) => updateDraft('label', event.target.value)}
-                />
-                <p className="text-[12px] leading-5 text-muted-foreground">{t('aiProviders.modelsConfig.help.accountName')}</p>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {!draftRequiresRemoteModels ? (
                 <div className="space-y-2">
-                  <Label htmlFor="draft-model">{t('aiProviders.modelsConfig.fields.modelId')}</Label>
+                  <Label htmlFor="draft-label">{t('aiProviders.modelsConfig.fields.accountName')}</Label>
                   <Input
-                    id="draft-model"
-                    data-testid="models-config-sheet-model-input"
-                    list={draftRecommendedModels.length > 0 ? 'models-config-model-recommendations' : undefined}
-                    value={draft.modelId}
-                    onChange={(event) => updateDraft('modelId', event.target.value)}
-                    placeholder={getModelPlaceholder(draft, draftRecommendedModels)}
+                    id="draft-label"
+                    data-testid="models-config-sheet-label-input"
+                    value={draft.label}
+                    onChange={(event) => updateDraft('label', event.target.value)}
                   />
-                  {draftRecommendedModels.length > 0 ? (
-                    <datalist id="models-config-model-recommendations">
-                      {draftRecommendedModels.map((model) => (
-                        <option key={model.value} value={model.value}>{model.label}</option>
-                      ))}
-                    </datalist>
-                  ) : null}
-                  <p className="text-[12px] leading-5 text-muted-foreground">
-                    {draftRecommendedModels.length > 0
-                      ? t('aiProviders.modelsConfig.help.modelRecommended', { models: formatRecommendedModels(draftRecommendedModels, t('aiProviders.modelsConfig.listSeparator')) })
-                      : t('aiProviders.modelsConfig.help.model')}
-                  </p>
+                  <p className="text-[12px] leading-5 text-muted-foreground">{t('aiProviders.modelsConfig.help.accountName')}</p>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="draft-protocol">{t('aiProviders.modelsConfig.fields.protocol')}</Label>
-                  <Select
-                    id="draft-protocol"
-                    data-testid="models-config-sheet-protocol-select"
-                    value={draft.apiProtocol}
-                    onChange={(event) => updateDraft('apiProtocol', event.target.value as DraftState['apiProtocol'])}
-                    disabled={draft.vendorId !== 'custom'}
-                  >
-                    <option value="openai-completions">{t('aiProviders.modelsConfig.protocolOptions.openaiCompletions')}</option>
-                    <option value="openai-responses">OpenAI Responses</option>
-                    <option value="anthropic-messages">Anthropic Messages</option>
-                  </Select>
-                  <p className="text-[12px] leading-5 text-muted-foreground">{getProtocolHelp(t, draft, draftVendorName)}</p>
-                </div>
-              </div>
+              ) : null}
 
-              <div className="space-y-2">
-                <Label htmlFor="draft-base-url">{t('aiProviders.modelsConfig.fields.baseUrl')}</Label>
-                <Input
-                  id="draft-base-url"
-                  data-testid="models-config-sheet-base-url-input"
-                  value={draft.baseUrl}
-                  onChange={(event) => updateDraft('baseUrl', event.target.value)}
-                  placeholder="https://api.example.com/v1"
-                  readOnly={draft.vendorId !== 'custom'}
-                />
-                <p className="text-[12px] leading-5 text-muted-foreground">{getBaseUrlHelp(t, draft, draftVendorName)}</p>
-              </div>
-
-              {shouldShowDraftApiKeyField(draft) && (
+              {shouldShowDraftApiKeyField(draft) && (!draftRequiresRemoteModels || draftEffectiveRemoteStep === 'key') && (
                 <div className="space-y-2">
                   <Label htmlFor="draft-api-key">{t('aiProviders.modelsConfig.fields.apiKey')}</Label>
                   <Input
@@ -1264,6 +1307,151 @@ export function ProviderConfigPanel() {
                   <p className="text-[12px] leading-5 text-muted-foreground">{getApiKeyHelp(t, draft, draftVendorName)}</p>
                 </div>
               )}
+
+              {draftRequiresRemoteModels && draftEffectiveRemoteStep === 'key' ? (
+                <div data-testid="models-config-sheet-remote-model-section" className="space-y-3 rounded-2xl border border-black/10 bg-black/[0.02] p-4 dark:border-white/10 dark:bg-white/[0.03]">
+                  <div>
+                    <p className="text-[13px] font-semibold text-foreground">{t('aiProviders.modelsConfig.remoteModels.label')}</p>
+                    <p className="mt-1 text-[12px] leading-5 text-muted-foreground">
+                      {t('aiProviders.modelsConfig.remoteModels.hint')}
+                    </p>
+                  </div>
+                  {draftRemoteModelsError ? (
+                    <div data-testid="models-config-sheet-remote-model-error" className="rounded-xl border border-red-500/20 bg-red-500/8 px-3 py-2 text-[12px] leading-5 text-red-600 dark:text-red-400">
+                      {draftRemoteModelsError}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {draftRequiresRemoteModels && draftEffectiveRemoteStep === 'model' ? (
+                <div data-testid="models-config-sheet-remote-model-section" className="space-y-3 rounded-2xl border border-black/10 bg-black/[0.02] p-4 dark:border-white/10 dark:bg-white/[0.03]">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <Label htmlFor="draft-remote-model">{t('aiProviders.modelsConfig.remoteModels.label')}</Label>
+                      <p className="mt-1 text-[12px] leading-5 text-muted-foreground">
+                        {t('aiProviders.modelsConfig.remoteModels.loaded', { count: draftRemoteModels.length })}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9 rounded-full px-3 text-[12px]"
+                      onClick={() => void handleLoadDraftRemoteModels()}
+                      disabled={!draft.apiKey.trim() || draftRemoteModelsLoading}
+                      data-testid="models-config-sheet-remote-model-next-button"
+                    >
+                      {draftRemoteModelsLoading ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : null}
+                      {t('aiProviders.modelsConfig.remoteModels.refresh')}
+                    </Button>
+                  </div>
+                  <Select
+                    id="draft-remote-model"
+                    data-testid="models-config-sheet-remote-model-select"
+                    value={draftRemoteModels.some((model) => model.id === draft.modelId) ? draft.modelId : ''}
+                    onChange={(event) => updateDraft('modelId', event.target.value)}
+                    disabled={draftRemoteModelsLoading}
+                  >
+                    <option value="">{t('aiProviders.modelsConfig.remoteModels.placeholder')}</option>
+                    {draftRemoteModels.map((model) => (
+                      <option key={model.id} value={model.id}>{model.name || model.id}</option>
+                    ))}
+                  </Select>
+                  {draftTest.state === 'error' ? (
+                    <div className="rounded-xl border border-red-500/20 bg-red-500/8 px-3 py-2 text-[12px] leading-5 text-red-600 dark:text-red-400">
+                      {formatConnectionTestOutput(t, draftTest, draft.modelId, t('aiProviders.modelsConfig.status.failed'))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {draftRequiresRemoteModels && draftEffectiveRemoteStep === 'review' ? (
+                <div data-testid="models-config-sheet-remote-review" className="space-y-4 rounded-2xl border border-emerald-500/20 bg-emerald-500/6 p-4 dark:bg-emerald-500/8">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-[15px] font-semibold text-foreground">{t('aiProviders.modelsConfig.remoteModels.reviewTitle')}</p>
+                      <p className="mt-1 text-[12px] leading-5 text-muted-foreground">
+                        {t('aiProviders.modelsConfig.remoteModels.reviewDescription')}
+                      </p>
+                    </div>
+                    <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="h-5 w-5" />
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 text-[13px]">
+                    <div className="flex items-center justify-between gap-4 rounded-xl border border-black/6 bg-background px-3 py-2 dark:border-white/8">
+                      <span className="text-muted-foreground">{t('aiProviders.modelsConfig.remoteModels.provider')}</span>
+                      <span className="font-medium text-foreground">{draftVendorName}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 rounded-xl border border-black/6 bg-background px-3 py-2 dark:border-white/8">
+                      <span className="text-muted-foreground">{t('aiProviders.modelsConfig.remoteModels.model')}</span>
+                      <span className="font-medium text-foreground">{draft.modelId}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 rounded-xl border border-black/6 bg-background px-3 py-2 dark:border-white/8">
+                      <span className="text-muted-foreground">{t('aiProviders.modelsConfig.remoteModels.latency')}</span>
+                      <span className="font-medium text-foreground">{typeof draftTest.latencyMs === 'number' ? `${draftTest.latencyMs} ms` : '-'}</span>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {!draftRequiresRemoteModels ? (
+                <>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="draft-model">{t('aiProviders.modelsConfig.fields.modelId')}</Label>
+                      <Input
+                        id="draft-model"
+                        data-testid="models-config-sheet-model-input"
+                        list={draftRecommendedModels.length > 0 ? 'models-config-model-recommendations' : undefined}
+                        value={draft.modelId}
+                        onChange={(event) => updateDraft('modelId', event.target.value)}
+                        placeholder={getModelPlaceholder(draft, draftRecommendedModels)}
+                      />
+                      {draftRecommendedModels.length > 0 ? (
+                        <datalist id="models-config-model-recommendations">
+                          {draftRecommendedModels.map((model) => (
+                            <option key={model.value} value={model.value}>{model.label}</option>
+                          ))}
+                        </datalist>
+                      ) : null}
+                      <p className="text-[12px] leading-5 text-muted-foreground">
+                        {draftRecommendedModels.length > 0
+                          ? t('aiProviders.modelsConfig.help.modelRecommended', { models: formatRecommendedModels(draftRecommendedModels, t('aiProviders.modelsConfig.listSeparator')) })
+                          : t('aiProviders.modelsConfig.help.model')}
+                      </p>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="draft-protocol">{t('aiProviders.modelsConfig.fields.protocol')}</Label>
+                      <Select
+                        id="draft-protocol"
+                        data-testid="models-config-sheet-protocol-select"
+                        value={draft.apiProtocol}
+                        onChange={(event) => updateDraft('apiProtocol', event.target.value as DraftState['apiProtocol'])}
+                        disabled={draft.vendorId !== 'custom'}
+                      >
+                        <option value="openai-completions">{t('aiProviders.modelsConfig.protocolOptions.openaiCompletions')}</option>
+                        <option value="openai-responses">OpenAI Responses</option>
+                        <option value="anthropic-messages">Anthropic Messages</option>
+                      </Select>
+                      <p className="text-[12px] leading-5 text-muted-foreground">{getProtocolHelp(t, draft, draftVendorName)}</p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="draft-base-url">{t('aiProviders.modelsConfig.fields.baseUrl')}</Label>
+                    <Input
+                      id="draft-base-url"
+                      data-testid="models-config-sheet-base-url-input"
+                      value={draft.baseUrl}
+                      onChange={(event) => updateDraft('baseUrl', event.target.value)}
+                      placeholder="https://api.example.com/v1"
+                      readOnly={draft.vendorId !== 'custom'}
+                    />
+                    <p className="text-[12px] leading-5 text-muted-foreground">{getBaseUrlHelp(t, draft, draftVendorName)}</p>
+                  </div>
+                </>
+              ) : null}
 
               {draft.vendorId === 'custom' && (
                 <div className="flex items-center justify-between gap-4 rounded-xl border border-black/8 px-4 py-3 dark:border-white/8">
@@ -1282,48 +1470,97 @@ export function ProviderConfigPanel() {
                 </div>
               )}
 
-              <div className="rounded-2xl border border-black/10 bg-black/[0.02] p-4 dark:border-white/10 dark:bg-white/[0.03]">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-[13px] font-semibold text-foreground">{t('aiProviders.modelsConfig.testCard.title')}</p>
-                    <p className="mt-1 text-[12px] text-muted-foreground">{t('aiProviders.modelsConfig.testCard.description', { vendor: draftVendorName })}</p>
+              {draftRemoteModelReady && !draftRequiresRemoteModels ? (
+                <div className="rounded-2xl border border-black/10 bg-black/[0.02] p-4 dark:border-white/10 dark:bg-white/[0.03]">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-[13px] font-semibold text-foreground">{t('aiProviders.modelsConfig.testCard.title')}</p>
+                      <p className="mt-1 text-[12px] text-muted-foreground">{t('aiProviders.modelsConfig.testCard.description', { vendor: draftVendorName })}</p>
+                    </div>
+                    <span className={cn(
+                      'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium',
+                      draftTest.state === 'success'
+                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                        : draftTest.state === 'error'
+                          ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+                          : 'bg-black/5 text-foreground/55 dark:bg-white/6',
+                    )}>
+                      {formatTestSummary(t, draftTest)}
+                    </span>
                   </div>
-                  <span className={cn(
-                    'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium',
-                    draftTest.state === 'success'
-                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                      : draftTest.state === 'error'
-                        ? 'bg-red-500/10 text-red-600 dark:text-red-400'
-                        : 'bg-black/5 text-foreground/55 dark:bg-white/6',
-                  )}>
-                    {formatTestSummary(t, draftTest)}
-                  </span>
-                </div>
-                <div className="mt-3 grid grid-cols-1 gap-3 text-[13px] text-foreground/72">
-                  <div>{t('aiProviders.modelsConfig.testCard.lastTest', { value: formatTimestamp(t, draftTest.testedAt) })}</div>
-                  <div>{t('aiProviders.modelsConfig.testCard.latency', { value: typeof draftTest.latencyMs === 'number' ? `${draftTest.latencyMs} ms` : '-' })}</div>
-                  <div className="rounded-xl border border-black/6 bg-background px-3 py-2 dark:border-white/8">
-                    {formatConnectionTestOutput(t, draftTest, draft.modelId, t('aiProviders.modelsConfig.status.notTested'))}
+                  <div className="mt-3 grid grid-cols-1 gap-3 text-[13px] text-foreground/72">
+                    <div>{t('aiProviders.modelsConfig.testCard.lastTest', { value: formatTimestamp(t, draftTest.testedAt) })}</div>
+                    <div>{t('aiProviders.modelsConfig.testCard.latency', { value: typeof draftTest.latencyMs === 'number' ? `${draftTest.latencyMs} ms` : '-' })}</div>
+                    <div className="rounded-xl border border-black/6 bg-background px-3 py-2 dark:border-white/8">
+                      {formatConnectionTestOutput(t, draftTest, draft.modelId, t('aiProviders.modelsConfig.status.notTested'))}
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : null}
             </div>
           )}
 
           <SheetFooter className="mt-6 gap-2 border-t border-black/10 pt-4 dark:border-white/10">
             <Button variant="outline" onClick={() => attemptCloseSheet(false)}>{t('aiProviders.modelsConfig.actions.cancel')}</Button>
-            <Button
-              data-testid="models-config-sheet-test-button"
-              variant="outline"
-              onClick={() => void handleDraftTest()}
-              disabled={!draft || draftTest.state === 'running'}
-            >
-              {draftTest.state === 'running' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              {t('aiProviders.modelsConfig.actions.testConnection')}
-            </Button>
-            <Button data-testid="models-config-apply-button" onClick={() => void handleApplyDraft()} disabled={!canApplyDraft}>
-              {t('aiProviders.modelsConfig.actions.apply')}
-            </Button>
+            {draft && draftRequiresRemoteModels && draftEffectiveRemoteStep === 'key' ? (
+              <Button
+                type="button"
+                data-testid="models-config-sheet-footer-next-button"
+                onClick={() => void handleLoadDraftRemoteModels()}
+                disabled={!draft.apiKey.trim() || draftRemoteModelsLoading}
+              >
+                {draftRemoteModelsLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                {t('aiProviders.modelsConfig.remoteModels.next')}
+              </Button>
+            ) : draft && draftRequiresRemoteModels && draftEffectiveRemoteStep === 'model' ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-testid="models-config-sheet-back-button"
+                  onClick={handleRemoteStepBack}
+                >
+                  {t('aiProviders.modelsConfig.remoteModels.back')}
+                </Button>
+                <Button
+                  data-testid="models-config-sheet-test-button"
+                  onClick={() => void handleDraftTest()}
+                  disabled={!draftCanTest}
+                >
+                  {draftTest.state === 'running' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  {t('aiProviders.modelsConfig.actions.testConnection')}
+                </Button>
+              </>
+            ) : draft && draftRequiresRemoteModels && draftEffectiveRemoteStep === 'review' ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-testid="models-config-sheet-back-button"
+                  onClick={handleRemoteStepBack}
+                >
+                  {t('aiProviders.modelsConfig.remoteModels.back')}
+                </Button>
+                <Button data-testid="models-config-apply-button" onClick={() => void handleApplyDraft()} disabled={!canApplyDraft}>
+                  {t('aiProviders.modelsConfig.actions.apply')}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  data-testid="models-config-sheet-test-button"
+                  variant="outline"
+                  onClick={() => void handleDraftTest()}
+                  disabled={!draftCanTest}
+                >
+                  {draftTest.state === 'running' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  {t('aiProviders.modelsConfig.actions.testConnection')}
+                </Button>
+                <Button data-testid="models-config-apply-button" onClick={() => void handleApplyDraft()} disabled={!canApplyDraft}>
+                  {t('aiProviders.modelsConfig.actions.apply')}
+                </Button>
+              </>
+            )}
           </SheetFooter>
         </SheetContent>
       </Sheet>

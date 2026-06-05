@@ -96,6 +96,43 @@ describe('validateApiKeyWithProvider', () => {
     expect(body.max_tokens).toBe(1);
   });
 
+  it('validates ciyuantong with its fixed OpenAI-compatible API root and selected model', async () => {
+    proxyAwareFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: 'Connection succeeded',
+            },
+          },
+        ],
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      })
+    );
+
+    const { validateApiKeyWithProvider } = await import('@electron/services/providers/provider-validation');
+
+    const result = await validateApiKeyWithProvider('ciyuantong', 'sk-ciyuantong-test', {
+      model: 'deepseek-chat',
+    });
+
+    expect(result).toMatchObject({ valid: true, status: 200 });
+    expect(proxyAwareFetch).toHaveBeenCalledWith(
+      'https://exchange.szdeepdata.cn/v1/chat/completions',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer sk-ciyuantong-test',
+          'Content-Type': 'application/json',
+        }),
+      })
+    );
+    const body = JSON.parse(String(proxyAwareFetch.mock.calls[0]?.[1]?.body)) as { model?: string };
+    expect(body.model).toBe('deepseek-chat');
+  });
+
   it('rejects malformed strict validation responses', async () => {
     proxyAwareFetch.mockResolvedValueOnce(
       new Response(JSON.stringify({ ok: true }), {

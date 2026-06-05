@@ -73,6 +73,15 @@
         "modelPreset": "Recommended models",
         "modelPresetCustom": "Custom input",
         "modelIdDesc": "The model identifier from your provider (e.g. deepseek-ai/DeepSeek-V3)",
+        "remoteModels": {
+            "label": "Available models",
+            "next": "Next",
+            "refresh": "Refresh models",
+            "loading": "Loading",
+            "placeholder": "Select a model",
+            "hint": "Enter an API Key, then load available Ciyuantong models.",
+            "loaded": "{{count}} available models loaded"
+        },
         "codePlanPreset": "Code Plan Preset",
         "codePlanMode": "Code Plan",
         "useCodePlanPreset": "Use Ark Code Plan Preset",
