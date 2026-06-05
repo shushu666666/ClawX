@@ -51,6 +51,60 @@ describe('skill-details utilities', () => {
     ]);
   });
 
+  it('populates updatedAt from the larger of SKILL.md and baseDir mtime', async () => {
+    const skillDir = join(testRoot, 'mtime-skill');
+    await mkdir(skillDir, { recursive: true });
+    const skillFile = join(skillDir, 'SKILL.md');
+    await writeFile(skillFile, '# mtime skill\n', 'utf8');
+
+    const { stat } = await import('fs/promises');
+    const fileMtime = (await stat(skillFile)).mtimeMs;
+    const dirMtime = (await stat(skillDir)).mtimeMs;
+    const expected = Math.max(fileMtime, dirMtime);
+
+    const { listSkills } = await import('@electron/utils/skill-details');
+    const gatewayManager = {
+      rpc: vi.fn().mockResolvedValue({
+        skills: [
+          {
+            skillKey: 'mtime-skill',
+            name: 'Mtime Skill',
+            disabled: false,
+            eligible: true,
+            baseDir: skillDir,
+            filePath: skillFile,
+          },
+        ],
+      }),
+    };
+
+    const [skill] = await listSkills(gatewayManager as never);
+
+    expect(skill.updatedAt).toBe(expected);
+  });
+
+  it('leaves updatedAt undefined when paths cannot be stat\'d', async () => {
+    const { listSkills } = await import('@electron/utils/skill-details');
+    const gatewayManager = {
+      rpc: vi.fn().mockResolvedValue({
+        skills: [
+          {
+            skillKey: 'ghost',
+            name: 'Ghost',
+            disabled: false,
+            eligible: true,
+            baseDir: join(testRoot, 'does-not-exist'),
+            filePath: join(testRoot, 'does-not-exist', 'SKILL.md'),
+          },
+        ],
+      }),
+    };
+
+    const [skill] = await listSkills(gatewayManager as never);
+
+    expect(skill.updatedAt).toBeUndefined();
+  });
+
   it('builds skill detail from runtime, managed config, and SKILL.md', async () => {
     const skillDir = join(testRoot, 'notion');
     await mkdir(skillDir, { recursive: true });

@@ -1,5 +1,5 @@
 import { basename, dirname, join } from 'path';
-import { access, mkdir, readFile, rm, writeFile } from 'fs/promises';
+import { access, mkdir, readFile, rm, stat, writeFile } from 'fs/promises';
 import { constants } from 'fs';
 import type { GatewayManager } from '../gateway/manager';
 import { getAllSkillConfigs, updateSkillConfig } from './skill-config';
@@ -69,6 +69,8 @@ export type SkillListItem = {
   homepage?: string;
   sourceId?: string;
   sourceLabel?: string;
+  /** Latest mtime (ms) of the skill's SKILL.md and its base directory. */
+  updatedAt?: number;
 };
 
 type SkillConfigStorageTarget = {
@@ -199,6 +201,30 @@ function mapSkillStatus(skill: GatewaySkillStatus): SkillListItem {
 async function getRuntimeSkills(gatewayManager: GatewayManager): Promise<GatewaySkillStatus[]> {
   const result = await gatewayManager.rpc<GatewaySkillsStatusResult>('skills.status');
   return Array.isArray(result?.skills) ? result.skills : [];
+}
+
+/**
+ * Resolve the skill's update time as the larger of the SKILL.md file mtime
+ * and the base directory mtime. The directory mtime reflects file additions
+ * and removals; the file mtime reflects edits to SKILL.md itself.
+ * Returns undefined when neither path can be stat'd.
+ */
+async function resolveSkillUpdatedAt(skill: GatewaySkillStatus): Promise<number | undefined> {
+  const targets = [skill.filePath, skill.baseDir].filter((p): p is string => typeof p === 'string' && p.length > 0);
+  if (targets.length === 0) {
+    return undefined;
+  }
+  const stats = await Promise.all(
+    targets.map(async (target) => {
+      try {
+        return (await stat(target)).mtimeMs;
+      } catch {
+        return undefined;
+      }
+    }),
+  );
+  const valid = stats.filter((value): value is number => typeof value === 'number');
+  return valid.length > 0 ? Math.max(...valid) : undefined;
 }
 
 function dedentBlock(input: string): string {
@@ -992,11 +1018,13 @@ export async function listSkills(gatewayManager: GatewayManager): Promise<SkillL
     const resolvedSlug = await resolveInstalledSkillSlug(skill);
     const mapped = mapSkillStatus(skill);
     const inferredSource = inferSkillSourceFromBaseDir(skill.baseDir, sources);
+    const updatedAt = await resolveSkillUpdatedAt(skill);
     return {
       ...mapped,
       slug: resolvedSlug,
       sourceId: inferredSource?.id,
       sourceLabel: inferredSource?.label,
+      updatedAt,
     };
   }));
 }

@@ -29,6 +29,8 @@ export interface SkillSnapshot {
   installed?: boolean;
   sourceId?: string;
   sourceLabel?: string;
+  /** Latest mtime (ms) of the skill's SKILL.md and its base directory. */
+  updatedAt?: number;
 }
 
 /**

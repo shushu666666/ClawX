@@ -1221,4 +1221,81 @@ test.describe('Skills page baseline', () => {
       await closeElectronApp(app);
     }
   });
+
+  test('orders installed skills by latest update time first', async ({ launchElectronApp }) => {
+    const app = await launchElectronApp({ skipSetup: true });
+
+    try {
+      await app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler('hostapi:fetch');
+        ipcMain.handle('hostapi:fetch', async (_event, request: { path?: string; method?: string }) => {
+          const method = request?.method ?? 'GET';
+          const path = request?.path ?? '';
+
+          if (path === '/api/skills' && method === 'GET') {
+            return {
+              ok: true,
+              data: {
+                status: 200,
+                ok: true,
+                json: [
+                  {
+                    id: 'oldest-skill',
+                    slug: 'oldest-skill',
+                    name: 'Oldest Skill',
+                    description: 'Updated long ago.',
+                    enabled: true,
+                    ready: true,
+                    updatedAt: 1_000,
+                  },
+                  {
+                    id: 'newest-skill',
+                    slug: 'newest-skill',
+                    name: 'Newest Skill',
+                    description: 'Updated most recently.',
+                    enabled: true,
+                    ready: true,
+                    updatedAt: 3_000,
+                  },
+                  {
+                    id: 'middle-skill',
+                    slug: 'middle-skill',
+                    name: 'Middle Skill',
+                    description: 'Updated in between.',
+                    enabled: true,
+                    ready: true,
+                    updatedAt: 2_000,
+                  },
+                ],
+              },
+            };
+          }
+
+          return { ok: true, data: { status: 200, ok: true, json: [] } };
+        });
+      });
+
+      const page = await getStableWindow(app);
+      await expect(page.getByTestId('main-layout')).toBeVisible();
+
+      await page.getByTestId('sidebar-nav-skills').click({ force: true });
+      await expect(page.getByTestId('skills-page')).toBeVisible();
+
+      await expect(page.getByTestId('skills-list-item-newest-skill')).toBeVisible();
+
+      const order = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('[data-testid^="skills-list-item-"]')).map((node) =>
+          node.getAttribute('data-testid'),
+        ),
+      );
+
+      expect(order).toEqual([
+        'skills-list-item-newest-skill',
+        'skills-list-item-middle-skill',
+        'skills-list-item-oldest-skill',
+      ]);
+    } finally {
+      await closeElectronApp(app);
+    }
+  });
 });
