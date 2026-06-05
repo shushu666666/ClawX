@@ -1,6 +1,7 @@
 import { Fragment, memo, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { MarkdownCodeBlock } from '@/components/markdown/MarkdownCodeBlock';
+import { stripStreamingDirectives } from '@/utils/messagePipeline';
 
 type StreamingMarkdownPreviewProps = {
   anchorPrefix?: string;
@@ -284,7 +285,7 @@ export const StreamingMarkdownPreview = memo(function StreamingMarkdownPreview({
   className,
   trailingCursor = false,
 }: StreamingMarkdownPreviewProps) {
-  const blocks = groupRenderBlocks(parseStreamingMarkdown(content));
+  const blocks = groupRenderBlocks(parseStreamingMarkdown(stripStreamingDirectives(content)));
 
   return (
     <div className={cn(

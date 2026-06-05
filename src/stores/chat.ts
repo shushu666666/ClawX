@@ -43,6 +43,7 @@ import {
   isToolOnlyMessage,
   hasNonToolAssistantContent,
   hasToolInteractionContent,
+  extractStreamingAttachmentRefs,
 } from '../utils/messagePipeline';
 import { validateMessageArray } from '../utils/messageValidation';
 import { buildCronSessionHistoryPath, isCronSessionKey } from './chat/cron-session-utils';
@@ -832,6 +833,23 @@ function flushPendingDelta(set: ChatStoreSet): void {
         continue;
       }
       nextStreamingMessage = nextMessage;
+    }
+
+    // Extract all attachment-bearing refs from the streaming text so that
+    // file cards render in real-time (not only after loadHistory).
+    if (nextStreamingMessage && typeof nextStreamingMessage === 'object') {
+      const streamText = getMessageText((nextStreamingMessage as RawMessage).content);
+      if (streamText) {
+        const existingFiles = (nextStreamingMessage as RawMessage)._attachedFiles;
+        const newRefs = extractStreamingAttachmentRefs(streamText, existingFiles);
+        if (newRefs.length > 0) {
+          const newFiles = newRefs.map((ref) => makeAttachedFile(ref));
+          nextStreamingMessage = {
+            ...(nextStreamingMessage as RawMessage),
+            _attachedFiles: [...(existingFiles || []), ...newFiles],
+          };
+        }
+      }
     }
 
     return {

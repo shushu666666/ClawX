@@ -9,6 +9,7 @@ import {
   extractImagesAsAttachedFiles,
   extractMediaRefs,
   extractRawFilePaths,
+  extractStreamingAttachmentRefs,
   extractToolResultDetailFiles,
   getAssistantRuntimeErrorNotice,
   getMessageText,
@@ -73,21 +74,45 @@ function flushPendingDelta(set: ChatSet): void {
   cancelPendingDeltaFlush();
   resetPendingDeltaState();
 
-  set((s) => ({
-    error: shouldClearError ? null : s.error,
-    streamingMessage: (() => {
-      if (nextMessage && typeof nextMessage === 'object') {
-        const msgRole = nextMessage.role;
-        if (isToolResultRole(msgRole)) return s.streamingMessage;
-        const msgObj = nextMessage;
-        if (s.streamingMessage && msgObj.content === undefined) {
-          return s.streamingMessage;
+  set((s) => {
+    // Compute the base streaming message (existing logic)
+    let computedStreaming: RawMessage | null;
+    if (nextMessage && typeof nextMessage === 'object') {
+      const msgRole = nextMessage.role;
+      if (isToolResultRole(msgRole)) {
+        computedStreaming = s.streamingMessage as RawMessage | null;
+      } else if (s.streamingMessage && nextMessage.content === undefined) {
+        computedStreaming = s.streamingMessage as RawMessage | null;
+      } else {
+        computedStreaming = nextMessage;
+      }
+    } else {
+      computedStreaming = nextMessage ?? (s.streamingMessage as RawMessage | null);
+    }
+
+    // Extract all attachment-bearing refs from the streaming text so that
+    // file cards render in real-time (not only after loadHistory).
+    if (computedStreaming && typeof computedStreaming === 'object') {
+      const streamText = getMessageText((computedStreaming as RawMessage).content);
+      if (streamText) {
+        const existingFiles = (computedStreaming as RawMessage)._attachedFiles;
+        const newRefs = extractStreamingAttachmentRefs(streamText, existingFiles);
+        if (newRefs.length > 0) {
+          const newFiles = newRefs.map((ref) => makeAttachedFile(ref));
+          computedStreaming = {
+            ...(computedStreaming as RawMessage),
+            _attachedFiles: [...(existingFiles || []), ...newFiles],
+          };
         }
       }
-      return nextMessage ?? s.streamingMessage;
-    })(),
-    streamingTools: nextUpdates.length > 0 ? upsertToolStatuses(s.streamingTools, nextUpdates) : s.streamingTools,
-  }));
+    }
+
+    return {
+      error: shouldClearError ? null : s.error,
+      streamingMessage: computedStreaming,
+      streamingTools: nextUpdates.length > 0 ? upsertToolStatuses(s.streamingTools, nextUpdates) : s.streamingTools,
+    };
+  });
 }
 
 function mergePendingDeltaUpdates(updates: ToolStatus[]): void {

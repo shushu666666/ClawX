@@ -149,6 +149,67 @@ function extractMediaDirectiveRefs(text: string): Array<{ filePath: string; mime
   return refs;
 }
 
+/**
+ * Extract all attachment-bearing refs from streaming text.
+ * Combines MEDIA: directives, [media attached] patterns, and raw file paths,
+ * deduplicating against existing attached files and across extraction types.
+ * This is the single extraction point for the streaming path — both
+ * flushPendingDelta implementations should call this.
+ */
+export function extractStreamingAttachmentRefs(
+  text: string,
+  existingFiles?: AttachedFileMeta[],
+): Array<{ filePath: string; mimeType: string }> {
+  const existingPaths = new Set(
+    (existingFiles || []).map((f) => f.filePath).filter(Boolean),
+  );
+
+  // 1. MEDIA: directive refs
+  const directiveRefs = extractMediaDirectiveRefs(text);
+
+  // 2. [media attached: ...] patterns
+  const mediaRefs = extractMediaRefs(text);
+
+  // 3. Raw file paths — deduplicate against media/directive refs to avoid
+  //    double-counting a path that was already captured by a directive
+  const allMediaPaths = new Set(
+    [...directiveRefs, ...mediaRefs].map((r) => r.filePath),
+  );
+  const rawRefs = extractRawFilePaths(text).filter(
+    (r) => !allMediaPaths.has(r.filePath),
+  );
+
+  // Combine and deduplicate against already-attached files
+  const allRefs = [...directiveRefs, ...mediaRefs, ...rawRefs];
+  return allRefs.filter((ref) => !existingPaths.has(ref.filePath));
+}
+
+/**
+ * Strip directive patterns from streaming text so they do not render
+ * as plain text in StreamingMarkdownPreview. Removes:
+ *   - MEDIA: directive lines (full line removal)
+ *   - [media attached: ...] inline patterns
+ * Does NOT strip raw file paths — those are intentional visible content.
+ * This is the single stripping point for the streaming path.
+ */
+export function stripStreamingDirectives(text: string): string {
+  if (!text) return text;
+
+  // Remove MEDIA: directive lines (full line removal)
+  let result = text.replace(/^MEDIA:\s*.*$/gim, '');
+
+  // Remove [media attached...] inline patterns
+  result = result.replace(
+    /\s*\[media attached(?:\s+\d+\/\d+)?:[^\]]*\]/gi,
+    '',
+  );
+
+  // Clean up excessive blank lines left by removed directives
+  result = result.replace(/\n{3,}/g, '\n\n');
+
+  return result;
+}
+
 function readStringArray(value: unknown): string[] {
   if (typeof value === 'string' && value.trim()) return [value.trim()];
   if (!Array.isArray(value)) return [];
@@ -1106,6 +1167,7 @@ export {
   isPreCompactionMemoryFlushPrompt,
   extractTextFromContent,
   extractMediaRefs,
+  extractMediaDirectiveRefs,
   extractRawFilePaths,
   makeAttachedFile,
   cloneAttachedFiles,

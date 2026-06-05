@@ -343,6 +343,47 @@ function patchAgentCommandRuntime(text) {
     );
 }
 
+function patchServerChatSessionLifecycleRuntime(text) {
+  let next = text;
+  next = next.replace(
+    'function deriveGatewaySessionLifecycleSnapshot(params) {\n\tconst phase = resolveLifecyclePhase(params.event);\n\tif (!phase) return {};\n\tconst existing = params.session ?? void 0;\n\tif (phase === "start") {',
+    'function deriveGatewaySessionLifecycleSnapshot(params) {\n\tconst phase = resolveLifecyclePhase(params.event);\n\tif (!phase) return {};\n\tconst existing = params.session ?? void 0;\n\tif (params.preserveOpenSession && phase !== "start") {\n\t\tconst endedAt = resolveLifecycleEndedAt(params.event);\n\t\treturn {\n\t\t\tupdatedAt: endedAt ?? existing?.updatedAt,\n\t\t\tstatus: void 0,\n\t\t\tstartedAt: void 0,\n\t\t\tendedAt: void 0,\n\t\t\truntimeMs: void 0,\n\t\t\tabortedLastRun: resolveTerminalStatus(params.event) === "killed"\n\t\t};\n\t}\n\tif (phase === "start") {',
+  );
+  next = next.replace(
+    'function derivePersistedSessionLifecyclePatch(params) {\n\tconst snapshot = deriveGatewaySessionLifecycleSnapshot({\n\t\tsession: params.entry ?? void 0,\n\t\tevent: params.event\n\t});',
+    'function derivePersistedSessionLifecyclePatch(params) {\n\tconst snapshot = deriveGatewaySessionLifecycleSnapshot({\n\t\tsession: params.entry ?? void 0,\n\t\tevent: params.event,\n\t\tpreserveOpenSession: params.preserveOpenSession\n\t});',
+  );
+  next = next.replace(
+    'update: async (entry) => derivePersistedSessionLifecyclePatch({\n\t\t\tentry,\n\t\t\tevent: params.event\n\t\t})',
+    'update: async (entry) => derivePersistedSessionLifecyclePatch({\n\t\t\tentry,\n\t\t\tevent: params.event,\n\t\t\tpreserveOpenSession: params.preserveOpenSession\n\t\t})',
+  );
+  next = next.replace(
+    'const buildSessionEventSnapshot = (sessionKey, evt) => {\n\t\tconst row = loadGatewaySessionRowForSnapshot(sessionKey);',
+    'const buildSessionEventSnapshot = (sessionKey, evt, options = {}) => {\n\t\tconst row = loadGatewaySessionRowForSnapshot(sessionKey);',
+  );
+  next = next.replace(
+    'const buildSessionEventSnapshot = (sessionKey, evt) => {\n\tconst row = loadGatewaySessionRowForSnapshot(sessionKey);',
+    'const buildSessionEventSnapshot = (sessionKey, evt, options = {}) => {\n\tconst row = loadGatewaySessionRowForSnapshot(sessionKey);',
+  );
+  next = next.replace(
+    'abortedLastRun: row.abortedLastRun\n\t\t\t} : void 0,\n\t\t\tevent: evt\n\t\t}) : {};',
+    'abortedLastRun: row.abortedLastRun\n\t\t\t} : void 0,\n\t\t\tevent: evt,\n\t\t\tpreserveOpenSession: options.preserveOpenSession === true\n\t\t}) : {};',
+  );
+  next = next.replace(
+    'abortedLastRun: row.abortedLastRun\n\t\t} : void 0,\n\t\tevent: evt\n\t}) : {};',
+    'abortedLastRun: row.abortedLastRun\n\t\t} : void 0,\n\t\tevent: evt,\n\t\tpreserveOpenSession: options.preserveOpenSession === true\n\t}) : {};',
+  );
+  next = next.replace(
+    'if (sessionKey) {\n\t\t\tpersistGatewaySessionLifecycleEvent({\n\t\t\t\tsessionKey,\n\t\t\t\tevent: evt\n\t\t\t}).catch(() => void 0);\n\t\t\tconst sessionEventConnIds = sessionEventSubscribers.getAll();\n\t\t\tif (sessionEventConnIds.size > 0) broadcastToConnIds("sessions.changed", {\n\t\t\t\tsessionKey,\n\t\t\t\tphase: lifecyclePhase,\n\t\t\t\trunId: evt.runId,\n\t\t\t\t...eventRunId !== evt.runId ? { clientRunId: eventRunId } : {},\n\t\t\t\tts: evt.ts,\n\t\t\t\t...buildSessionEventSnapshot(sessionKey, evt)\n\t\t\t}, sessionEventConnIds, { dropIfSlow: true });\n\t\t}\n\t};\n\tconst scheduleTerminalLifecycleError',
+    'if (sessionKey) {\n\t\t\tpersistGatewaySessionLifecycleEvent({\n\t\t\t\tsessionKey,\n\t\t\t\tevent: evt,\n\t\t\t\tpreserveOpenSession: chatLink != null\n\t\t\t}).catch(() => void 0);\n\t\t\tconst sessionEventConnIds = sessionEventSubscribers.getAll();\n\t\t\tif (sessionEventConnIds.size > 0) broadcastToConnIds("sessions.changed", {\n\t\t\t\tsessionKey,\n\t\t\t\tphase: lifecyclePhase,\n\t\t\t\trunId: evt.runId,\n\t\t\t\t...eventRunId !== evt.runId ? { clientRunId: eventRunId } : {},\n\t\t\t\tts: evt.ts,\n\t\t\t\t...buildSessionEventSnapshot(sessionKey, evt, { preserveOpenSession: chatLink != null })\n\t\t\t}, sessionEventConnIds, { dropIfSlow: true });\n\t\t}\n\t};\n\tconst scheduleTerminalLifecycleError',
+  );
+  next = next.replace(
+    'if (sessionKey && lifecyclePhase === "start") {\n\t\t\tpersistGatewaySessionLifecycleEvent({\n\t\t\t\tsessionKey,\n\t\t\t\tevent: evt,\n\t\t\t\tpreserveOpenSession: chatLink != null\n\t\t\t}).catch(() => void 0);\n\t\t\tconst sessionEventConnIds = sessionEventSubscribers.getAll();\n\t\t\tif (sessionEventConnIds.size > 0) broadcastToConnIds("sessions.changed", {\n\t\t\t\tsessionKey,\n\t\t\t\tphase: lifecyclePhase,\n\t\t\t\trunId: evt.runId,\n\t\t\t\t...eventRunId !== evt.runId ? { clientRunId: eventRunId } : {},\n\t\t\t\tts: evt.ts,\n\t\t\t\t...buildSessionEventSnapshot(sessionKey, evt, { preserveOpenSession: chatLink != null })\n\t\t\t}, sessionEventConnIds, { dropIfSlow: true });\n\t\t}',
+    'if (sessionKey && lifecyclePhase === "start") {\n\t\t\tpersistGatewaySessionLifecycleEvent({\n\t\t\t\tsessionKey,\n\t\t\t\tevent: evt\n\t\t\t}).catch(() => void 0);\n\t\t\tconst sessionEventConnIds = sessionEventSubscribers.getAll();\n\t\t\tif (sessionEventConnIds.size > 0) broadcastToConnIds("sessions.changed", {\n\t\t\t\tsessionKey,\n\t\t\t\tphase: lifecyclePhase,\n\t\t\t\trunId: evt.runId,\n\t\t\t\t...eventRunId !== evt.runId ? { clientRunId: eventRunId } : {},\n\t\t\t\tts: evt.ts,\n\t\t\t\t...buildSessionEventSnapshot(sessionKey, evt)\n\t\t\t}, sessionEventConnIds, { dropIfSlow: true });\n\t\t}',
+  );
+  return next;
+}
+
 function patchSystemPromptBranding(text) {
   return text
     .replaceAll('You are a personal assistant running inside OpenClaw.', DEEP_AI_WORKER_IDENTITY_PROMPT)
@@ -378,6 +419,12 @@ export function patchOpenClawPrompts(openclawDir, log = console.log) {
 
   let patchedFiles = 0;
   const officialDisplayTranscriptRuntime = hasOfficialDisplayTranscriptRuntime(distDir);
+
+  // OpenClaw 2026.5.27+ already separates agent prompt text from persisted
+  // transcript text via transcriptBody/transcriptPrompt. When that runtime is
+  // present, skip the older visible-prompt patch set below; if a future
+  // OpenClaw upgrade changes this detection, audit the clean npm tarball before
+  // deciding whether to remove or rework the legacy branch.
 
   patchedFiles += patchHashedDistFile(distDir, 'reply-', (text) =>
     text.replace(SESSION_RESET_PROMPT_EN, SESSION_RESET_PROMPT_ZH)
@@ -448,6 +495,7 @@ export function patchOpenClawPrompts(openclawDir, log = console.log) {
   patchedFiles += patchHashedDistFile(distDir, 'thread-lifecycle-', patchSystemPromptBranding);
 
   patchedFiles += patchHashedDistFile(distDir, 'strip-inbound-meta-', patchStripInboundMeta);
+  patchedFiles += patchHashedDistFile(distDir, 'server-chat-', patchServerChatSessionLifecycleRuntime);
   if (!officialDisplayTranscriptRuntime) {
     patchedFiles += patchHashedDistFile(distDir, 'chat-', patchChatSendRuntime);
     patchedFiles += patchHashedDistFile(distDir, 'get-reply-', patchReplyRuntime);

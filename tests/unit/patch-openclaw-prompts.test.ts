@@ -313,6 +313,118 @@ describe('patchOpenClawPrompts', () => {
     expect(patched).toContain('const withoutPrelude = stripInjectedPreludeBlocks(withoutTimestamp);');
   });
 
+  it('patches webchat lifecycle persistence to keep completed sessions resumable', async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), 'clawx-openclaw-patch-server-chat-'));
+    const distDir = join(tempRoot, 'dist');
+    await mkdir(distDir, { recursive: true });
+
+    await writeFile(join(distDir, 'server-chat-test.js'), [
+      'function deriveGatewaySessionLifecycleSnapshot(params) {',
+      '\tconst phase = resolveLifecyclePhase(params.event);',
+      '\tif (!phase) return {};',
+      '\tconst existing = params.session ?? void 0;',
+      '\tif (phase === "start") {',
+      '\t\treturn { status: "running" };',
+      '\t}',
+      '\tconst startedAt = resolveLifecycleStartedAt(existing?.startedAt, params.event);',
+      '\tconst endedAt = resolveLifecycleEndedAt(params.event);',
+      '\treturn {',
+      '\t\tupdatedAt: endedAt ?? existing?.updatedAt,',
+      '\t\tstatus: resolveTerminalStatus(params.event),',
+      '\t\tstartedAt,',
+      '\t\tendedAt,',
+      '\t\truntimeMs: resolveRuntimeMs({ startedAt, endedAt, existingRuntimeMs: existing?.runtimeMs }),',
+      '\t\tabortedLastRun: resolveTerminalStatus(params.event) === "killed"',
+      '\t};',
+      '}',
+      'function derivePersistedSessionLifecyclePatch(params) {',
+      '\tconst snapshot = deriveGatewaySessionLifecycleSnapshot({',
+      '\t\tsession: params.entry ?? void 0,',
+      '\t\tevent: params.event',
+      '\t});',
+      '\treturn snapshot;',
+      '}',
+      'async function persistGatewaySessionLifecycleEvent(params) {',
+      '\tawait updateSessionStoreEntry({',
+      '\t\tupdate: async (entry) => derivePersistedSessionLifecyclePatch({',
+      '\t\t\tentry,',
+      '\t\t\tevent: params.event',
+      '\t\t})',
+      '\t});',
+      '}',
+      'const buildSessionEventSnapshot = (sessionKey, evt) => {',
+      '\tconst row = loadGatewaySessionRowForSnapshot(sessionKey);',
+      '\tconst lifecyclePatch = evt ? deriveGatewaySessionLifecycleSnapshot({',
+      '\t\tsession: row ? {',
+      '\t\t\tupdatedAt: row.updatedAt ?? void 0,',
+      '\t\t\tstatus: row.status,',
+      '\t\t\tstartedAt: row.startedAt,',
+      '\t\t\tendedAt: row.endedAt,',
+      '\t\t\truntimeMs: row.runtimeMs,',
+      '\t\t\tabortedLastRun: row.abortedLastRun',
+      '\t\t} : void 0,',
+      '\t\tevent: evt',
+      '\t}) : {};',
+      '\treturn lifecyclePatch;',
+      '};',
+      'const finalizeLifecycleEvent = (evt) => {',
+      '\tconst chatLink = chatRunState.registry.peek(evt.runId);',
+      '\tconst sessionKey = chatLink?.sessionKey;',
+      '\tconst eventRunId = chatLink?.clientRunId ?? evt.runId;',
+      '\t\tif (sessionKey) {',
+      '\t\t\tpersistGatewaySessionLifecycleEvent({',
+      '\t\t\t\tsessionKey,',
+      '\t\t\t\tevent: evt',
+      '\t\t\t}).catch(() => void 0);',
+      '\t\t\tconst sessionEventConnIds = sessionEventSubscribers.getAll();',
+      '\t\t\tif (sessionEventConnIds.size > 0) broadcastToConnIds("sessions.changed", {',
+      '\t\t\t\tsessionKey,',
+      '\t\t\t\tphase: lifecyclePhase,',
+      '\t\t\t\trunId: evt.runId,',
+      '\t\t\t\t...eventRunId !== evt.runId ? { clientRunId: eventRunId } : {},',
+      '\t\t\t\tts: evt.ts,',
+      '\t\t\t\t...buildSessionEventSnapshot(sessionKey, evt)',
+      '\t\t\t}, sessionEventConnIds, { dropIfSlow: true });',
+      '\t\t}',
+      '\t};',
+      '\tconst scheduleTerminalLifecycleError = () => {};',
+      'function handleLifecycleEvent(evt, lifecyclePhase) {',
+      '\tconst sessionKey = "session-key";',
+      '\tconst eventRunId = evt.runId;',
+      '\t\tif (sessionKey && lifecyclePhase === "start") {',
+      '\t\t\tpersistGatewaySessionLifecycleEvent({',
+      '\t\t\t\tsessionKey,',
+      '\t\t\t\tevent: evt',
+      '\t\t\t}).catch(() => void 0);',
+      '\t\t\tconst sessionEventConnIds = sessionEventSubscribers.getAll();',
+      '\t\t\tif (sessionEventConnIds.size > 0) broadcastToConnIds("sessions.changed", {',
+      '\t\t\t\tsessionKey,',
+      '\t\t\t\tphase: lifecyclePhase,',
+      '\t\t\t\trunId: evt.runId,',
+      '\t\t\t\t...eventRunId !== evt.runId ? { clientRunId: eventRunId } : {},',
+      '\t\t\t\tts: evt.ts,',
+      '\t\t\t\t...buildSessionEventSnapshot(sessionKey, evt)',
+      '\t\t\t}, sessionEventConnIds, { dropIfSlow: true });',
+      '\t\t}',
+      '}',
+    ].join('\n'), 'utf8');
+
+    const patchModuleUrl = pathToFileURL(join(process.cwd(), 'scripts', 'patch-openclaw-prompts.mjs')).href;
+    const { patchOpenClawPrompts } = await import(/* @vite-ignore */ patchModuleUrl);
+    expect(patchOpenClawPrompts(tempRoot, () => {})).toBe(1);
+    expect(patchOpenClawPrompts(tempRoot, () => {})).toBe(0);
+
+    const patched = await readFile(join(distDir, 'server-chat-test.js'), 'utf8');
+    expect(patched).toContain('if (params.preserveOpenSession && phase !== "start")');
+    expect(patched).toContain('status: void 0');
+    expect(patched).toContain('endedAt: void 0');
+    expect(patched).toContain('preserveOpenSession: params.preserveOpenSession');
+    expect(patched).toContain('preserveOpenSession: chatLink != null');
+    expect(patched).toContain('buildSessionEventSnapshot(sessionKey, evt, { preserveOpenSession: chatLink != null })');
+    expect(patched).toContain('if (sessionKey && lifecyclePhase === "start") {\n\t\t\tpersistGatewaySessionLifecycleEvent({\n\t\t\t\tsessionKey,\n\t\t\t\tevent: evt\n\t\t\t}).catch(() => void 0);');
+    expect(patched).toContain('if (sessionKey && lifecyclePhase === "start") {\n\t\t\tpersistGatewaySessionLifecycleEvent({\n\t\t\t\tsessionKey,\n\t\t\t\tevent: evt\n\t\t\t}).catch(() => void 0);\n\t\t\tconst sessionEventConnIds = sessionEventSubscribers.getAll();\n\t\t\tif (sessionEventConnIds.size > 0) broadcastToConnIds("sessions.changed", {\n\t\t\t\tsessionKey,\n\t\t\t\tphase: lifecyclePhase,\n\t\t\t\trunId: evt.runId,\n\t\t\t\t...eventRunId !== evt.runId ? { clientRunId: eventRunId } : {},\n\t\t\t\tts: evt.ts,\n\t\t\t\t...buildSessionEventSnapshot(sessionKey, evt)\n\t\t\t}, sessionEventConnIds, { dropIfSlow: true });');
+  });
+
   it('skips legacy visible-prompt runtime patches when official transcript runtime is present', async () => {
     tempRoot = await mkdtemp(join(tmpdir(), 'clawx-openclaw-patch-official-transcript-'));
     const distDir = join(tempRoot, 'dist');

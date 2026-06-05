@@ -6,6 +6,7 @@ import {
   hasNonToolAssistantContent,
   isToolOnlyMessage,
   isToolUseStopReason,
+  extractStreamingAttachmentRefs,
 } from '@/utils/messagePipeline';
 import {
   isAssistantControlVisibleText,
@@ -1579,4 +1580,5 @@ export {
   setErrorRecoveryTimer,
   setLastChatEventAt,
   getLastChatEventAt,
+  extractStreamingAttachmentRefs,
 };
