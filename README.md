@@ -46,30 +46,40 @@ Deep AI Worker comes pre-configured with best-practice model providers and nativ
 ---
 ## Screenshot
 
-<!-- Shared screenshot card style: 14px radius, 3-layer soft shadow, subtle border -->
 <p align="center">
-  <img src="resources/screenshot/en/chat.en.png" alt="Chat"
-       style="max-width:100%;border-radius:14px;padding:4px;background:#fff;border:1px solid rgba(0,0,0,0.08);box-shadow:0 1px 2px rgba(0,0,0,0.07),0 4px 16px rgba(0,0,0,0.06),0 12px 40px rgba(0,0,0,0.04);margin:32px 0" />
+  <img src="resources/screenshot/en/chat.en.png" alt="Deep AI Worker Chat Interface" style="width: 100%; height: auto; border-radius: 18px; box-shadow: 0 18px 45px rgba(15, 23, 42, 0.14), 0 6px 18px rgba(15, 23, 42, 0.08); border: 1px solid rgba(148, 163, 184, 0.22); margin: 18px 0 34px;">
+  <br>
+  <sub>💬 Intelligent Chat — Rich Markdown, multi-context conversations, @agent routing</sub>
 </p>
+
 <p align="center">
-  <img src="resources/screenshot/en/cron.en.png" alt="Cron"
-       style="max-width:100%;border-radius:14px;padding:4px;background:#fff;border:1px solid rgba(0,0,0,0.08);box-shadow:0 1px 2px rgba(0,0,0,0.07),0 4px 16px rgba(0,0,0,0.06),0 12px 40px rgba(0,0,0,0.04);margin:32px 0" />
+  <img src="resources/screenshot/en/cron.en.png" alt="Deep AI Worker Cron Automation" style="width: 100%; height: auto; border-radius: 18px; box-shadow: 0 18px 45px rgba(15, 23, 42, 0.14), 0 6px 18px rgba(15, 23, 42, 0.08); border: 1px solid rgba(148, 163, 184, 0.22); margin: 18px 0 34px;">
+  <br>
+  <sub>⏰ Cron Automation — Schedule tasks, run history, advanced triggers</sub>
 </p>
+
 <p align="center">
-  <img src="resources/screenshot/en/skills.en.png" alt="Skills"
-       style="max-width:100%;border-radius:14px;padding:4px;background:#fff;border:1px solid rgba(0,0,0,0.08);box-shadow:0 1px 2px rgba(0,0,0,0.07),0 4px 16px rgba(0,0,0,0.06),0 12px 40px rgba(0,0,0,0.04);margin:32px 0" />
+  <img src="resources/screenshot/en/skills.en.png" alt="Deep AI Worker Skills Marketplace" style="width: 100%; height: auto; border-radius: 18px; box-shadow: 0 18px 45px rgba(15, 23, 42, 0.14), 0 6px 18px rgba(15, 23, 42, 0.08); border: 1px solid rgba(148, 163, 184, 0.22); margin: 18px 0 34px;">
+  <br>
+  <sub>🧩 Skill System — Browse, install, and manage pre-built skills</sub>
 </p>
+
 <p align="center">
-  <img src="resources/screenshot/en/channels.en.png" alt="Channels"
-       style="max-width:100%;border-radius:14px;padding:4px;background:#fff;border:1px solid rgba(0,0,0,0.08);box-shadow:0 1px 2px rgba(0,0,0,0.07),0 4px 16px rgba(0,0,0,0.06),0 12px 40px rgba(0,0,0,0.04);margin:32px 0" />
+  <img src="resources/screenshot/en/channels.en.png" alt="Deep AI Worker Messaging Channels" style="width: 100%; height: auto; border-radius: 18px; box-shadow: 0 18px 45px rgba(15, 23, 42, 0.14), 0 6px 18px rgba(15, 23, 42, 0.08); border: 1px solid rgba(148, 163, 184, 0.22); margin: 18px 0 34px;">
+  <br>
+  <sub>📡 Multi-Channel — WeChat, Telegram, Discord and more</sub>
 </p>
+
 <p align="center">
-  <img src="resources/screenshot/en/roles.en.png" alt="Roles"
-       style="max-width:100%;border-radius:14px;padding:4px;background:#fff;border:1px solid rgba(0,0,0,0.08);box-shadow:0 1px 2px rgba(0,0,0,0.07),0 4px 16px rgba(0,0,0,0.06),0 12px 40px rgba(0,0,0,0.04);margin:32px 0" />
+  <img src="resources/screenshot/en/roles.en.png" alt="Deep AI Worker Agent Roles" style="width: 100%; height: auto; border-radius: 18px; box-shadow: 0 18px 45px rgba(15, 23, 42, 0.14), 0 6px 18px rgba(15, 23, 42, 0.08); border: 1px solid rgba(148, 163, 184, 0.22); margin: 18px 0 34px;">
+  <br>
+  <sub>🎭 Roles — Configure and manage AI agent personas</sub>
 </p>
+
 <p align="center">
-  <img src="resources/screenshot/en/system monitoring.en.png" alt="System Monitoring"
-       style="max-width:100%;border-radius:14px;padding:4px;background:#fff;border:1px solid rgba(0,0,0,0.08);box-shadow:0 1px 2px rgba(0,0,0,0.07),0 4px 16px rgba(0,0,0,0.06),0 12px 40px rgba(0,0,0,0.04);margin:32px 0" />
+  <img src="resources/screenshot/en/system monitoring.en.png" alt="Deep AI Worker System Monitoring" style="width: 100%; height: auto; border-radius: 18px; box-shadow: 0 18px 45px rgba(15, 23, 42, 0.14), 0 6px 18px rgba(15, 23, 42, 0.08); border: 1px solid rgba(148, 163, 184, 0.22); margin: 18px 0 34px;">
+  <br>
+  <sub>📊 System Monitoring — Real-time gateway status and diagnostics</sub>
 </p>
 
 ---
