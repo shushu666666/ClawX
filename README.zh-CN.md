@@ -47,29 +47,53 @@ Deep AI Worker 预置了最佳实践的模型供应商配置，原生支持 Wind
 
 ## 截图预览
 
-<p align="center">
-  <img src="resources/screenshot/zh/chat.png" style="width: 100%; height: auto;">
-</p>
+<div align="center">
+  <img
+    src="resources/screenshot/zh/chat.cn.png"
+    alt="Deep AI Worker 聊天"
+    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
+  />
+</div>
 
-<p align="center">
-  <img src="resources/screenshot/zh/cron.png" style="width: 100%; height: auto;">
-</p>
+<div align="center">
+  <img
+    src="resources/screenshot/zh/cron.cn.png"
+    alt="Deep AI Worker 定时任务"
+    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
+  />
+</div>
 
-<p align="center">
-  <img src="resources/screenshot/zh/skills.png" style="width: 100%; height: auto;">
-</p>
+<div align="center">
+  <img
+    src="resources/screenshot/zh/skills.cn.png"
+    alt="Deep AI Worker 技能"
+    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
+  />
+</div>
 
-<p align="center">
-  <img src="resources/screenshot/zh/channels.png" style="width: 100%; height: auto;">
-</p>
+<div align="center">
+  <img
+    src="resources/screenshot/zh/channels.cn.png"
+    alt="Deep AI Worker 通道"
+    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
+  />
+</div>
 
-<p align="center">
-  <img src="resources/screenshot/zh/models.png" style="width: 100%; height: auto;">
-</p>
+<div align="center">
+  <img
+    src="resources/screenshot/zh/roles.cn.png"
+    alt="Deep AI Worker 角色"
+    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
+  />
+</div>
 
-<p align="center">
-  <img src="resources/screenshot/zh/settings.png" style="width: 100%; height: auto;">
-</p>
+<div align="center">
+  <img
+    src="resources/screenshot/zh/system monitoring.cn.png"
+    alt="Deep AI Worker 系统监控"
+    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
+  />
+</div>
 
 ---
 
