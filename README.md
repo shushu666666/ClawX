@@ -46,53 +46,24 @@ Deep AI Worker comes pre-configured with best-practice model providers and nativ
 ---
 ## Screenshot
 
-<div align="center">
-  <img
-    src="resources/screenshot/en/chat.en.png"
-    alt="Deep AI Worker Chat"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/en/cron.en.png"
-    alt="Deep AI Worker Cron"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/en/skills.en.png"
-    alt="Deep AI Worker Skills"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/en/channels.en.png"
-    alt="Deep AI Worker Channels"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/en/roles.en.png"
-    alt="Deep AI Worker Roles"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/en/system monitoring.en.png"
-    alt="Deep AI Worker System Monitoring"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
+<p align="center">
+  <img src="resources/screenshot/en/chat.en.png" alt="Chat" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/en/cron.en.png" alt="Cron" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/en/skills.en.png" alt="Skills" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/en/channels.en.png" alt="Channels" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/en/roles.en.png" alt="Roles" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/en/system monitoring.en.png" alt="System Monitoring" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
 
 ---
 

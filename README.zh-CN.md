@@ -47,53 +47,24 @@ Deep AI Worker 预置了最佳实践的模型供应商配置，原生支持 Wind
 
 ## 截图预览
 
-<div align="center">
-  <img
-    src="resources/screenshot/zh/chat.cn.png"
-    alt="Deep AI Worker 聊天"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/zh/cron.cn.png"
-    alt="Deep AI Worker 定时任务"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/zh/skills.cn.png"
-    alt="Deep AI Worker 技能"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/zh/channels.cn.png"
-    alt="Deep AI Worker 通道"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/zh/roles.cn.png"
-    alt="Deep AI Worker 角色"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
-
-<div align="center">
-  <img
-    src="resources/screenshot/zh/system monitoring.cn.png"
-    alt="Deep AI Worker 系统监控"
-    style="max-width:100%;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);margin:20px 0"
-  />
-</div>
+<p align="center">
+  <img src="resources/screenshot/zh/chat.cn.png" alt="聊天" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/zh/cron.cn.png" alt="定时任务" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/zh/skills.cn.png" alt="技能" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/zh/channels.cn.png" alt="通道" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/zh/roles.cn.png" alt="角色" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
+<p align="center">
+  <img src="resources/screenshot/zh/system monitoring.cn.png" alt="系统监控" style="max-width:100%;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,0.06),0 4px 24px rgba(0,0,0,0.05),0 0 0 1px rgba(0,0,0,0.04);margin:24px 0" />
+</p>
 
 ---
 
