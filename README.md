@@ -479,34 +479,6 @@ Deep AI Worker is built on the shoulders of excellent open-source projects:
 
 ---
 
-## Community
-
-Join our community to connect with other users, get support, and share your experiences.
-
-| Enterprise WeChat | Feishu Group | Discord |
-| :---: | :---: | :---: |
-| <img src="src/assets/community/wecom-qr.png" width="150" alt="WeChat QR Code" /> | <img src="src/assets/community/feishu-qr.png" width="150" alt="Feishu QR Code" /> | <img src="src/assets/community/20260212-185822.png" width="150" alt="Discord QR Code" /> |
-
-### Deep AI Worker Partner Program 🚀
-
-We're launching the Deep AI Worker Partner Program and looking for partners who can help introduce Deep AI Worker to more clients, especially those with custom AI agent or automation needs.
-
-Partners help connect us with potential users and projects, while the Deep AI Worker team provides full technical support, customization, and integration.
-
-If you work with clients interested in AI tools or automation, we'd love to collaborate.
-
-DM us or email [public@valuecell.ai](mailto:public@valuecell.ai) to learn more.
-
----
-
-## Star History
-
-<p align="center">
-  <img src="https://api.star-history.com/svg?repos=ValueCell-ai/ClawX&type=Date" alt="Star History Chart" />
-</p>
-
----
-
 ## License
 
 Deep AI Worker is released under the [MIT License](LICENSE). You're free to use, modify, and distribute this software.
