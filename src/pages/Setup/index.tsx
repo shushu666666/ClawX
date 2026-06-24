@@ -213,6 +213,7 @@ export function Setup() {
     && providerConfigured;
 
   const markSetupComplete = useSettingsStore((state) => state.markSetupComplete);
+  const isNavigatingRef = useRef(false);
 
   // Derive canProceed based on current step - computed directly to avoid useEffect
   const canProceed = useMemo(() => {
@@ -233,15 +234,19 @@ export function Setup() {
     }
   }, [safeStepIndex, providerConfigured, runtimeChecksPassed]);
 
-  const handleNext = async () => {
+  const handleNext = () => {
+    if (isNavigatingRef.current) return;
+    isNavigatingRef.current = true;
+
     if (isLastStep) {
-      // Complete setup
       markSetupComplete();
       toast.success(t('complete.title'));
       navigate('/');
     } else {
       setCurrentStep((i) => i + 1);
     }
+
+    setTimeout(() => { isNavigatingRef.current = false; }, 300);
   };
 
   const handleBack = () => {
@@ -312,7 +317,7 @@ export function Setup() {
             key={step.id}
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -20 }}
+            exit={{ opacity: 0, x: -20, pointerEvents: 'none' as const }}
             className={cn(
               'mx-auto max-w-2xl px-8 pb-4 pt-8 [@media(max-height:760px)]:pb-2 [@media(max-height:760px)]:pt-5',
               safeStepIndex === STEP.SKILLS && 'flex flex-1 min-h-0 flex-col'

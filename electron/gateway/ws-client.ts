@@ -169,7 +169,7 @@ export function buildGatewayConnectFrame(options: {
       method: 'connect',
       params: {
         minProtocol: 3,
-        maxProtocol: 3,
+        maxProtocol: 4,
         client: {
           id: clientId,
           displayName: options.brandingDisplayName || DEFAULT_BRANDING.productName,
